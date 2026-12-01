@@ -560,15 +560,66 @@ function setupUploadMode(page, container) {
         input.addEventListener("change", () => applyMode(input.value));
     });
     downloads.querySelectorAll("[data-download-source]").forEach(button => {
-        button.addEventListener("click", () => {
+        button.addEventListener("click", async () => {
             if (workspaceRole() !== "employee") return;
             status.hidden = false;
-            status.textContent = button.dataset.operator
-                ? button.textContent + " is awaiting Playwright setup."
-                : "This Playwright script is awaiting setup. Use Manual Upload to select provider files.";
+            if (button.dataset.operator) {
+                status.textContent = button.textContent + " is not connected yet. Use the Stat button to fetch the Statistics report.";
+                return;
+            }
+            await fetchProviderStatistics(button, page, panel, status);
         });
     });
     applyMode(uploadModes.get(page) ?? "manual");
+}
+
+async function fetchProviderStatistics(button, page, panel, status) {
+    const provider = button.dataset.downloadSource;
+    const label = provider === "mrobo" ? "MROBO" : "RealROBO";
+    if (location.protocol !== "http:" || location.port !== "8770"
+        || !["127.0.0.1", "localhost"].includes(location.hostname)) {
+        status.textContent = "Open the RupeeBiz Hub from its local server on port 8770 first.";
+        return;
+    }
+
+    const statButtons = [...panel.querySelectorAll('.provider-actions [data-download-source]:not([data-operator])')];
+    statButtons.forEach(item => item.disabled = true);
+    status.textContent = "Running Playwright for " + label + ". Keep this page open while it fetches the report.";
+    try {
+        const response = await fetch("/api/providers/stat/" + provider, { method: "POST" });
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            throw new Error(typeof result.detail === "string" ? result.detail : label + " report fetch failed.");
+        }
+
+        const blob = await response.blob();
+        const disposition = response.headers.get("Content-Disposition") || "";
+        const filenameMatch = disposition.match(/filename\*?=(?:UTF-8''|\")?([^;\"]+)/i);
+        const filename = filenameMatch
+            ? decodeURIComponent(filenameMatch[1].replace(/\"/g, "").trim())
+            : label + "_Statistics_Centralized.xlsx";
+        const file = new File([blob], filename, { type: blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+
+        if (page === "rbdata") {
+            sourceType.value = provider === "mrobo" ? "mRobo" : "realRobo";
+            addFiles([file]);
+        } else {
+            const input = panel.querySelector(`input[type="file"][name="${provider}"]`);
+            if (!input) throw new Error("Could not find the " + label + " upload field on this report page.");
+            const transfer = new DataTransfer();
+            transfer.items.add(file);
+            input.files = transfer.files;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+
+        downloadReport({ name: file.name, blob: file });
+        addAudit("Provider Statistics fetched", label + " · " + file.name);
+        status.textContent = label + " report fetched, downloaded, and attached: " + file.name;
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        statButtons.forEach(item => item.disabled = false);
+    }
 }
 
 function needsProviderFiles(form) {
@@ -576,7 +627,7 @@ function needsProviderFiles(form) {
     if (["mrobo", "realrobo"].every(name => form.elements[name].files.length)) return false;
     const status = form.querySelector("[data-download-status]");
     status.hidden = false;
-    status.textContent = "Fetch both provider files before generating the report. Use Manual Upload while Playwright is awaiting setup.";
+    status.textContent = "Click Stat MROBO and Stat RealROBO to fetch and attach both provider reports before generating the report.";
     return true;
 }
 
@@ -1601,7 +1652,7 @@ const hubHelpTopics = [
     ["How do I upload source files?", 
         "Open the report you want to run. On Daily Stock, Purchase Tracker, and RB Data, choose Manual Upload to select the files yourself. Daily Stock needs MROBO, RealROBO, and the raw HDFC statement. Purchase Tracker needs the two provider exports and four bank statements."],
     ["How does Playwright Upload work?", 
-        "On Daily Stock, Purchase Tracker, or RB Data, choose Playwright Upload to see Stat MROBO and Stat RealROBO. These buttons are awaiting script setup. For now, use Manual Upload for provider files. You can still drop bank and other source files in their manual upload areas."],
+        "On Daily Stock, Purchase Tracker, or RB Data, choose Playwright Upload and click Stat MROBO or Stat RealROBO. Each button runs the matching local Playwright script, downloads its Statistics workbook, and attaches the file to the report page. Chrome must be running with remote debugging on port 9222."],
     ["How do I update the Purchase Tracker?", 
         "Select a business date in Purchase Tracker and upload MROBO, RealROBO, ICICI, ICICI (2), HDFC, and IDFC. Generate Monthly Tracker updates that date in the monthly workbook and recalculates the existing formulas. Generate Daily Input Review checks source coverage and flags possible overlaps or missing allocations."],
     ["Where can I download my report?", 

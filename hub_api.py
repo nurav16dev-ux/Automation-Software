@@ -1,6 +1,9 @@
 from datetime import date
 from pathlib import Path
 import shutil
+import subprocess
+import threading
+import time
 from tempfile import mkdtemp
 import os
 import sys
@@ -25,7 +28,23 @@ BANK_LIMIT = 75 * 1024 * 1024
 PURCHASE_REVIEW = "/api/reports/purchase-tracker/daily-review"
 PURCHASE_MONTH = "/api/reports/purchase-tracker/monthly"
 REPORT_INFOGRAPHIC = "/api/reports/infographic"
+PROVIDER_STAT_PATH = "/api/providers/stat"
 INFOGRAPHIC_LIMIT = 256 * 1024 * 1024
+PLAYWRIGHT_HOME = Path(os.environ.get("RUPEEBIZ_PLAYWRIGHT_HOME", r"C:\Playwright"))
+PLAYWRIGHT_PYTHON = PLAYWRIGHT_HOME / "venv" / "Scripts" / "python.exe"
+PROVIDER_STAT_JOBS = {
+    "mrobo": {
+        "label": "MROBO",
+        "script": PLAYWRIGHT_HOME / "mrobo_all.py",
+        "report": Path.home() / "Desktop" / "MRobotics_Reports" / "MRobotics_Statistics_Centralized.xlsx",
+    },
+    "realrobo": {
+        "label": "RealROBO",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "RR_all.py",
+        "report": Path.home() / "Desktop" / "RealRobo_Reports" / "RealRobo_Statistics_Centralized.xlsx",
+    },
+}
+_provider_stat_lock = threading.Lock()
 DEFAULT_FRONTEND = BASE if (BASE / "index.html").is_file() else BASE / "RupeeBiz Hub Frontend"
 FRONTEND = Path(os.environ.get("RUPEEBIZ_FRONTEND", DEFAULT_FRONTEND))
 
@@ -35,6 +54,8 @@ async def local_upload_guard(request: Request, call_next):
     if request.method == "POST":
         if request.headers.get("origin") != f"{request.url.scheme}://{request.headers.get('host')}":
             return JSONResponse({"detail": "Open the Hub from the local server before uploading."}, status_code=403)
+        if request.url.path.startswith(PROVIDER_STAT_PATH + "/"):
+            return await call_next(request)
         size = request.headers.get("content-length", "")
         is_review = request.url.path in {PURCHASE_REVIEW, PURCHASE_MONTH}
         limit = 2 * MAX_BYTES + 4 * BANK_LIMIT if is_review else 3 * MAX_BYTES
@@ -95,6 +116,50 @@ def purchase_provider_inputs(mrobo: UploadFile = File(...), realrobo: UploadFile
     except Exception:
         raise HTTPException(400, "Could not read both Statistics reports as Excel or CSV.") from None
     return Response(workbook, media_type=XLSX, headers={"Cache-Control": "no-store"})
+
+
+@app.post(PROVIDER_STAT_PATH + "/{provider}")
+def fetch_provider_statistics(provider: str):
+    job = PROVIDER_STAT_JOBS.get(provider)
+    if job is None:
+        raise HTTPException(404, "Unknown provider.")
+    if not _provider_stat_lock.acquire(blocking=False):
+        raise HTTPException(409, "Another provider fetch is already running. Wait for it to finish.")
+    try:
+        if not PLAYWRIGHT_PYTHON.is_file():
+            raise HTTPException(503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}.")
+        if not job["script"].is_file():
+            raise HTTPException(503, f"The {job['label']} Playwright script was not found at {job['script']}.")
+        old_mtime = job["report"].stat().st_mtime_ns if job["report"].is_file() else 0
+        started_ns = time.time_ns()
+        try:
+            result = subprocess.run(
+                [str(PLAYWRIGHT_PYTHON), str(job["script"])],
+                cwd=str(job["script"].parent),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30 * 60,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, f"{job['label']} fetch exceeded 30 minutes and was stopped.") from None
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "The Playwright script exited with an error.").strip()[-1200:]
+            raise HTTPException(502, f"{job['label']} fetch failed. {detail}")
+        report = job["report"]
+        if not report.is_file() or report.stat().st_mtime_ns <= max(old_mtime, started_ns):
+            raise HTTPException(502, f"{job['label']} did not create a new consolidated Statistics workbook. Check its account results and browser connection.")
+        return FileResponse(
+            report,
+            filename=report.name,
+            media_type=XLSX,
+            headers={"Cache-Control": "no-store"},
+        )
+    finally:
+        _provider_stat_lock.release()
 
 
 @app.post(PURCHASE_REVIEW)
