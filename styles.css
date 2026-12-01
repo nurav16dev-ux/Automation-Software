@@ -1,0 +1,68 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-family: Arial, sans-serif;
+  color: #1f2937;
+  background: linear-gradient(135deg, #dbeafe, #ede9fe);
+}
+
+.card {
+  width: min(520px, 100%);
+  padding: 48px;
+  text-align: center;
+  background: #ffffff;
+  border-radius: 16px;
+  box-shadow: 0 20px 45px rgba(55, 48, 107, 0.15);
+}
+
+.badge {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: #4338ca;
+  background: #eef2ff;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+h1 {
+  margin: 18px 0 12px;
+  font-size: clamp(36px, 8vw, 56px);
+}
+
+p {
+  line-height: 1.6;
+  color: #4b5563;
+}
+
+button {
+  margin-top: 12px;
+  padding: 12px 24px;
+  border: 0;
+  border-radius: 8px;
+  color: #ffffff;
+  background: #4f46e5;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+button:hover {
+  background: #4338ca;
+  transform: translateY(-2px);
+}
+
+.message {
+  min-height: 26px;
+  margin: 18px 0 0;
+  color: #16a34a;
+  font-weight: bold;
+}
