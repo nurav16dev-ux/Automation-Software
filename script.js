@@ -492,8 +492,12 @@ function setupUploadMode(page, container) {
                     <h2>Fetch provider files</h2>
                     <p>Upload the remaining files below.</p>
                 </div>
-                <button class="secondary-button" type="button" data-download-source="mrobo">Fetch MROBO</button>
-                <button class="secondary-button" type="button" data-download-source="realrobo">Fetch RealROBO</button>
+                ${[["mrobo", "MROBO"], ["realrobo", "RealROBO"]].map(([source, name]) => `
+                    <div class="provider-actions" role="group" aria-label="${name} actions">
+                        <button class="secondary-button" type="button" data-download-source="${source}" data-operator="airtel">Update ${name} Airtel</button>
+                        <button class="secondary-button" type="button" data-download-source="${source}" data-operator="vodafone">Update ${name} Vodafone</button>
+                        <button class="secondary-button" type="button" data-download-source="${source}">Fetch ${name}</button>
+                    </div>`).join("")}
                 <p role="status" data-download-status hidden></p>
             </section>
         </div>`);
@@ -559,7 +563,9 @@ function setupUploadMode(page, container) {
         button.addEventListener("click", () => {
             if (workspaceRole() !== "employee") return;
             status.hidden = false;
-            status.textContent = "This Playwright script is awaiting setup. Use Manual Upload to select provider files.";
+            status.textContent = button.dataset.operator
+                ? button.textContent + " is awaiting Playwright setup."
+                : "This Playwright script is awaiting setup. Use Manual Upload to select provider files.";
         });
     });
     applyMode(uploadModes.get(page) ?? "manual");
