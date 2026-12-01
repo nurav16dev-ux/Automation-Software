@@ -582,11 +582,25 @@ async function fetchProviderStatistics(button, page, panel, status) {
         return;
     }
 
+    const today = new Date();
+    const localToday = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
+    const dateInput = panel.querySelector('input[name="business_date"]');
+    const selectedDate = dateInput?.value || (page === "rbdata" ? localToday : "");
+    if (!selectedDate) {
+        status.textContent = "Choose the Business date before fetching provider statistics.";
+        dateInput?.focus();
+        return;
+    }
+
     const statButtons = [...panel.querySelectorAll('.provider-actions [data-download-source]:not([data-operator])')];
     statButtons.forEach(item => item.disabled = true);
-    status.textContent = "Running Playwright for " + label + ". Keep this page open while it fetches the report.";
+    status.textContent = "Running Playwright for " + label + " for " + selectedDate + ". Keep this page open while it fetches the report.";
     try {
-        const response = await fetch("/api/providers/stat/" + provider, { method: "POST" });
+        const response = await fetch("/api/providers/stat/" + provider, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ business_date: selectedDate })
+        });
         if (!response.ok) {
             const result = await response.json().catch(() => ({}));
             throw new Error(typeof result.detail === "string" ? result.detail : label + " report fetch failed.");
@@ -595,9 +609,11 @@ async function fetchProviderStatistics(button, page, panel, status) {
         const blob = await response.blob();
         const disposition = response.headers.get("Content-Disposition") || "";
         const filenameMatch = disposition.match(/filename\*?=(?:UTF-8''|\")?([^;\"]+)/i);
-        const filename = filenameMatch
+        const serverFilename = filenameMatch
             ? decodeURIComponent(filenameMatch[1].replace(/\"/g, "").trim())
             : label + "_Statistics_Centralized.xlsx";
+        const extension = serverFilename.match(/\.[^.]+$/)?.[0] || ".xlsx";
+        const filename = label + "_Statistics_" + selectedDate + "_Centralized" + extension;
         const file = new File([blob], filename, { type: blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 
         if (page === "rbdata") {
@@ -614,7 +630,7 @@ async function fetchProviderStatistics(button, page, panel, status) {
 
         downloadReport({ name: file.name, blob: file });
         addAudit("Provider Statistics fetched", label + " · " + file.name);
-        status.textContent = label + " report fetched, downloaded, and attached: " + file.name;
+        status.textContent = label + " report for " + selectedDate + " fetched, downloaded, and attached: " + file.name;
     } catch (error) {
         status.textContent = error.message;
     } finally {
@@ -1652,7 +1668,7 @@ const hubHelpTopics = [
     ["How do I upload source files?", 
         "Open the report you want to run. On Daily Stock, Purchase Tracker, and RB Data, choose Manual Upload to select the files yourself. Daily Stock needs MROBO, RealROBO, and the raw HDFC statement. Purchase Tracker needs the two provider exports and four bank statements."],
     ["How does Playwright Upload work?", 
-        "On Daily Stock, Purchase Tracker, or RB Data, choose Playwright Upload and click Stat MROBO or Stat RealROBO. Each button runs the matching local Playwright script, downloads its Statistics workbook, and attaches the file to the report page. Chrome must be running with remote debugging on port 9222."],
+        "Choose the Business date first, then select Playwright Upload and click Stat MROBO or Stat RealROBO. Each button runs the matching local Playwright script for that date, downloads its Statistics workbook, and attaches the file to the report page. Chrome must be running with remote debugging on port 9222."],
     ["How do I update the Purchase Tracker?", 
         "Select a business date in Purchase Tracker and upload MROBO, RealROBO, ICICI, ICICI (2), HDFC, and IDFC. Generate Monthly Tracker updates that date in the monthly workbook and recalculates the existing formulas. Generate Daily Input Review checks source coverage and flags possible overlaps or missing allocations."],
     ["Where can I download my report?", 

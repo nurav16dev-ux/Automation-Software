@@ -35,7 +35,7 @@ PLAYWRIGHT_PYTHON = PLAYWRIGHT_HOME / "venv" / "Scripts" / "python.exe"
 PROVIDER_STAT_JOBS = {
     "mrobo": {
         "label": "MROBO",
-        "script": PLAYWRIGHT_HOME / "mrobo_all.py",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "mrobo_all.py",
         "report": Path.home() / "Desktop" / "MRobotics_Reports" / "MRobotics_Statistics_Centralized.xlsx",
     },
     "realrobo": {
@@ -119,7 +119,7 @@ def purchase_provider_inputs(mrobo: UploadFile = File(...), realrobo: UploadFile
 
 
 @app.post(PROVIDER_STAT_PATH + "/{provider}")
-def fetch_provider_statistics(provider: str):
+def fetch_provider_statistics(provider: str, business_date: date = Form(...)):
     job = PROVIDER_STAT_JOBS.get(provider)
     if job is None:
         raise HTTPException(404, "Unknown provider.")
@@ -130,8 +130,9 @@ def fetch_provider_statistics(provider: str):
             raise HTTPException(503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}.")
         if not job["script"].is_file():
             raise HTTPException(503, f"The {job['label']} Playwright script was not found at {job['script']}.")
-        old_mtime = job["report"].stat().st_mtime_ns if job["report"].is_file() else 0
         started_ns = time.time_ns()
+        script_env = os.environ.copy()
+        script_env["RUPEEBIZ_REPORT_DATE"] = business_date.isoformat()
         try:
             result = subprocess.run(
                 [str(PLAYWRIGHT_PYTHON), str(job["script"])],
@@ -141,6 +142,7 @@ def fetch_provider_statistics(provider: str):
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                env=script_env,
                 timeout=30 * 60,
                 check=False,
             )
@@ -149,9 +151,20 @@ def fetch_provider_statistics(provider: str):
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "The Playwright script exited with an error.").strip()[-1200:]
             raise HTTPException(502, f"{job['label']} fetch failed. {detail}")
-        report = job["report"]
-        if not report.is_file() or report.stat().st_mtime_ns <= max(old_mtime, started_ns):
+        standard_report = job["report"]
+        report_candidates = [standard_report]
+        report_candidates.extend(
+            standard_report.parent.glob(
+                f"{standard_report.stem}_*{standard_report.suffix}"
+            )
+        )
+        new_reports = [
+            path for path in report_candidates
+            if path.is_file() and path.stat().st_mtime_ns > started_ns
+        ]
+        if not new_reports:
             raise HTTPException(502, f"{job['label']} did not create a new consolidated Statistics workbook. Check its account results and browser connection.")
+        report = max(new_reports, key=lambda path: path.stat().st_mtime_ns)
         return FileResponse(
             report,
             filename=report.name,
