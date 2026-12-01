@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory=$true)][string]$RealRobo,
     [Parameter(Mandatory=$true)][string]$Output,
     [string]$BusinessDate,
-    [string]$PaymentOverlay
+    [string]$PaymentOverlay,
+    [string]$BankTodayData,
+    [switch]$AllowPartialBankPreview
 )
 $ErrorActionPreference = 'Stop'
 $excel = $null
@@ -137,7 +139,7 @@ function Set-ReportValue($Cell, $Value) {
     }
 }
 
-function Update-PaymentDetails($Sheet, $Path) {
+function Update-PaymentDetails($Sheet, $Path, [bool]$FreshPayments) {
     $payload = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $Path -Raw -Encoding UTF8)
     $updates = @($payload)
     $partyRows = @{}
@@ -152,7 +154,11 @@ function Update-PaymentDetails($Sheet, $Path) {
     if ($unmatched) {
         throw "Bank Payment Details has $unmatched parties missing from the reference workbook."
     }
+    if ($FreshPayments) {
+        [void]$Sheet.Range('H4:K398').ClearContents()
+    }
     $columns = @{ ICICI = 8; HDFC = 9; IDFC = 10 }
+    $totals = @{}
     foreach ($entry in $updates) {
         $row = $partyRows[$entry.Party]
         foreach ($bank in $columns.Keys) {
@@ -179,6 +185,30 @@ function Update-PaymentDetails($Sheet, $Path) {
         if ([Math]::Abs([double]$Sheet.Cells.Item($row, 11).Value2 - $total) -gt 0.000001) {
             throw 'Bank Payment Details did not retain the updated bank total.'
         }
+        $totals[$entry.Party] = $total
+    }
+    return $totals
+}
+
+function Import-BankToday($Sheet, $Path) {
+    $blocks = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $Path -Raw -Encoding UTF8)
+    foreach ($block in $blocks.PSObject.Properties) {
+        $range = $Sheet.Range($block.Name)
+        $rows = $block.Value
+        $height = $range.Rows.Count
+        $width = $range.Columns.Count
+        $values = New-Object 'object[,]' $height, $width
+        for ($i = 0; $i -lt $height; $i++) {
+            for ($j = 0; $j -lt $width; $j++) {
+                $value = $rows[$i][$j]
+                if ($value -is [string]) { $value = "'" + $value }
+                elseif ($value -is [pscustomobject]) { $value = '=NA()' }
+                elseif ($value -is [ValueType] -and $value -isnot [bool]) { $value = [double]$value }
+                $values[$i, $j] = $value
+            }
+        }
+        $range.Formula = $values
+        $range.Calculate()
     }
 }
 
@@ -223,7 +253,8 @@ try {
         throw "The provider files contain $inputDay records. Select that business date."
     }
     $providerOnly = $mi.Day -ne $mb.Day -or $mi.Day -ne $rb.Day
-    if ($providerOnly -and $PaymentOverlay) {
+    $partialBank = $providerOnly -and ($BankTodayData -or ($PaymentOverlay -and $AllowPartialBankPreview))
+    if ($providerOnly -and $PaymentOverlay -and -not $partialBank) {
         throw "Bank payments require a Daily Stock Report reference for $BusinessDate to supply that day's balances and billing entries."
     }
     Replace-Input $m $mt $mi $mb $mCols 12
@@ -233,11 +264,15 @@ try {
     $realBook.Close($false)
     $realBook = $null
     if ($PaymentOverlay) {
-        Update-PaymentDetails ($referenceBook.Worksheets.Item('Payment Details')) $PaymentOverlay
+        $paymentTotals = Update-PaymentDetails ($referenceBook.Worksheets.Item('Payment Details')) $PaymentOverlay $partialBank
+    }
+    if ($BankTodayData) {
+        Import-BankToday ($referenceBook.Worksheets.Item('Bank_today')) $BankTodayData
+        $referenceBook.Worksheets.Item('Payment Details').Calculate()
     }
 
     $main = $referenceBook.Worksheets.Item('Main Report')
-    if ($PaymentOverlay) { $main.Range('U5:U398').Calculate() }
+    if ($PaymentOverlay -or $BankTodayData) { $main.Range('U5:U398').Calculate() }
     $main.Calculate()
     # Keep the template layout. Freeze only populated Main Report cells before
     # copying the sheet so the download needs no links to the source workbook.
@@ -262,6 +297,29 @@ try {
             }
         }
         if (-not $providerValues.Count) { throw 'The template did not yield provider-only values.' }
+        if ($partialBank) {
+            $matched = 0
+            for ($row = 5; $row -le $lastRow; $row++) {
+                $party = ([string]$mainValues[$row, 7]).Trim()
+                if ($BankTodayData) {
+                    $value = $mainValues[$row, 21]
+                    if ($party -and ([string]$mainFormulas[$row, 21]) -match "^=VLOOKUP\(.*'Payment Details'!" -and
+                        $value -is [double] -and $value -ne 0) {
+                        $providerValues += @{ Row = $row; Column = 21; Value = $value }
+                    }
+                } elseif ($party -and $paymentTotals.ContainsKey($party)) {
+                    $value = $mainValues[$row, 21]
+                    $formula = [string]$mainFormulas[$row, 21]
+                    if ($formula -notmatch "^=VLOOKUP\(.*'Payment Details'!" -or $value -isnot [double] -or
+                        [Math]::Abs($value - $paymentTotals[$party]) -gt 0.000001) {
+                        throw "Bank payment lookup could not be verified on Main Report row $row."
+                    }
+                    $providerValues += @{ Row = $row; Column = 21; Value = $value }
+                    $matched++
+                }
+            }
+            if (-not $BankTodayData -and -not $matched) { throw 'Bank payments did not match any party in the Main Report template.' }
+        }
     }
     $saleCheck = $main.Range('R5')
     if ($saleCheck.Value2 -isnot [double]) {
@@ -291,8 +349,7 @@ try {
         throw 'The calculated Main Report values could not be frozen for export.'
     }
     if ($providerOnly) {
-        # Carry over the layout and vendor identifiers, not the old day's
-        # payments, balances, manual entries or mixed calculations.
+        # Clear the copied figures before restoring verified values for the selected date.
         $main.Range($main.Cells.Item(5, 8), $main.Cells.Item($lastRow, $lastColumn)).ClearContents()
         $main.Range($main.Cells.Item(5, 1), $main.Cells.Item($lastRow, 1)).ClearContents()
         # A block operation on the filtered sheet can leave values in hidden
@@ -317,10 +374,11 @@ try {
             }
         }
         foreach ($entry in $providerValues) {
-            $main.Cells.Item($entry.Row, $entry.Column).Value2 = $entry.Value
+            Set-ReportValue ($main.Cells.Item($entry.Row, $entry.Column)) $entry.Value
         }
         $preview = $block.Value2
         $allowed = @(2, 3, 4, 5, 6, 7, 15, 18, 23)
+        if ($partialBank) { $allowed += 21 }
         for ($row = 5; $row -le $lastRow; $row++) {
             for ($column = 1; $column -le $lastColumn; $column++) {
                 $value = $preview[$row, $column]
@@ -328,6 +386,10 @@ try {
                     throw 'The provider-only report still contains values outside the provider fields.'
                 }
             }
+        }
+        if ($partialBank) {
+            $paymentSource = if ($BankTodayData) { 'Bank_today payments' } else { 'matched HDFC only' }
+            Set-ReportValue ($main.Cells.Item(1, 7)) "PARTIAL PREVIEW $BusinessDate - Today Amount Paid shows $paymentSource"
         }
     }
     # Remove supporting sheets from the in-memory read-only copy. Saving to
@@ -348,7 +410,8 @@ try {
         foreach ($link in $links) { $outputBook.BreakLink([string]$link, 1) }
     }
     $outputBook.SaveAs($Output, 51)
-    if ($providerOnly) { [Console]::WriteLine('MAIN_REPORT_PROVIDER_ONLY') }
+    if ($partialBank) { [Console]::WriteLine('MAIN_REPORT_PARTIAL_BANK') }
+    elseif ($providerOnly) { [Console]::WriteLine('MAIN_REPORT_PROVIDER_ONLY') }
     [Console]::WriteLine('MAIN_REPORT_OK')
 }
 catch {

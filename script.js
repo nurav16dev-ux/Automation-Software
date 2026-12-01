@@ -496,7 +496,7 @@ function setupUploadMode(page, container) {
                     <div class="provider-actions" role="group" aria-label="${name} actions">
                         <button class="secondary-button" type="button" data-download-source="${source}" data-operator="airtel">Update ${name} Airtel</button>
                         <button class="secondary-button" type="button" data-download-source="${source}" data-operator="vodafone">Update ${name} Vodafone</button>
-                        <button class="secondary-button" type="button" data-download-source="${source}">Fetch ${name}</button>
+                        <button class="secondary-button" type="button" data-download-source="${source}">Stat ${name}</button>
                     </div>`).join("")}
                 <p role="status" data-download-status hidden></p>
             </section>
@@ -867,13 +867,18 @@ stockUpload.addEventListener("submit", async event => {
             throw new Error(typeof result.detail === "string" ? result.detail : "Check the business date and all three Excel uploads.");
         }
         const day = form.get("business_date");
-        const preview = response.headers.get("X-Report-Scope") === "bank-preview";
+        const scope = response.headers.get("X-Report-Scope");
+        const partial = scope === "partial-bank-preview";
+        const preview = partial || scope === "bank-preview";
         const bankReviewRows = response.headers.get("X-Bank-Review-Rows");
-        const bankMessage = bankReviewRows === null ? "Review the bank exceptions before using it."
+        const bankMessage = partial
+            ? (bankReviewRows === null ? "Payments come from Bank_today. " : `${bankReviewRows} bank rows need review. Payment shows matched HDFC only. `)
+                + "Fields that need prior closing balances or billing are blank."
+            : bankReviewRows === null ? "Review the bank exceptions before using it."
             : `${response.headers.get("X-Updated-Parties")} HDFC parties updated. ${bankReviewRows} statement rows need review. Other amounts come from the reference workbook.`;
-        const name = "Main Report " + day + (preview ? " - bank preview" : "") + ".xlsx";
+        const name = "Main Report " + day + (partial ? " - partial bank preview" : preview ? " - bank preview" : "") + ".xlsx";
         const file = new File([await response.blob()], name, { type: response.headers.get("Content-Type") });
-        const label = preview ? "Daily Stock Report · Bank preview" : "Daily Stock Report";
+        const label = partial ? "Daily Stock Report · Partial bank preview" : preview ? "Daily Stock Report · Bank preview" : "Daily Stock Report";
         run.forEach(item => item.status = preview ? "Bank preview" : "Completed");
         processingCount += run.length;
         document.getElementById("statFiles").textContent = processingCount.toLocaleString();
@@ -1594,9 +1599,9 @@ showWorkspace(false);
 
 const hubHelpTopics = [
     ["How do I upload source files?", 
-        "Open the report you want to run. On Daily Stock, Purchase Tracker, and RB Data, choose Manual Upload to select the files yourself. Daily Stock needs MROBO, RealROBO, and the HDFC statement or Payment Details workbook. Purchase Tracker needs the two provider exports and four bank statements."],
+        "Open the report you want to run. On Daily Stock, Purchase Tracker, and RB Data, choose Manual Upload to select the files yourself. Daily Stock needs MROBO, RealROBO, and the raw HDFC statement. Purchase Tracker needs the two provider exports and four bank statements."],
     ["How does Playwright Upload work?", 
-        "On Daily Stock, Purchase Tracker, or RB Data, choose Playwright Upload to see Fetch MROBO and Fetch RealROBO. These buttons are awaiting script setup. For now, use Manual Upload for provider files. You can still drop bank and other source files in their manual upload areas."],
+        "On Daily Stock, Purchase Tracker, or RB Data, choose Playwright Upload to see Stat MROBO and Stat RealROBO. These buttons are awaiting script setup. For now, use Manual Upload for provider files. You can still drop bank and other source files in their manual upload areas."],
     ["How do I update the Purchase Tracker?", 
         "Select a business date in Purchase Tracker and upload MROBO, RealROBO, ICICI, ICICI (2), HDFC, and IDFC. Generate Monthly Tracker updates that date in the monthly workbook and recalculates the existing formulas. Generate Daily Input Review checks source coverage and flags possible overlaps or missing allocations."],
     ["Where can I download my report?", 
@@ -1606,7 +1611,7 @@ const hubHelpTopics = [
     ["How do I view a report as charts?",
         "Open Generated Reports or the Admin report library and select View. The Hub shows charts for the Monthly Purchase Tracker, Daily Stock Report, and Daily Input Review. Use Download to open the complete workbook in Excel."],
     ["Which files does the Daily Stock Report need?",
-        "Choose the business date and provide MROBO Today and RealROBO Today plus an HDFC statement (.xls or .xlsx) or a Payment Details .xlsx workbook. Select Generate Main Report. A raw HDFC statement produces a bank preview for reviewing the matched payments."],
+        "Choose the business date and provide MROBO Today and RealROBO Today plus the saved Bank_today workbook or a raw HDFC statement. Select Generate Main Report. A partial preview leaves fields blank when the corresponding balances or billing entries are unavailable."],
     ["Which business date should I choose?",
         "Use the date recorded inside the source files. For Daily Stock, choose the date of the current reporting cutoff. For Purchase Tracker, choose the day you want to update in the monthly workbook. If the review shows no rows, check the dates inside the export."],
     ["What can an admin do in the Hub?",

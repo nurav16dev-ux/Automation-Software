@@ -11,12 +11,13 @@ from xml.etree import ElementTree
 import json
 
 from hdfc_demo import COLUMNS, export, prepare
-from payment_overlay import NoPaymentDetails, payment_overlay
+from payment_overlay import NoPaymentDetails, bank_today_payload, payment_overlay
 
 BASE = Path(__file__).resolve().parent
 REFERENCE = Path(r'C:\Users\ASUS\OneDrive\Desktop\reference\Daily stock report New  16-11-2026_ 6 PM.xlsm')
 REFERENCE_25 = REFERENCE.with_name('Daily stock report New 25-11-2026_12 AM.xlsm')
 MAX_BYTES = 25 * 1024 * 1024
+BANK_TODAY_MAX_BYTES = 75 * 1024 * 1024
 EXCEL_JOB = Lock()
 
 def reference_for_day(day):
@@ -28,8 +29,10 @@ def reference_for_day(day):
     return REFERENCE
 
 
-def generate_main_report(day, uploads):
+def generate_main_report(day, uploads, *, raw_bank_only=False):
     reference = reference_for_day(day)
+    if raw_bank_only and reference == REFERENCE and day != date(2026, 11, 16) and REFERENCE_25.is_file():
+        reference = REFERENCE_25
     if not reference.is_file():
         raise ValueError('The Daily Stock Report reference workbook is unavailable.')
     if not EXCEL_JOB.acquire(blocking=False):
@@ -50,7 +53,7 @@ def generate_main_report(day, uploads):
                         parts = {name.lower() for name in archive.namelist()}
                 except BadZipFile:
                     raise ValueError('One of the uploaded workbooks is damaged.') from None
-                if any('vbaproject' in name or name.startswith(('xl/querytables/', 'xl/macrosheets/'))
+                if slot != 'payments' and any('vbaproject' in name or name.startswith(('xl/querytables/', 'xl/macrosheets/'))
                        or name == 'xl/connections.xml' for name in parts):
                     raise ValueError('Use provider workbooks without macros or live data connections.')
                 path = Path(folder) / (slot + '.xlsx')
@@ -64,12 +67,17 @@ def generate_main_report(day, uploads):
             if 'payments' in paths:
                 payment_path = paths['payments']
                 updates = None
-                if payment_path.suffix == '.xlsx':
+                bank_today = bank_today_payload(payment_path, day) if payment_path.suffix == '.xlsx' else None
+                if bank_today is not None:
+                    payload = Path(folder) / 'bank_today.json'
+                    payload.write_text(json.dumps(bank_today, default=str, allow_nan=False), encoding='utf-8')
+                    payment_args = ['-BankTodayData', str(payload)]
+                if bank_today is None and payment_path.suffix == '.xlsx' and not raw_bank_only:
                     try:
                         updates, provisional = payment_overlay(payment_path, day)
                     except NoPaymentDetails:
                         pass
-                if updates is None:
+                if bank_today is None and updates is None:
                     payments, review, _, _ = prepare(payment_path, reference, day)
                     updates = [{'Party': name, 'HDFC': str(amount)}
                                for name, _, amount, _, _, count in payments if count]
@@ -77,10 +85,13 @@ def generate_main_report(day, uploads):
                         raise ValueError('No HDFC statement rows matched a vendor in the Daily Stock reference for this date.')
                     provisional = True
                     bank_review_rows = len(review)
-                updated_parties = len(updates)
-                payment_data = Path(folder) / 'payments.json'
-                payment_data.write_text(json.dumps(updates), encoding='utf-8')
-                payment_args = ['-PaymentOverlay', str(payment_data)]
+                if updates is not None:
+                    updated_parties = len(updates)
+                    payment_data = Path(folder) / 'payments.json'
+                    payment_data.write_text(json.dumps(updates), encoding='utf-8')
+                    payment_args = ['-PaymentOverlay', str(payment_data)]
+                    if raw_bank_only:
+                        payment_args.append('-AllowPartialBankPreview')
             try:
                 result = run([
                     'powershell.exe', '-NoProfile', '-NonInteractive', '-File',
@@ -96,6 +107,7 @@ def generate_main_report(day, uploads):
                                    if line.startswith('REPORT_INPUT: ')), None)
                 raise ValueError(validation or 'Excel could not generate the Main Report. Check that desktop Excel is available and the reference workbook is closed.')
             provider_only = 'MAIN_REPORT_PROVIDER_ONLY' in result.stdout.splitlines()
+            partial = 'MAIN_REPORT_PARTIAL_BANK' in result.stdout.splitlines()
             with ZipFile(output) as archive:
                 manifest = ElementTree.fromstring(archive.read('xl/workbook.xml'))
                 sheets = manifest.findall('{*}sheets/{*}sheet')
@@ -104,10 +116,12 @@ def generate_main_report(day, uploads):
             content = output.read_bytes()
     finally:
         EXCEL_JOB.release()
-    suffix = ' - provider only' if provider_only else (' - bank preview' if provisional else '')
+    suffix = (' - partial bank preview' if partial else ' - provider only' if provider_only
+              else ' - bank preview' if provisional else '')
     return content, {
         'Content-Disposition': f'attachment; filename="Main Report {day}{suffix}.xlsx"',
-        'X-Report-Scope': 'provider-only' if provider_only else ('bank-preview' if provisional else 'full'),
+        'X-Report-Scope': ('partial-bank-preview' if partial else 'provider-only' if provider_only
+                           else 'bank-preview' if provisional else 'full'),
         'X-Updated-Parties': str(updated_parties),
         **({'X-Bank-Review-Rows': str(bank_review_rows)} if bank_review_rows is not None else {}),
     }

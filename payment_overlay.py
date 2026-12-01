@@ -4,12 +4,58 @@ from pathlib import Path
 import re
 
 from openpyxl import load_workbook
+from openpyxl.utils.cell import range_boundaries
+from itertools import chain
+
+from hdfc_demo import parse_rows
 
 BANKS = {'icicipayment': 'ICICI', 'hdfcpayment': 'HDFC', 'idfc': 'IDFC', 'idfcpayment': 'IDFC'}
 
 
 class NoPaymentDetails(ValueError):
     pass
+
+
+BANK_TODAY_RANGES = ('I18:GE19', 'HD18:NZ19', 'GG22:GK214', 'GM20:GP214')
+
+
+def bank_today_payload(path, day):
+    """Read the saved Bank_today lookup tables without opening the upload in Excel."""
+    book = load_workbook(path, read_only=True, data_only=True, keep_links=False)
+    try:
+        named = 'Bank_today' in book.sheetnames
+        sheet = book['Bank_today'] if named else book.worksheets[0]
+        rows = sheet.iter_rows(min_row=21, max_row=5000, max_col=8, values_only=True)
+        labels = list(next(rows, ()))
+        if len(labels) != 8 or header(labels[7]) != 'repeatvendor':
+            if named:
+                raise ValueError('Bank_today must have its original headers and lookup tables. Export the complete sheet.')
+            return None
+        labels[0] = 'Date'
+        dates = {item[1] for item in parse_rows(chain([labels], rows), None)}
+        if dates != {day}:
+            raise ValueError('Bank_today must contain statement records for the selected business date only.')
+        source = list(sheet.iter_rows(min_row=18, max_row=214, max_col=390))
+        blocks = {}
+        for area in BANK_TODAY_RANGES:
+            left, top, right, bottom = range_boundaries(area)
+            values = []
+            for row in source[top - 18:bottom - 17]:
+                record = []
+                for cell in row[left - 1:right]:
+                    value = cell.value
+                    if cell.data_type == 'e':
+                        if value != '#N/A':
+                            raise ValueError(f'Bank_today contains a saved Excel error other than #N/A in {area}.')
+                        value = {'error': 'NA'}
+                    record.append(value)
+                values.append(record)
+            if not any(type(value) in (int, float) for row in values for value in row):
+                raise ValueError(f'Bank_today is missing calculated values in {area}. Recalculate and save the complete sheet in Excel.')
+            blocks[area] = values
+        return blocks
+    finally:
+        book.close()
 
 
 def header(value):

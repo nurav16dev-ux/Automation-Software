@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.background import BackgroundTask
 
-from hdfc_dashboard import MAX_BYTES, generate_main_report
+from hdfc_dashboard import BANK_TODAY_MAX_BYTES, MAX_BYTES, generate_main_report
 from purchase_tracker import UPLOAD_EXTENSIONS, daily_input_review, provider_inputs
 from purchase_month import monthly_tracker
 from report_infographic import infographic
@@ -40,10 +40,14 @@ async def local_upload_guard(request: Request, call_next):
         limit = 2 * MAX_BYTES + 4 * BANK_LIMIT if is_review else 3 * MAX_BYTES
         if request.url.path == REPORT_INFOGRAPHIC:
             limit = INFOGRAPHIC_LIMIT
+        if request.url.path == "/api/reports/daily-stock":
+            limit = 2 * MAX_BYTES + BANK_TODAY_MAX_BYTES
         if not size.isdigit() or int(size) > limit + 64 * 1024:
             detail = "Choose provider files up to 25 MB and bank files up to 75 MB each." if is_review else "Choose files no larger than 25 MB each."
             if request.url.path == REPORT_INFOGRAPHIC:
                 detail = "This workbook exceeds the 256 MB infographic preview limit."
+            if request.url.path == "/api/reports/daily-stock":
+                detail = "Choose provider files up to 25 MB and a bank workbook up to 75 MB."
             return JSONResponse({"detail": detail}, status_code=413)
     return await call_next(request)
 
@@ -57,15 +61,16 @@ def daily_stock(
 ):
     uploads = {}
     for key, file in (("mrobo", mrobo), ("realrobo", realrobo), ("payments", payments)):
-        allowed = {".xls", ".xlsx"} if key == "payments" else {".xlsx"}
+        allowed = {".xls", ".xlsx", ".xlsm"} if key == "payments" else {".xlsx"}
         if Path(file.filename or "").suffix.lower() not in allowed:
-            raise HTTPException(400, "Use .xlsx for MROBO and RealROBO. Upload an HDFC statement (.xls or .xlsx) or a Payment Details workbook (.xlsx).")
-        content = file.file.read(MAX_BYTES + 1)
-        if not content or len(content) > MAX_BYTES:
-            raise HTTPException(400, "Each workbook must be nonempty and no larger than 25 MB.")
+            raise HTTPException(400, "Use .xlsx for providers and upload Bank_today (.xlsx or .xlsm) or a raw HDFC statement.")
+        limit = BANK_TODAY_MAX_BYTES if key == "payments" else MAX_BYTES
+        content = file.file.read(limit + 1)
+        if not content or len(content) > limit:
+            raise HTTPException(400, f"The {key} workbook must be nonempty and at most {limit // (1024 * 1024)} MB.")
         uploads[key] = content
     try:
-        workbook, headers = generate_main_report(business_date, uploads)
+        workbook, headers = generate_main_report(business_date, uploads, raw_bank_only=True)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     except Exception:
