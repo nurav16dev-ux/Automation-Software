@@ -1,6 +1,1643 @@
-const button = document.getElementById("messageButton");
-const message = document.getElementById("message");
+/* =====================================
+   RUPEEBIZ CENTRAL DATA HUB
+   FRONTEND PROTOTYPE
+   ===================================== */
 
-button.addEventListener("click", () => {
-  message.textContent = "Your HTML project is working!";
+
+/* ---------- PAGE CONFIGURATION ---------- */
+
+const pages = {
+    overview: "Overview",
+    history: "Processing History",
+    files: "Generated Reports",
+    rbdata: "RB Data Report",
+    summary: "RB Summary Report",
+    stock: "Daily Stock Report",
+    purchase: "Purchase Tracker",
+    sales: "Daily Sales Report",
+    exceptions: "Exception Management",
+    approvals: "Approvals",
+    audit: "Audit History"
+};
+
+
+/* ---------- REPORT CONFIGURATION ---------- */
+
+const reportDetails = {
+
+    rbdata: {
+        title: "RB Data Report",
+        number: "01",
+        icon: "▤",
+        description:
+            "Match bulk transactions with API and robotics records to identify transaction-level differences and reconcile company margins.",
+        cards: [
+            ["Source Files", "mRobo / realRobo / API"],
+            ["Purpose", "Data Matching"],
+            ["Output", "Reconciled Data"]
+        ]
+    },
+
+    summary: {
+        title: "RB Summary Report",
+        number: "02",
+        icon: "▣",
+        description:
+            "Centralized account-wise sales, receivables, payables, opening balances, closing balances and transaction summaries.",
+        cards: [
+            ["Accounts", "Account-wise"],
+            ["Purpose", "Financial Summary"],
+            ["Output", "Balance Report"]
+        ]
+    },
+
+    stock: {
+        title: "Daily Stock Report",
+        number: "03",
+        icon: "▥",
+        description:
+            "Track vendor-level sales, purchases, receipts, payments, balance differences and closing reconciliation.",
+        cards: [
+            ["Frequency", "Daily"],
+            ["Purpose", "Vendor Reconciliation"],
+            ["Output", "Daily Stock"]
+        ]
+    },
+
+    purchase: {
+        title: "Automated Purchase Tracker",
+        number: "04",
+        icon: "▧",
+        description:
+            "Track monthly account-wise purchases, transaction totals, payment movements, receipts and reconciliation.",
+        cards: [
+            ["Frequency", "Monthly"],
+            ["Purpose", "Purchase Tracking"],
+            ["Output", "Monthly Tracker"]
+        ]
+    },
+
+    sales: {
+        title: "Daily Sales Report",
+        number: "05",
+        icon: "⌁",
+        description:
+            "Compare account and operator sales, previous-day sales and highest-sale references to identify drops and routing issues.",
+        cards: [
+            ["Frequency", "Daily"],
+            ["Purpose", "Sales Monitoring"],
+            ["Output", "Sales Analysis"]
+        ]
+    }
+};
+
+/* ---------- SAMPLE EXCEPTIONS ---------- */
+
+let exceptions = [
+    {
+        id: 1,
+        issue: "Sales mismatch",
+        report: "RB Data Report",
+        priority: "High",
+        status: "Open"
+    },
+    {
+        id: 2,
+        issue: "Closing balance difference",
+        report: "RB Summary Report",
+        priority: "Medium",
+        status: "Open"
+    },
+    {
+        id: 3,
+        issue: "Vendor reconciliation",
+        report: "Daily Stock Report",
+        priority: "High",
+        status: "Open"
+    },
+    {
+        id: 4,
+        issue: "Missing source file",
+        report: "RB Data Report",
+        priority: "Medium",
+        status: "Open"
+    },
+    {
+        id: 5,
+        issue: "Sales drop detected",
+        report: "Daily Sales Report",
+        priority: "High",
+        status: "Open"
+    },
+    {
+        id: 6,
+        issue: "Unmatched transaction",
+        report: "RB Data Report",
+        priority: "Low",
+        status: "Open"
+    },
+    {
+        id: 7,
+        issue: "Purchase difference",
+        report: "Purchase Tracker",
+        priority: "Medium",
+        status: "Open"
+    },
+    {
+        id: 8,
+        issue: "Balance verification",
+        report: "Daily Stock Report",
+        priority: "Low",
+        status: "Open"
+    }
+];
+
+
+/* ---------- SAMPLE APPROVALS ---------- */
+
+let approvals = [
+    {
+        id: 1,
+        request: "RB Data Report Review",
+        module: "RB Data Report",
+        date: "Today",
+        status: "Pending"
+    },
+    {
+        id: 2,
+        request: "Purchase Tracker Review",
+        module: "Purchase Tracker",
+        date: "Today",
+        status: "Pending"
+    },
+    {
+        id: 3,
+        request: "Daily Sales Review",
+        module: "Daily Sales Report",
+        date: "Today",
+        status: "Pending"
+    }
+];
+
+
+/* ---------- DATA STORAGE IN SESSION ---------- */
+
+let processingHistory = [];
+let auditHistory = [];
+let selectedFiles = [];
+let activeReport;
+const reportDrafts = new Map();
+const processingReports = new Set();
+const reportUpload = document.getElementById("reportUpload");
+const stockUpload = document.getElementById("stockUpload");
+const sourceType = document.getElementById("sourceType");
+let processingCount = 128;
+
+let toastTimer;
+
+
+/* ---------- ELEMENTS ---------- */
+
+const sidebar = document.getElementById("sidebar");
+const menuToggle = document.getElementById("menuToggle");
+const themeButtons = document.querySelectorAll(".theme-switch");
+const breadcrumbTitle = document.getElementById("breadcrumbTitle");
+
+const fileInput = document.getElementById("fileInput");
+const browseBtn = document.getElementById("browseBtn");
+const dropZone = document.getElementById("dropZone");
+const selectedFilesContainer = document.getElementById("selectedFiles");
+const processBtn = document.getElementById("processBtn");
+
+const toast = document.getElementById("toast");
+
+
+/* ---------- TOAST ---------- */
+
+function showToast(message) {
+
+    toast.textContent = message;
+    toast.classList.add("show");
+
+    clearTimeout(toastTimer);
+
+    toastTimer = setTimeout(() => {
+        toast.classList.remove("show");
+    }, 3000);
+}
+
+
+/* ---------- AUDIT ---------- */
+
+function addAudit(event, details) {
+
+    const time = new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit"
+    });
+
+    auditHistory.unshift({
+        event,
+        details,
+        time
+    });
+
+    renderAudit();
+}
+
+
+function renderAudit() {
+
+    const tbody = document.getElementById("auditTable");
+
+    if (!auditHistory.length) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="3" class="empty-cell">
+                    No session activity recorded yet.
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    tbody.innerHTML = auditHistory.map(item => `
+        <tr>
+            <td>${escapeHTML(item.event)}</td>
+            <td>${escapeHTML(item.details)}</td>
+            <td>${escapeHTML(item.time)}</td>
+        </tr>
+    `).join("");
+}
+
+
+/* ---------- HTML ESCAPING ---------- */
+
+function escapeHTML(value) {
+
+    return String(value).replace(/[&<>"']/g, character => {
+
+        const replacements = {
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        };
+
+        return replacements[character];
+
+    });
+}
+
+
+/* ---------- NAVIGATION ---------- */
+
+function navigateTo(page) {
+
+    if (!pages[page]) {
+        return;
+    }
+
+    document.querySelectorAll(".page").forEach(section => {
+        section.classList.remove("active");
+    });
+
+    const target = document.getElementById("page-" + page);
+
+    if (!target) {
+        return;
+    }
+
+    target.classList.add("active");
+
+    document.querySelectorAll(".nav-item").forEach(button => {
+        button.classList.remove("active");
+    });
+
+    const activeNav = document.querySelector(
+        `.nav-item[data-page="${page}"]`
+    );
+
+    if (activeNav) {
+        activeNav.classList.add("active");
+    }
+
+    breadcrumbTitle.textContent = pages[page];
+
+    sidebar.classList.remove("open");
+
+    if (reportDetails[page]) {
+        renderReportPage(page);
+    }
+
+    if (page === "files") renderReportLibrary();
+
+    window.scrollTo({
+        top: 0,
+        behavior: "smooth"
+    });
+
+    addAudit("Navigation", "Opened " + pages[page]);
+}
+
+
+/* ---------- NAVIGATION BUTTONS ---------- */
+
+document.querySelectorAll("[data-page]").forEach(button => {
+
+    button.addEventListener("click", () => {
+
+        const page = button.dataset.page;
+
+        navigateTo(page);
+
+    });
+
+});
+
+
+/* ---------- DASHBOARD SHORTCUTS ---------- */
+
+document.querySelectorAll("[data-goto]").forEach(element => {
+
+    element.addEventListener("click", () => {
+
+        navigateTo(element.dataset.goto);
+
+    });
+
+});
+
+
+/* ---------- REPORT PAGES ---------- */
+
+document.querySelectorAll("[data-report-list]").forEach(button => {
+    button.addEventListener("click", () => document.getElementById("reportingModules").focus());
+});
+
+function renderReportPage(page) {
+
+    const details = reportDetails[page];
+
+    const container = document.getElementById("page-" + page);
+
+    if (!details || !container) {
+        return;
+    }
+
+    if (page !== "stock" && page !== "purchase") {
+        if (activeReport) reportDrafts.set(activeReport, { files: selectedFiles, source: sourceType.value });
+        if (page !== "rbdata") {
+            const uploadPanel = reportUpload.querySelector(".panel");
+            uploadPanel.querySelector(".upload-mode")?.remove();
+            uploadPanel.classList.remove("playwright-upload");
+            for (const option of sourceType.options) option.disabled = false;
+        }
+        const draft = reportDrafts.get(page);
+        activeReport = page;
+        selectedFiles = draft?.files ?? [];
+        sourceType.value = draft?.source ?? "mRobo";
+    }
+
+    container.innerHTML = `
+
+        <div class="page-heading">
+
+            <div>
+                <h1>${details.title}</h1>
+                <p>Reporting module ${details.number} · Prototype interface</p>
+            </div>
+
+            <button class="secondary-button" data-goto="files">
+                View generated reports
+            </button>
+
+        </div>
+
+        <p class="report-description">
+            ${details.description}
+        </p>
+
+        <div class="report-overview-grid">
+
+            ${details.cards.map(card => `
+                <div class="report-mini-card">
+                    <span>${escapeHTML(card[0])}</span>
+                    <h3>${escapeHTML(card[1])}</h3>
+                </div>
+            `).join("")}
+
+        </div>
+
+    `;
+
+    if (page === "purchase") {
+        container.insertAdjacentHTML("beforeend", `
+            <form class="panel" id="purchaseDailyForm">
+                <h2>Update the Monthly Purchase Tracker</h2>
+                <p>Upload the six sources for a business date. Excel updates that date in the monthly workbook using the existing Tracker formulas.</p>
+                <label class="form-label" for="purchaseDate">Business date</label>
+                <input id="purchaseDate" name="business_date" class="form-select" type="date" required>
+                ${[
+                    ["mrobo", "MROBO Stat Report"],
+                    ["realrobo", "RealROBO Statistics"],
+                    ["icici", "ICICI"],
+                    ["icici_second", "ICICI (2)"],
+                    ["hdfc", "HDFC"],
+                    ["idfc", "IDFC"]
+                ].map(([name, label]) => `
+                    <label class="form-label" for="purchase-${name}">${label}</label>
+                    <input id="purchase-${name}" name="${name}" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm,.csv" required>
+                `).join("")}
+                <button class="primary-button full-button" type="submit" value="monthly">Generate Monthly Tracker</button>
+                <button class="secondary-button" type="submit" value="daily-review">Generate Daily Input Review</button>
+                <p role="status"></p>
+            </form>`);
+        container.querySelector("#purchaseDailyForm").addEventListener("submit", generatePurchaseDailyReview);
+    } else {
+        container.append(page === "stock" ? stockUpload : reportUpload);
+        if (page !== "stock") renderSelectedFiles();
+    }
+
+    if (["stock", "purchase", "rbdata"].includes(page)) {
+        setupUploadMode(page, container);
+    }
+
+    container.querySelectorAll("[data-goto]").forEach(button => {
+
+        button.addEventListener("click", () => {
+            navigateTo(button.dataset.goto);
+        });
+
+    });
+
+}
+
+const uploadModes = new Map();
+
+function setupUploadMode(page, container) {
+    const isRbData = page === "rbdata";
+    const panel = container.querySelector(isRbData ? "#reportUpload > .panel" : "form");
+    panel.querySelector(".upload-mode")?.remove();
+    panel.insertAdjacentHTML("afterbegin", `
+        <div class="upload-mode">
+            <fieldset class="upload-mode-options">
+                <legend>Upload method</legend>
+                <label><input type="radio" name="upload-method-${page}" value="manual"> Manual Upload</label>
+                <label><input type="radio" name="upload-method-${page}" value="playwright"> Playwright Upload</label>
+            </fieldset>
+            <section class="report-downloads" aria-label="Playwright downloads" hidden>
+                <div class="panel-heading">
+                    <h2>Fetch provider files</h2>
+                    <p>Upload the remaining files below.</p>
+                </div>
+                <button class="secondary-button" type="button" data-download-source="mrobo">Fetch MROBO</button>
+                <button class="secondary-button" type="button" data-download-source="realrobo">Fetch RealROBO</button>
+                <p role="status" data-download-status hidden></p>
+            </section>
+        </div>`);
+    const mode = panel.querySelector(".upload-mode");
+    const downloads = mode.querySelector(".report-downloads");
+    const status = downloads.querySelector("[data-download-status]");
+    const fields = isRbData ? [] : [...panel.querySelectorAll('input[type="file"]')];
+    for (const input of fields) {
+        if (input.closest(".upload-file-field")) continue;
+        const label = panel.querySelector(`label[for="${input.id}"]`);
+        const field = document.createElement("div");
+        field.className = "upload-file-field";
+        label.before(field);
+        field.append(label, input);
+        const hint = document.createElement("p");
+        hint.className = "upload-drop-hint";
+        hint.textContent = "Drag and drop a file here or browse.";
+        field.append(hint);
+        field.addEventListener("dragover", event => {
+            event.preventDefault();
+            field.classList.add("drag-over");
+        });
+        field.addEventListener("dragleave", () => field.classList.remove("drag-over"));
+        field.addEventListener("drop", event => {
+            event.preventDefault();
+            field.classList.remove("drag-over");
+            const files = event.dataTransfer.files;
+            const allowed = input.accept.split(",");
+            if (files.length !== 1 || !allowed.some(ext => files[0].name.toLowerCase().endsWith(ext))) {
+                hint.textContent = "Drop one file in an accepted format: " + allowed.join(", ");
+                return;
+            }
+            input.files = files;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        input.addEventListener("change", () => {
+            hint.textContent = "Drag and drop a file here or browse.";
+        });
+    }
+    function applyMode(method) {
+        const automated = method === "playwright";
+        uploadModes.set(page, method);
+        panel.classList.toggle("playwright-upload", automated);
+        downloads.hidden = !automated;
+        for (const input of fields) {
+            const provider = ["mrobo", "realrobo"].includes(input.name);
+            input.closest(".upload-file-field").hidden = automated && provider;
+            input.required = !(automated && provider);
+        }
+        if (isRbData) {
+            const providers = ["mRobo", "realRobo"];
+            for (const option of sourceType.options) {
+                option.disabled = automated && providers.includes(option.value);
+            }
+            if (automated && providers.includes(sourceType.value)) sourceType.value = "API";
+        }
+    }
+    mode.querySelectorAll('input[type="radio"]').forEach(input => {
+        input.checked = input.value === (uploadModes.get(page) ?? "manual");
+        input.addEventListener("change", () => applyMode(input.value));
+    });
+    downloads.querySelectorAll("[data-download-source]").forEach(button => {
+        button.addEventListener("click", () => {
+            if (workspaceRole() !== "employee") return;
+            status.hidden = false;
+            status.textContent = "This Playwright script is awaiting setup. Use Manual Upload to select provider files.";
+        });
+    });
+    applyMode(uploadModes.get(page) ?? "manual");
+}
+
+function needsProviderFiles(form) {
+    if (!form.classList.contains("playwright-upload")) return false;
+    if (["mrobo", "realrobo"].every(name => form.elements[name].files.length)) return false;
+    const status = form.querySelector("[data-download-status]");
+    status.hidden = false;
+    status.textContent = "Fetch both provider files before generating the report. Use Manual Upload while Playwright is awaiting setup.";
+    return true;
+}
+
+
+/* ---------- THEME ---------- */
+
+function updateTheme(theme) {
+    document.body.classList.toggle("dark", theme === "dark");
+    themeButtons.forEach(button => {
+        button.setAttribute("aria-checked", String(theme === "dark"));
+    });
+}
+
+let savedTheme = "dark";
+try {
+    if (localStorage.getItem("rupeebiz-theme") === "light") savedTheme = "light";
+} catch {
+    // The theme controls still work when browser storage is unavailable.
+}
+updateTheme(savedTheme);
+
+themeButtons.forEach(button => {
+    button.addEventListener("click", () => {
+        const theme = document.body.classList.contains("dark") ? "light" : "dark";
+        updateTheme(theme);
+        try {
+            localStorage.setItem("rupeebiz-theme", theme);
+        } catch {
+            // Keep the selected theme for this session.
+        }
+        addAudit("Theme Changed", theme === "dark" ? "Dark mode enabled" : "Light mode enabled");
+    });
+});
+
+
+/* ---------- MOBILE SIDEBAR ---------- */
+
+menuToggle.addEventListener("click", () => {
+
+    sidebar.classList.toggle("open");
+
+});
+
+
+/* ---------- NOTIFICATIONS ---------- */
+
+document.getElementById("notificationBtn").addEventListener("click", () => {
+
+    showToast("You have 8 demo exceptions and 3 demo approvals.");
+
+});
+
+
+/* ---------- FILE SELECTION ---------- */
+
+browseBtn.addEventListener("click", () => {
+
+    fileInput.click();
+
+});
+
+
+fileInput.addEventListener("change", () => {
+
+    addFiles(fileInput.files);
+
+    fileInput.value = "";
+
+});
+
+
+function addFiles(files) {
+
+    const acceptedExtensions = [".xlsx", ".xls", ".csv", ".json"];
+
+    Array.from(files).forEach(file => {
+
+        const extension = file.name.toLowerCase().slice(
+            file.name.lastIndexOf(".")
+        );
+
+        if (!acceptedExtensions.includes(extension)) {
+
+            showToast("Unsupported file: " + file.name);
+
+            return;
+        }
+
+        const duplicate = selectedFiles.some(
+            item => item.name === file.name && item.size === file.size
+        );
+
+        if (!duplicate) {
+            selectedFiles.push(file);
+        }
+
+    });
+
+    renderSelectedFiles();
+
+}
+
+
+function renderSelectedFiles() {
+
+    selectedFilesContainer.innerHTML = "";
+
+    selectedFiles.forEach((file, index) => {
+
+        const item = document.createElement("div");
+
+        item.className = "file-item";
+
+        item.innerHTML = `
+            <span>
+                ▤ ${escapeHTML(file.name)}
+                <small>(${formatFileSize(file.size)})</small>
+            </span>
+
+            <button title="Remove file" aria-label="Remove file">
+                ×
+            </button>
+        `;
+
+        item.querySelector("button").addEventListener("click", () => {
+
+            selectedFiles.splice(index, 1);
+
+            renderSelectedFiles();
+
+        });
+
+        selectedFilesContainer.appendChild(item);
+
+    });
+
+    const busy = processingReports.has(activeReport);
+    processBtn.disabled = busy || selectedFiles.length === 0;
+    processBtn.textContent = busy ? "Processing demo..." : "Process Selected Files →";
+
+}
+
+
+function formatFileSize(bytes) {
+
+    if (bytes < 1024) {
+        return bytes + " B";
+    }
+
+    if (bytes < 1024 * 1024) {
+        return (bytes / 1024).toFixed(1) + " KB";
+    }
+
+    return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+
+}
+
+
+/* ---------- DRAG AND DROP ---------- */
+
+dropZone.addEventListener("dragover", event => {
+
+    event.preventDefault();
+
+    dropZone.classList.add("drag-over");
+
+});
+
+
+dropZone.addEventListener("dragleave", () => {
+
+    dropZone.classList.remove("drag-over");
+
+});
+
+
+dropZone.addEventListener("drop", event => {
+
+    event.preventDefault();
+
+    dropZone.classList.remove("drag-over");
+
+    addFiles(event.dataTransfer.files);
+
+});
+
+
+dropZone.addEventListener("click", event => {
+
+    if (
+        event.target === dropZone ||
+        event.target.classList.contains("upload-symbol") ||
+        event.target.tagName === "H3" ||
+        event.target.tagName === "P"
+    ) {
+
+        fileInput.click();
+
+    }
+
+});
+
+
+/* ---------- PROCESSING ---------- */
+
+async function generatePurchaseDailyReview(event) {
+    event.preventDefault();
+    if (workspaceRole() !== "employee") return;
+    const form = event.currentTarget;
+    if (needsProviderFiles(form)) return;
+    const monthly = event.submitter?.value !== "daily-review";
+    const status = form.querySelector('[role="status"]');
+    if (location.port !== "8770" || !["127.0.0.1", "localhost"].includes(location.hostname)) {
+        status.textContent = "Open the local FastAPI Hub on port 8770 and select the files there.";
+        return;
+    }
+    const buttons = [...form.querySelectorAll('button[type="submit"]')];
+    if (buttons.some(button => button.disabled)) return;
+    buttons.forEach(button => button.disabled = true);
+    status.textContent = monthly ? "Updating the monthly Tracker in Excel. Keep this page open."
+        : "Checking daily inputs. Large bank files may take a few minutes.";
+    try {
+        const data = new FormData(form);
+        const route = monthly ? "monthly" : "daily-review";
+        const response = await fetch("/api/reports/purchase-tracker/" + route, {
+            method: "POST", body: data
+        });
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            throw new Error(typeof result.detail === "string" ? result.detail : "Could not prepare provider inputs.");
+        }
+        const title = monthly ? "Monthly Tracker" : "Daily Input Review";
+        const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+        const mime = response.headers.get("Content-Type") || "";
+        const extension = mime.includes(".binary.") ? ".xlsb" : ".xlsx";
+        const name = "Purchase Tracker " + title + " " + data.get("business_date") + " - " + timestamp + extension;
+        const file = new File([await response.blob()], name, { type: response.headers.get("Content-Type") });
+        try {
+            await saveReports([file], "Purchase Tracker · " + title);
+            status.textContent = title + " saved to Generated Reports.";
+        } catch {
+            downloadReport({ name, blob: file });
+            status.textContent = title + " downloaded.";
+        }
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        buttons.forEach(button => button.disabled = false);
+    }
+}
+
+processBtn.addEventListener("click", simulateProcessing);
+
+stockUpload.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (workspaceRole() !== "employee") return;
+    if (needsProviderFiles(stockUpload)) return;
+    const message = document.getElementById("stockStatus");
+    const fallback = document.getElementById("stockFallback");
+    message.hidden = false;
+    fallback.replaceChildren();
+    const isHubServer = location.protocol === "http:" && location.port === "8770"
+        && ["127.0.0.1", "localhost"].includes(location.hostname);
+    if (!isHubServer) {
+        const link = document.createElement("a");
+        link.href = "http://127.0.0.1:8770/#employee";
+        link.textContent = "Open the FastAPI Hub";
+        message.replaceChildren("Start RupeeBiz Hub.cmd, then ", link,
+            " and reselect your files. This page only serves the frontend.");
+        return;
+    }
+    const form = new FormData(stockUpload);
+    const inputs = [["mrobo", "MROBO"], ["realrobo", "RealROBO"], ["payments", "Bank payments"]];
+    const button = stockUpload.querySelector("button[type=submit]");
+    if (button.disabled) return;
+    button.disabled = true;
+    message.textContent = "Generating the Main Report in Excel. Keep this page open.";
+    const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const run = inputs.map(([key, source]) => ({
+        name: form.get(key).name, source, report: "Daily Stock Report", time, status: "Processing"
+    }));
+    processingHistory.unshift(...run);
+    renderHistory();
+    try {
+        const response = await fetch("/api/reports/daily-stock", { method: "POST", body: form });
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            throw new Error(typeof result.detail === "string" ? result.detail : "Check the business date and all three Excel uploads.");
+        }
+        const day = form.get("business_date");
+        const preview = response.headers.get("X-Report-Scope") === "bank-preview";
+        const bankReviewRows = response.headers.get("X-Bank-Review-Rows");
+        const bankMessage = bankReviewRows === null ? "Review the bank exceptions before using it."
+            : `${response.headers.get("X-Updated-Parties")} HDFC parties updated. ${bankReviewRows} statement rows need review. Other amounts come from the reference workbook.`;
+        const name = "Main Report " + day + (preview ? " - bank preview" : "") + ".xlsx";
+        const file = new File([await response.blob()], name, { type: response.headers.get("Content-Type") });
+        const label = preview ? "Daily Stock Report · Bank preview" : "Daily Stock Report";
+        run.forEach(item => item.status = preview ? "Bank preview" : "Completed");
+        processingCount += run.length;
+        document.getElementById("statFiles").textContent = processingCount.toLocaleString();
+        addAudit("Main Report generated", day + " · " + label);
+        try {
+            await saveReports([file], label);
+            message.textContent = preview
+                ? "Bank preview saved to Generated Reports. " + bankMessage
+                : "Main Report saved to Generated Reports.";
+        } catch {
+            message.textContent = "Main Report generated. The browser could not save it in Generated Reports.";
+            const download = document.createElement("button");
+            download.type = "button";
+            download.className = "secondary-button";
+            download.textContent = "Download Main Report";
+            download.addEventListener("click", () => downloadReport({ name, blob: file }));
+            fallback.append(download);
+        }
+    } catch (error) {
+        run.forEach(item => item.status = "Failed");
+        message.textContent = error.message;
+    } finally {
+        renderHistory();
+        button.disabled = false;
+    }
+});
+
+
+function simulateProcessing() {
+
+    if (workspaceRole() !== "employee" || !reportUpload.closest(".page.active") || processingReports.has(activeReport)) return;
+
+    if (!selectedFiles.length) {
+        showToast("Select files first.");
+        return;
+    }
+
+    const source = sourceType.value;
+    const reportKey = activeReport;
+    const reportName = reportDetails[reportKey].title;
+
+    const filesToProcess = [...selectedFiles];
+
+    selectedFiles = [];
+    processingReports.add(reportKey);
+    renderSelectedFiles();
+
+    showToast("Simulating file processing...");
+
+    setTimeout(() => {
+
+        filesToProcess.forEach(file => {
+
+            const time = new Date().toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit"
+            });
+
+            processingHistory.unshift({
+
+                name: file.name,
+                source,
+                report: reportName,
+                time,
+                status: "Simulated"
+
+            });
+
+        });
+
+        processingCount += filesToProcess.length;
+
+        document.getElementById("statFiles").textContent =
+            processingCount.toLocaleString();
+
+        renderHistory();
+
+        addAudit(
+            "Simulated Processing",
+            filesToProcess.length + " file(s) · " + reportName
+        );
+
+        processingReports.delete(reportKey);
+        renderSelectedFiles();
+        saveProcessingSummary(filesToProcess, source, reportName);
+
+    }, 1200);
+
+}
+
+
+/* ---------- PROCESSING HISTORY ---------- */
+
+function renderHistory() {
+
+    const tbody = document.getElementById("historyTable");
+
+    if (!processingHistory.length) {
+
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="5" class="empty-cell">
+                    No uploaded files yet.
+                </td>
+            </tr>
+        `;
+
+        return;
+    }
+
+    tbody.innerHTML = processingHistory.map(item => `
+        <tr>
+            <td>${escapeHTML(item.name)}</td>
+            <td>${escapeHTML(item.source)}</td>
+            <td>${escapeHTML(item.report)}</td>
+            <td>${escapeHTML(item.time)}</td>
+            <td>
+                <span class="status neutral">
+                    ${escapeHTML(item.status)}
+                </span>
+            </td>
+        </tr>
+    `).join("");
+
+}
+
+
+/* ---------- EXCEPTIONS ---------- */
+
+function renderExceptions() {
+
+    const tbody = document.getElementById("exceptionTable");
+
+    tbody.innerHTML = exceptions.map(item => {
+
+        const priorityClass =
+            item.priority === "High" ? "warning" :
+            item.priority === "Medium" ? "pending" :
+            "neutral";
+
+        const statusClass =
+            item.status === "Open" ? "warning" : "success";
+
+        return `
+            <tr>
+
+                <td>${escapeHTML(item.issue)}</td>
+
+                <td>${escapeHTML(item.report)}</td>
+
+                <td>
+                    <span class="status ${priorityClass}">
+                        ${escapeHTML(item.priority)}
+                    </span>
+                </td>
+
+                <td>
+                    <span class="status ${statusClass}">
+                        ${escapeHTML(item.status)}
+                    </span>
+                </td>
+
+                <td>
+                    ${
+                        item.status === "Open"
+                        ?
+                        `<button class="action-button"
+                            data-exception="${item.id}">
+                            Mark Reviewed
+                        </button>`
+                        :
+                        `<span class="status success">Reviewed</span>`
+                    }
+                </td>
+
+            </tr>
+        `;
+
+    }).join("");
+
+    tbody.querySelectorAll("[data-exception]").forEach(button => {
+
+        button.addEventListener("click", () => {
+
+            const id = Number(button.dataset.exception);
+
+            const item = exceptions.find(e => e.id === id);
+
+            if (item) {
+
+                item.status = "Reviewed";
+
+                renderExceptions();
+
+                const openCount = exceptions.filter(
+                    e => e.status === "Open"
+                ).length;
+
+                document.getElementById("statExceptions").textContent =
+                    openCount;
+
+                addAudit(
+                    "Exception Reviewed",
+                    item.issue
+                );
+
+                showToast("Marked as reviewed.");
+
+            }
+
+        });
+
+    });
+
+}
+
+
+/* ---------- APPROVALS ---------- */
+
+function renderApprovals() {
+
+    const tbody = document.getElementById("approvalTable");
+
+    tbody.innerHTML = approvals.map(item => {
+
+        const statusClass =
+            item.status === "Pending" ? "pending" : "success";
+
+        return `
+            <tr>
+
+                <td>${escapeHTML(item.request)}</td>
+
+                <td>${escapeHTML(item.module)}</td>
+
+                <td>${escapeHTML(item.date)}</td>
+
+                <td>
+                    <span class="status ${statusClass}">
+                        ${escapeHTML(item.status)}
+                    </span>
+                </td>
+
+                <td>
+
+                    ${
+                        item.status === "Pending"
+                        ?
+                        `<button class="action-button success"
+                            data-approval="${item.id}">
+                            Approve Demo
+                        </button>`
+                        :
+                        `<span class="status success">
+                            Approved
+                        </span>`
+                    }
+
+                </td>
+
+            </tr>
+        `;
+
+    }).join("");
+
+    tbody.querySelectorAll("[data-approval]").forEach(button => {
+
+        button.addEventListener("click", () => {
+
+            const id = Number(button.dataset.approval);
+
+            const item = approvals.find(a => a.id === id);
+
+            if (item) {
+
+                item.status = "Approved";
+
+                renderApprovals();
+
+                const pendingCount = approvals.filter(
+                    a => a.status === "Pending"
+                ).length;
+
+                document.getElementById("statApprovals").textContent =
+                    pendingCount;
+
+                addAudit(
+                    "Demo Approval",
+                    item.request
+                );
+
+                showToast("Demo approval recorded.");
+
+            }
+
+        });
+
+    });
+
+}
+
+
+/* ---------- INITIALIZATION ---------- */
+
+renderExceptions();
+renderApprovals();
+renderHistory();
+renderAudit();
+
+/* ---------- DEMO WORKSPACES AND SHARED REPORTS ---------- */
+
+const accessLanding = document.getElementById("accessLanding");
+const employeeWorkspace = document.getElementById("employeeWorkspace");
+const adminWorkspace = document.getElementById("adminWorkspace");
+const previewDialog = document.getElementById("reportPreview");
+const publishInput = document.getElementById("publishInput");
+const reportStore = "reports";
+const maxReportSize = 25 * 1024 * 1024;
+const reportExtensions = /\.(xlsx|xls|csv|json|pdf|txt)$/i;
+const libraryEvents = typeof BroadcastChannel === "function" ? new BroadcastChannel("rupeebiz-reports") : null;
+let reportDatabase;
+let libraryRequest = 0;
+
+function workspaceRole() {
+    return location.hash.slice(1);
+}
+
+function showWorkspace(restoreFocus = true) {
+    const role = workspaceRole();
+    accessLanding.hidden = role === "employee" || role === "admin";
+    employeeWorkspace.hidden = role !== "employee";
+    adminWorkspace.hidden = role !== "admin";
+    showAccessNetwork(!accessLanding.hidden);
+    if (previewDialog.open) previewDialog.close();
+    if (role === "employee") {
+        navigateTo("overview");
+        employeeWorkspace.querySelector(".nav-item.active")?.focus();
+    } else if (role === "admin") {
+        adminWorkspace.querySelector("h1").focus();
+        renderReportLibrary();
+    } else if (restoreFocus) {
+        accessLanding.querySelector(".access-choice").focus();
+    }
+    window.scrollTo(0, 0);
+}
+
+function openReportDatabase() {
+    if (!reportDatabase) {
+        reportDatabase = new Promise((resolve, reject) => {
+            const request = indexedDB.open("rupeebiz-central-data-hub", 1);
+            request.onupgradeneeded = () => request.result.createObjectStore(reportStore, { keyPath: "id", autoIncrement: true });
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        }).catch(error => {
+            reportDatabase = null;
+            throw error;
+        });
+    }
+    return reportDatabase;
+}
+
+async function saveReports(files, report) {
+    const db = await openReportDatabase();
+    await new Promise((resolve, reject) => {
+        const tx = db.transaction(reportStore, "readwrite");
+        const store = tx.objectStore(reportStore);
+        for (const file of files) {
+            store.add({ name: file.name, blob: file, report, created: Date.now() });
+        }
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+    });
+    libraryEvents?.postMessage("updated");
+    renderReportLibrary();
+}
+
+async function saveProcessingSummary(files, source, reportName) {
+    const csvCell = value => {
+        let text = String(value);
+        if (/^[\s]*[=+\-@]/.test(text)) text = "'" + text;
+        return '"' + text.replaceAll('"', '""') + '"';
+    };
+    const rows = [["Input file", "Source", "Requested report", "Status"],
+        ...files.map(file => [file.name, source, reportName, "Simulation only"])];
+    const contents = rows.map(row => row.map(csvCell).join(",")).join("\r\n");
+    const name = "Processing summary " + new Date().toISOString().replace(/[:.]/g, "-") + ".csv";
+    try {
+        await saveReports([new File([contents], name, { type: "text/csv" })], "Demo processing summary");
+        showToast("Demo processing summary saved to Generated Reports.");
+    } catch {
+        showToast("The demo finished, but the browser could not save its summary.");
+    }
+}
+
+async function renderReportLibrary() {
+    const role = workspaceRole();
+    if (role !== "employee" && role !== "admin") return;
+    const container = document.getElementById(role === "admin" ? "adminLibrary" : "employeeLibrary");
+    const current = ++libraryRequest;
+    try {
+        const db = await openReportDatabase();
+        const files = await new Promise((resolve, reject) => {
+            const request = db.transaction(reportStore).objectStore(reportStore).getAll();
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        if (current !== libraryRequest || workspaceRole() !== role) return;
+        container.replaceChildren();
+        if (!files.length) {
+            const empty = document.createElement("p");
+            empty.className = "library-empty";
+            empty.textContent = "No reports published yet.";
+            container.append(empty);
+            return;
+        }
+        for (const file of files.reverse()) {
+            const row = document.createElement("article");
+            row.className = "report-library-row";
+            const info = document.createElement("div");
+            const name = document.createElement("h3");
+            name.textContent = file.name;
+            const metadata = document.createElement("p");
+            metadata.textContent = [file.report, formatFileSize(file.blob.size), new Date(file.created).toLocaleString()].join(" · ");
+            info.append(name, metadata);
+            const actions = document.createElement("div");
+            actions.className = "library-actions";
+            const view = document.createElement("button");
+            view.type = "button";
+            view.className = "workspace-switch";
+            view.textContent = "View";
+            view.addEventListener("click", () => previewReport(file));
+            const download = document.createElement("button");
+            download.type = "button";
+            download.className = "primary-button";
+            download.textContent = "Download";
+            download.addEventListener("click", () => downloadReport(file));
+            actions.append(view, download);
+            row.append(info, actions);
+            container.append(row);
+        }
+    } catch {
+        if (current === libraryRequest) container.textContent = "The report library is unavailable in this browser.";
+    }
+}
+
+function downloadReport(file) {
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(file.blob);
+    link.href = url;
+    link.download = file.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function previewReport(file) {
+    const content = document.getElementById("previewContent");
+    document.getElementById("previewName").textContent = file.name;
+    document.getElementById("previewDetails").textContent = file.report + " · " + formatFileSize(file.blob.size);
+    const preview = document.createElement("pre");
+    preview.textContent = "Loading preview…";
+    content.replaceChildren(preview);
+    previewDialog.showModal();
+    try {
+        if (/\.xls(?:x|m|b)?$/i.test(file.name) && location.port === "8770"
+            && ["127.0.0.1", "localhost"].includes(location.hostname)) {
+            preview.textContent = "Reading the workbook and preparing charts…";
+            const data = new FormData();
+            data.append("workbook", file.blob, file.name);
+            const response = await fetch("/api/reports/infographic", { method: "POST", body: data });
+            if (response.ok) {
+                const summary = await response.json();
+                if (summary?.charts.length) {
+                    if (preview.isConnected && previewDialog.open) renderReportInfographic(content, summary);
+                    return;
+                }
+            }
+        }
+        if (/\.(csv|json|txt)$/i.test(file.name)) {
+            preview.textContent = (await file.blob.slice(0, 24000).text()) || "This file is empty.";
+            if (file.blob.size > 24000) preview.append("\nPreview truncated. Download the complete file to see the remaining content.");
+        } else if (/\.xlsx$/i.test(file.name)) {
+            preview.textContent = await previewWorksheet(file.blob);
+        } else {
+            preview.textContent = "This format can be viewed after downloading the original file.";
+        }
+    } catch {
+        preview.textContent = "Preview unavailable. Download the original report to open it.";
+    }
+}
+
+function renderReportInfographic(content, summary) {
+    const amountFormat = new Intl.NumberFormat("en-IN", {
+        style: "currency", currency: "INR", maximumFractionDigits: 2
+    });
+    const countFormat = new Intl.NumberFormat("en-IN");
+    const percentFormat = new Intl.NumberFormat("en-IN", { style: "percent", maximumFractionDigits: 1 });
+    const palette = ["#4169e1", "#14a899", "#8b5cf6", "#f59e0b", "#0ea5e9", "#e45980", "#629b34", "#b9692f"];
+    const number = (value, unit) => (unit === "INR" ? amountFormat : countFormat).format(value);
+    content.innerHTML = `
+        <div class="report-infographic">
+            <h3>${escapeHTML(summary.title)}</h3>
+            <p>${escapeHTML(summary.note)}</p>
+            <div class="report-charts">${summary.charts.map(chart => {
+                const max = Math.max(...chart.points.map(point => Math.abs(point.value)), 0) || 1;
+                const signed = chart.points.some(point => point.value < 0) || chart.title === "Closing differences";
+                const total = chart.points.reduce((sum, point) => sum + point.value, 0);
+                const showShare = !signed && total > 0;
+                let angle = 0;
+                const slices = showShare ? chart.points.map((point, index) => {
+                    const start = angle;
+                    angle += point.value / total * 360;
+                    return `${palette[index % palette.length]} ${start}deg ${angle}deg`;
+                }).join(", ") : "";
+                return `<section class="report-chart">
+                    <h4>${escapeHTML(chart.title)}</h4>
+                    <div class="report-chart-body ${showShare ? "has-share" : ""}">
+                    <div>
+                    ${signed ? '<div class="report-axis" aria-hidden="true"><span>Negative</span><span>Zero</span><span>Positive</span></div>' : ""}
+                    <ul>${chart.points.map((point, index) => {
+                        const color = signed ? (point.value < 0 ? "var(--orange)" : "var(--accent)")
+                            : palette[index % palette.length];
+                        const width = Math.abs(point.value) / max * (signed ? 50 : 100);
+                        const start = signed ? (point.value < 0 ? 50 - width : 50) : 0;
+                        return `
+                        <li>
+                            <div class="report-bar-label">
+                                <span>${escapeHTML(point.label)}</span>
+                                <strong>${number(point.value, chart.unit)}${showShare
+                                    ? ` <small>${percentFormat.format(point.value / total)}</small>` : ""}</strong>
+                            </div>
+                            <div class="report-bar-track ${signed ? "is-signed" : ""}" aria-hidden="true">
+                                <div class="report-bar" style="left:${start}%;width:${width}%;background:${color}"></div>
+                            </div>
+                            ${point.detail ? `<small>${escapeHTML(point.detail)}</small>` : ""}
+                        </li>`;
+                    }).join("")}</ul>
+                    </div>
+                    ${showShare ? `<figure class="report-share">
+                        <div class="report-donut" style="background:conic-gradient(${slices})" aria-hidden="true"></div>
+                        <figcaption><strong>${number(total, chart.unit)}</strong><span>Total of displayed rows</span></figcaption>
+                    </figure>` : ""}
+                    </div>
+                </section>`;
+            }).join("")}</div>
+        </div>`;
+}
+
+async function previewWorksheet(blob) {
+    const bytes = await blob.arrayBuffer();
+    const view = new DataView(bytes);
+    const decoder = new TextDecoder();
+    const parser = new DOMParser();
+    const records = new Map();
+    let footer = bytes.byteLength - 22;
+    const minFooter = Math.max(0, footer - 65535);
+    while (footer >= minFooter && view.getUint32(footer, true) !== 0x06054b50) footer--;
+    if (footer < minFooter) throw new Error("Missing workbook directory");
+    let pos = view.getUint32(footer + 16, true);
+    for (let count = view.getUint16(footer + 10, true); count > 0; count--) {
+        if (view.getUint32(pos, true) !== 0x02014b50) throw new Error("Invalid workbook directory");
+        const length = view.getUint16(pos + 28, true);
+        const name = decoder.decode(new Uint8Array(bytes, pos + 46, length));
+        records.set(name, { method: view.getUint16(pos + 10, true), size: view.getUint32(pos + 20, true),
+            expanded: view.getUint32(pos + 24, true), offset: view.getUint32(pos + 42, true) });
+        pos += 46 + length + view.getUint16(pos + 30, true) + view.getUint16(pos + 32, true);
+    }
+
+    async function readXml(name) {
+        const entry = records.get(name);
+        if (!entry || entry.expanded > 12 * 1024 * 1024) throw new Error("Worksheet preview limit");
+        const offset = entry.offset + 30 + view.getUint16(entry.offset + 26, true) + view.getUint16(entry.offset + 28, true);
+        let payload = new Blob([new Uint8Array(bytes, offset, entry.size)]);
+        if (entry.method === 8) {
+            const reader = payload.stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+            const chunks = [];
+            let size = 0;
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                size += value.byteLength;
+                if (size > 12 * 1024 * 1024) {
+                    await reader.cancel();
+                    throw new Error("Worksheet preview limit");
+                }
+                chunks.push(value);
+            }
+            payload = new Blob(chunks);
+        } else if (entry.method !== 0) {
+            throw new Error("Unsupported workbook compression");
+        }
+        return parser.parseFromString(await payload.text(), "application/xml");
+    }
+
+    const sheetPath = [...records.keys()].find(key => /^xl\/worksheets\/sheet\d+\.xml$/.test(key));
+    const sheet = await readXml(sheetPath);
+    const shared = records.has("xl/sharedStrings.xml")
+        ? Array.from((await readXml("xl/sharedStrings.xml")).getElementsByTagNameNS("*", "si"), item => item.textContent)
+        : [];
+    const rows = Array.from(sheet.getElementsByTagNameNS("*", "row")).slice(0, 25);
+    const lines = rows.map(row => Array.from(row.getElementsByTagNameNS("*", "c")).slice(0, 12).map(cell => {
+        const raw = cell.getElementsByTagNameNS("*", "v")[0]?.textContent || "";
+        if (cell.getAttribute("t") === "s") return shared[Number(raw)] || "";
+        if (cell.getAttribute("t") === "inlineStr") return cell.getElementsByTagNameNS("*", "is")[0]?.textContent || "";
+        return raw;
+    }).join("\t"));
+    return lines.length ? ["Worksheet preview · up to 25 rows and 12 cells per row", "", ...lines].join("\n") : "No worksheet data to preview.";
+}
+
+document.querySelectorAll("[data-role-route]").forEach(button => button.addEventListener("click", () => {
+    const next = button.dataset.roleRoute;
+    if (workspaceRole() === next) showWorkspace();
+    else location.hash = next;
+}));
+window.addEventListener("hashchange", showWorkspace);
+window.addEventListener("focus", renderReportLibrary);
+libraryEvents?.addEventListener("message", renderReportLibrary);
+document.getElementById("publishReport").addEventListener("click", () => {
+    if (workspaceRole() === "employee") publishInput.click();
+});
+publishInput.addEventListener("change", async () => {
+    const files = Array.from(publishInput.files);
+    publishInput.value = "";
+    if (workspaceRole() !== "employee" || !files.length) return;
+    if (files.some(file => !reportExtensions.test(file.name) || file.size > maxReportSize)) {
+        showToast("Choose supported report files no larger than 25 MB each.");
+        return;
+    }
+    try {
+        await saveReports(files, "Employee-published report");
+        showToast("Published to the shared report library.");
+    } catch {
+        showToast("The browser could not save these reports.");
+    }
+});
+function createAccessNetwork(canvas) {
+    const context = canvas.getContext("2d");
+    if (!context) return () => {};
+    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    let active = false;
+    let frame;
+    let width = 0;
+    let height = 0;
+    let seed = 5348;
+    function random() {
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        return seed / 4294967296;
+    }
+    const points = Array.from({ length: 82 }, (_, index) => ({
+        x: random(),
+        y: random(),
+        phase: index * 2.39996,
+        radius: 1.8 + (index % 5) * .33
+    }));
+
+    function render(time = 0) {
+        const dark = document.body.classList.contains("dark");
+        const clock = reduceMotion.matches ? 0 : time;
+        context.clearRect(0, 0, width, height);
+        const color = dark ? "48, 214, 251" : "0, 121, 161";
+        const reach = width < 540 ? 106 : 153;
+        const nodes = points.slice(0, width < 540 ? 48 : points.length).map(point => ({
+            x: point.x * width + 13 * Math.sin(clock / 2400 + point.phase),
+            y: point.y * height + 13 * Math.cos(clock / 2800 + point.phase),
+            radius: point.radius
+        }));
+        for (let i = 0; i < nodes.length; i++) {
+            const a = nodes[i];
+            for (let j = i + 1; j < nodes.length; j++) {
+                const b = nodes[j];
+                const distance = Math.hypot(a.x - b.x, a.y - b.y);
+                if (distance >= reach) continue;
+                context.strokeStyle = `rgba(${color},${(1 - distance / reach) * (dark ? .46 : .33)})`;
+                context.beginPath();
+                context.moveTo(a.x, a.y);
+                context.lineTo(b.x, b.y);
+                context.stroke();
+            }
+        }
+        context.fillStyle = `rgba(${color},${dark ? .86 : .62})`;
+        if (dark) {
+            context.shadowBlur = 9;
+            context.shadowColor = "#26ccf0";
+        }
+        for (const node of nodes) {
+            context.beginPath();
+            context.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
+            context.fill();
+        }
+        context.shadowBlur = 0;
+        if (active && !reduceMotion.matches) frame = requestAnimationFrame(render);
+    }
+
+    function refresh() {
+        cancelAnimationFrame(frame);
+        if (!active) return;
+        width = canvas.clientWidth;
+        height = canvas.clientHeight;
+        const scale = Math.min(devicePixelRatio || 1, 2);
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        context.setTransform(scale, 0, 0, scale, 0, 0);
+        render();
+    }
+
+    window.addEventListener("resize", refresh);
+    reduceMotion.addEventListener("change", refresh);
+    new MutationObserver(refresh).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    return visible => {
+        active = visible;
+        refresh();
+    };
+}
+
+const showAccessNetwork = createAccessNetwork(document.getElementById("accessNetwork"));
+showWorkspace(false);
+
+const hubHelpTopics = [
+    ["How do I upload source files?", 
+        "Open the report you want to run. On Daily Stock, Purchase Tracker, and RB Data, choose Manual Upload to select the files yourself. Daily Stock needs MROBO, RealROBO, and the HDFC statement or Payment Details workbook. Purchase Tracker needs the two provider exports and four bank statements."],
+    ["How does Playwright Upload work?", 
+        "On Daily Stock, Purchase Tracker, or RB Data, choose Playwright Upload to see Fetch MROBO and Fetch RealROBO. These buttons are awaiting script setup. For now, use Manual Upload for provider files. You can still drop bank and other source files in their manual upload areas."],
+    ["How do I update the Purchase Tracker?", 
+        "Select a business date in Purchase Tracker and upload MROBO, RealROBO, ICICI, ICICI (2), HDFC, and IDFC. Generate Monthly Tracker updates that date in the monthly workbook and recalculates the existing formulas. Generate Daily Input Review checks source coverage and flags possible overlaps or missing allocations."],
+    ["Where can I download my report?", 
+        "Open Generated Reports in the sidebar. Find your report and select Download. The admin workspace can also view and download available reports in the same Hub browser."],
+    ["What does Exception Management show?", 
+        "The Exceptions page currently shows demo entries. Live Purchase Tracker upload errors appear on the report page. Generate Daily Input Review to check for missing source dates, missing bank party allocations, and possible ICICI overlaps."],
+    ["How do I view a report as charts?",
+        "Open Generated Reports or the Admin report library and select View. The Hub shows charts for the Monthly Purchase Tracker, Daily Stock Report, and Daily Input Review. Use Download to open the complete workbook in Excel."],
+    ["Which files does the Daily Stock Report need?",
+        "Choose the business date and provide MROBO Today and RealROBO Today plus an HDFC statement (.xls or .xlsx) or a Payment Details .xlsx workbook. Select Generate Main Report. A raw HDFC statement produces a bank preview for reviewing the matched payments."],
+    ["Which business date should I choose?",
+        "Use the date recorded inside the source files. For Daily Stock, choose the date of the current reporting cutoff. For Purchase Tracker, choose the day you want to update in the monthly workbook. If the review shows no rows, check the dates inside the export."],
+    ["What can an admin do in the Hub?",
+        "Use Switch workspace and choose Admin to open the report library. Admins can view and download reports available in that browser. Use the Employee workspace to upload files and generate reports."]
+];
+
+const hubHelpOpen = document.getElementById("hubHelpOpen");
+const hubHelpPanel = document.getElementById("hubHelpPanel");
+const hubHelpQuestions = document.getElementById("hubHelpQuestions");
+const hubHelpReply = document.getElementById("hubHelpReply");
+const hubHelpClose = document.getElementById("hubHelpClose");
+
+function showHelpReply(answer) {
+    hubHelpReply.hidden = false;
+    hubHelpReply.textContent = answer;
+}
+
+for (const [question, answer] of hubHelpTopics) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = question;
+    button.addEventListener("click", () => showHelpReply(answer));
+    hubHelpQuestions.append(button);
+}
+
+function toggleHubHelp(open) {
+    hubHelpPanel.hidden = !open;
+    hubHelpOpen.setAttribute("aria-expanded", String(open));
+    hubHelpOpen.setAttribute("aria-label", open ? "Close RupeeBiz help" : "Open RupeeBiz help");
+    (open ? hubHelpClose : hubHelpOpen).focus();
+}
+
+hubHelpOpen.addEventListener("click", () => toggleHubHelp(hubHelpPanel.hidden));
+hubHelpClose.addEventListener("click", () => toggleHubHelp(false));
+hubHelpPanel.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+        event.preventDefault();
+        toggleHubHelp(false);
+    }
 });

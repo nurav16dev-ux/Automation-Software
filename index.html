@@ -1,20 +1,800 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Simple HTML Project</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <main class="card">
-    <span class="badge">Welcome</span>
-    <h1>Hello, World!</h1>
-    <p>This is a simple HTML project made with HTML, CSS, and JavaScript.</p>
-    <button id="messageButton" type="button">Click me</button>
-    <p id="message" class="message" aria-live="polite"></p>
-  </main>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rupeebiz Central Data Hub</title>
+    <link rel="stylesheet" href="style.css">
 
-  <script src="script.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+
+<body>
+
+<main class="access-landing" id="accessLanding">
+    <canvas class="access-network" id="accessNetwork" aria-hidden="true"></canvas>
+    <div class="access-header">
+        <img class="brand-icon" src="rupeebiz-mark.png" alt="" width="40" height="40">
+        <span>RupeeBiz Central Data Hub</span>
+        <button type="button" class="theme-switch" role="switch" aria-label="Dark mode" aria-checked="false">
+            <span class="theme-option" data-theme="light" aria-hidden="true"><span>☀</span></span>
+            <span class="theme-option" data-theme="dark" aria-hidden="true"><span>☾</span></span>
+        </button>
+    </div>
+    <div class="access-content">
+        <section class="access-panel" aria-labelledby="accessTitle">
+            <h1 id="accessTitle">Choose your login</h1>
+            <p>Choose how you want to open the Central Data Hub.</p>
+            <div class="access-options">
+                <button type="button" class="access-choice" data-role-route="employee">
+                    <span class="access-icon" aria-hidden="true">▤</span>
+                    <span><strong>Employee login</strong><small>Process and publish reports</small></span>
+                    <span class="access-arrow" aria-hidden="true">→</span>
+                </button>
+                <button type="button" class="access-choice" data-role-route="admin">
+                    <span class="access-icon" aria-hidden="true">◫</span>
+                    <span><strong>Admin login</strong><small>View and download reports</small></span>
+                    <span class="access-arrow" aria-hidden="true">→</span>
+                </button>
+            </div>
+            <p class="access-demo">Demo access · Reports stay in this browser</p>
+        </section>
+    </div>
+</main>
+
+<main class="admin-workspace" id="adminWorkspace" hidden>
+    <header class="access-header">
+        <img class="brand-icon" src="rupeebiz-mark.png" alt="" width="40" height="40">
+        <span>RupeeBiz Central Data Hub</span>
+        <button type="button" class="theme-switch" role="switch" aria-label="Dark mode" aria-checked="false">
+            <span class="theme-option" data-theme="light" aria-hidden="true"><span>☀</span></span>
+            <span class="theme-option" data-theme="dark" aria-hidden="true"><span>☾</span></span>
+        </button>
+        <button type="button" class="workspace-switch" data-role-route="">Switch workspace</button>
+    </header>
+    <div class="admin-content">
+        <h1 tabindex="-1">Admin report library</h1>
+        <p>View and download reports published by employees.</p>
+        <div class="report-library" id="adminLibrary" aria-live="polite"></div>
+    </div>
+</main>
+
+<div class="app-container" id="employeeWorkspace" hidden>
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar">
+
+        <a class="brand brand-home" href="#employee" data-goto="overview" aria-label="RupeeBiz employee dashboard">
+            <img class="brand-icon" src="rupeebiz-mark.png" alt="" width="40" height="40">
+            <div class="brand-text">
+                <h2>Rupeebiz</h2>
+                <span>Central Data Hub</span>
+            </div>
+        </a>
+
+        <div class="sidebar-label">WORKSPACE</div>
+
+        <nav class="navigation">
+
+            <button class="nav-item active" data-page="overview">
+                <span class="nav-icon">◫</span>
+                <span>Overview</span>
+            </button>
+
+            <button class="nav-item" data-page="history">
+                <span class="nav-icon">◷</span>
+                <span>Processing History</span>
+            </button>
+            <button class="nav-item" data-page="files">
+                <span class="nav-icon" aria-hidden="true">▤</span>
+                <span>Generated Reports</span>
+            </button>
+
+        </nav>
+
+        <div class="sidebar-label">REPORTS</div>
+
+        <nav class="navigation">
+
+            <button class="nav-item" data-page="rbdata">
+                <span class="nav-icon">▤</span>
+                <span>RB Data Report</span>
+            </button>
+
+            <button class="nav-item" data-page="summary">
+                <span class="nav-icon">▣</span>
+                <span>RB Summary Report</span>
+            </button>
+
+            <button class="nav-item" data-page="stock">
+                <span class="nav-icon">▥</span>
+                <span>Daily Stock Report</span>
+            </button>
+
+            <button class="nav-item" data-page="purchase">
+                <span class="nav-icon">▧</span>
+                <span>Purchase Tracker</span>
+            </button>
+
+            <button class="nav-item" data-page="sales">
+                <span class="nav-icon">⌁</span>
+                <span>Daily Sales Report</span>
+            </button>
+
+        </nav>
+
+        <div class="sidebar-label">CONTROL CENTRE</div>
+
+        <nav class="navigation">
+
+            <button class="nav-item" data-page="exceptions">
+                <span class="nav-icon">⚠</span>
+                <span>Exceptions</span>
+                <span class="nav-badge">8</span>
+            </button>
+
+            <button class="nav-item" data-page="approvals">
+                <span class="nav-icon">✓</span>
+                <span>Approvals</span>
+            </button>
+
+            <button class="nav-item" data-page="audit">
+                <span class="nav-icon">◴</span>
+                <span>Audit History</span>
+            </button>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+            <div class="system-card">
+                <div class="system-dot"></div>
+                <div>
+                    <strong>System Preview</strong>
+                    <span>Frontend prototype</span>
+                </div>
+            </div>
+
+        </div>
+
+    </aside>
+
+
+    <!-- MAIN AREA -->
+    <main class="main-area">
+
+        <!-- TOP BAR -->
+        <header class="topbar">
+
+            <div class="topbar-left">
+                <button class="menu-button" id="menuToggle">☰</button>
+
+                <div>
+                    <div class="breadcrumb">Workspace / <span id="breadcrumbTitle">Overview</span></div>
+                </div>
+            </div>
+
+            <div class="topbar-right">
+                <button type="button" class="theme-switch" role="switch" aria-label="Dark mode" aria-checked="false">
+                    <span class="theme-option" data-theme="light" aria-hidden="true"><span>☀</span></span>
+                    <span class="theme-option" data-theme="dark" aria-hidden="true"><span>☾</span></span>
+                </button>
+
+                <div class="demo-tag">DEMO DATA</div>
+
+                <button class="icon-button" id="notificationBtn" title="Notifications">
+                    ♧
+                </button>
+
+                <div class="user-profile">
+                    <div class="avatar">RB</div>
+                    <div class="user-info">
+                        <strong>RupeeBiz Employee</strong>
+                        <span>Employee workspace</span>
+                    </div>
+                </div>
+                <button type="button" class="workspace-switch" data-role-route="">Switch workspace</button>
+
+            </div>
+
+        </header>
+
+
+        <!-- CONTENT -->
+        <div class="content" id="mainContent">
+
+            <section class="page" id="page-files">
+                <div class="report-library-heading">
+                    <div><h1>Generated Reports</h1><p>Browse local outputs or publish a finished report to the admin library.</p></div>
+                    <button type="button" class="primary-button" id="publishReport">Publish report files</button>
+                    <input type="file" id="publishInput" accept=".xlsx,.xls,.csv,.json,.pdf,.txt" multiple hidden>
+                </div>
+                <div class="report-library" id="employeeLibrary" aria-live="polite"></div>
+            </section>
+
+            <!-- OVERVIEW PAGE -->
+            <section class="page active" id="page-overview">
+
+                <div class="page-heading">
+
+                    <div>
+                        <h1>Central Data Hub</h1>
+                        <p>Centralize, process and monitor your financial reporting workflows.</p>
+                    </div>
+
+                    <button class="primary-button" data-report-list>
+                        Choose a report
+                    </button>
+
+                </div>
+
+                <div class="welcome-banner">
+
+                    <div class="welcome-content">
+                        <span class="welcome-label">OPERATIONS WORKSPACE</span>
+                        <h2>Welcome to your reporting hub.</h2>
+                        <p>
+                            A centralized workspace for data intake, report generation,
+                            discrepancy monitoring and financial reporting.
+                        </p>
+
+                        <button class="welcome-button" data-report-list>
+                            Browse reports <span>→</span>
+                        </button>
+                    </div>
+
+                    <div class="welcome-graphic">
+                        <div class="graphic-circle circle-one"></div>
+                        <div class="graphic-circle circle-two"></div>
+                        <div class="graphic-center">
+                            <span>RB</span>
+                        </div>
+                        <div class="graphic-node node-one">▤</div>
+                        <div class="graphic-node node-two">↗</div>
+                        <div class="graphic-node node-three">▣</div>
+                    </div>
+
+                </div>
+
+
+                <!-- KPI CARDS -->
+                <div class="stats-grid">
+
+                    <div class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-label">Files Processed</span>
+                            <span class="stat-icon blue">▤</span>
+                        </div>
+                        <h2 id="statFiles">128</h2>
+                        <span class="stat-note">Demo activity</span>
+                    </div>
+
+                    <div class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-label">Reports Available</span>
+                            <span class="stat-icon purple">▣</span>
+                        </div>
+                        <h2>5</h2>
+                        <span class="stat-note">Reporting modules</span>
+                    </div>
+
+                    <div class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-label">Open Exceptions</span>
+                            <span class="stat-icon orange">⚠</span>
+                        </div>
+                        <h2 id="statExceptions">8</h2>
+                        <span class="stat-note warning-note">Require review</span>
+                    </div>
+
+                    <div class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-label">Pending Approvals</span>
+                            <span class="stat-icon green">✓</span>
+                        </div>
+                        <h2 id="statApprovals">3</h2>
+                        <span class="stat-note">Demo activity</span>
+                    </div>
+
+                </div>
+
+
+                <!-- WORKFLOW -->
+                <div class="section-heading">
+                    <div>
+                        <h2>Reporting Workflow</h2>
+                        <p>Overview of the proposed data processing pipeline.</p>
+                    </div>
+                </div>
+
+                <div class="workflow-grid">
+
+                    <div class="workflow-card">
+                        <div class="workflow-icon blue">⇧</div>
+                        <h3>Data Intake</h3>
+                        <p>Upload raw Excel, CSV and other supported files.</p>
+                        <span class="workflow-status">01 · INPUT</span>
+                    </div>
+
+                    <div class="workflow-card">
+                        <div class="workflow-icon purple">⚙</div>
+                        <h3>Processing</h3>
+                        <p>Validate, transform, map and reconcile source data.</p>
+                        <span class="workflow-status">02 · PROCESS</span>
+                    </div>
+
+                    <div class="workflow-card">
+                        <div class="workflow-icon green">▤</div>
+                        <h3>Report Generation</h3>
+                        <p>Generate standardized reports and calculations.</p>
+                        <span class="workflow-status">03 · OUTPUT</span>
+                    </div>
+
+                    <div class="workflow-card">
+                        <div class="workflow-icon orange">✓</div>
+                        <h3>Review & Control</h3>
+                        <p>Review exceptions, approve changes and track activity.</p>
+                        <span class="workflow-status">04 · CONTROL</span>
+                    </div>
+
+                </div>
+
+
+                <!-- REPORT CARDS -->
+                <div class="section-heading">
+                    <div>
+                        <h2 id="reportingModules" tabindex="-1">Reporting Modules</h2>
+                        <p>Access the five planned reporting workflows.</p>
+                    </div>
+                </div>
+
+                <div class="reports-grid">
+
+                    <div class="report-card" data-goto="rbdata">
+                        <div class="report-card-icon blue">▤</div>
+                        <div class="report-card-title">
+                            <h3>RB Data Report</h3>
+                            <span>01</span>
+                        </div>
+                        <p>Match bulk transaction data against API and robotics records.</p>
+                        <div class="report-footer">
+                            <span>Data Matching</span>
+                            <span class="arrow">→</span>
+                        </div>
+                    </div>
+
+                    <div class="report-card" data-goto="summary">
+                        <div class="report-card-icon purple">▣</div>
+                        <div class="report-card-title">
+                            <h3>RB Summary Report</h3>
+                            <span>02</span>
+                        </div>
+                        <p>Account-wise sales, balances and financial summaries.</p>
+                        <div class="report-footer">
+                            <span>Account Summary</span>
+                            <span class="arrow">→</span>
+                        </div>
+                    </div>
+
+                    <div class="report-card" data-goto="stock">
+                        <div class="report-card-icon green">▥</div>
+                        <div class="report-card-title">
+                            <h3>Daily Stock Report</h3>
+                            <span>03</span>
+                        </div>
+                        <p>Vendor sales, receipts, payments and stock reconciliation.</p>
+                        <div class="report-footer">
+                            <span>Daily Reconciliation</span>
+                            <span class="arrow">→</span>
+                        </div>
+                    </div>
+
+                    <div class="report-card" data-goto="purchase">
+                        <div class="report-card-icon orange">▧</div>
+                        <div class="report-card-title">
+                            <h3>Purchase Tracker</h3>
+                            <span>04</span>
+                        </div>
+                        <p>Monthly account-wise purchases, payments and balances.</p>
+                        <div class="report-footer">
+                            <span>Monthly Tracking</span>
+                            <span class="arrow">→</span>
+                        </div>
+                    </div>
+
+                    <div class="report-card" data-goto="sales">
+                        <div class="report-card-icon red">⌁</div>
+                        <div class="report-card-title">
+                            <h3>Daily Sales Report</h3>
+                            <span>05</span>
+                        </div>
+                        <p>Daily sales comparisons, highest sales and routing analysis.</p>
+                        <div class="report-footer">
+                            <span>Sales Monitoring</span>
+                            <span class="arrow">→</span>
+                        </div>
+                    </div>
+
+                </div>
+
+
+                <!-- ACTIVITY -->
+                <div class="section-heading">
+                    <div>
+                        <h2>Recent Activity</h2>
+                        <p>Latest activity in the prototype workspace.</p>
+                    </div>
+
+                    <button class="text-button" data-goto="history">
+                        View all →
+                    </button>
+                </div>
+
+                <div class="table-card">
+
+                    <div class="table-responsive">
+
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>ACTIVITY</th>
+                                    <th>MODULE</th>
+                                    <th>TIME</th>
+                                    <th>STATUS</th>
+                                </tr>
+                            </thead>
+
+                            <tbody id="activityTable">
+                                <tr>
+                                    <td>Sample file reconciliation</td>
+                                    <td>RB Data Report</td>
+                                    <td>10:42 AM</td>
+                                    <td><span class="status success">Completed</span></td>
+                                </tr>
+
+                                <tr>
+                                    <td>Purchase tracker review</td>
+                                    <td>Purchase Tracker</td>
+                                    <td>10:15 AM</td>
+                                    <td><span class="status pending">Pending</span></td>
+                                </tr>
+
+                                <tr>
+                                    <td>Sales difference detected</td>
+                                    <td>Daily Sales Report</td>
+                                    <td>09:55 AM</td>
+                                    <td><span class="status warning">Review</span></td>
+                                </tr>
+
+                                <tr>
+                                    <td>Vendor balance matching</td>
+                                    <td>Daily Stock Report</td>
+                                    <td>09:30 AM</td>
+                                    <td><span class="status success">Completed</span></td>
+                                </tr>
+                            </tbody>
+                        </table>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+
+            <div hidden>
+                <div class="upload-layout" id="reportUpload">
+
+                    <div class="panel">
+
+                        <div class="panel-heading">
+                            <h2>Upload Source Files</h2>
+                            <p>Select a source and upload your files.</p>
+                        </div>
+
+                        <label class="form-label" for="sourceType">Data Source</label>
+
+                        <select id="sourceType" class="form-select">
+                            <option value="mRobo">mRobo</option>
+                            <option value="realRobo">realRobo</option>
+                            <option value="API">API Data</option>
+                            <option value="other">Other Source</option>
+                        </select>
+
+                        <div class="drop-zone" id="dropZone">
+
+                            <div class="upload-symbol">⇧</div>
+
+                            <h3>Drag and drop files here</h3>
+
+                            <p>or click below to browse your computer</p>
+
+                            <input
+                                type="file"
+                                id="fileInput"
+                                multiple
+                                accept=".xlsx,.xls,.csv,.json"
+                            >
+
+                            <button class="secondary-button" id="browseBtn">
+                                Browse Files
+                            </button>
+
+                            <span class="file-hint">Excel, CSV and JSON files</span>
+
+                        </div>
+
+                        <div id="selectedFiles" class="selected-files"></div>
+
+                        <button class="primary-button full-button" id="processBtn" disabled>
+                            Process Selected Files →
+                        </button>
+
+                        <div class="notice">
+                            <strong>Prototype:</strong> file selection and processing are simulated.
+                            No data is sent to a server.
+                        </div>
+
+                    </div>
+
+
+                    <div class="panel">
+
+                        <div class="panel-heading">
+                            <h2>Processing Pipeline</h2>
+                            <p>Proposed processing steps.</p>
+                        </div>
+
+                        <div class="pipeline">
+
+                            <div class="pipeline-step">
+                                <div class="pipeline-number">1</div>
+                                <div>
+                                    <h3>File Intake</h3>
+                                    <p>Upload and identify source files.</p>
+                                </div>
+                            </div>
+
+                            <div class="pipeline-step">
+                                <div class="pipeline-number">2</div>
+                                <div>
+                                    <h3>Validation</h3>
+                                    <p>Check format, columns and data quality.</p>
+                                </div>
+                            </div>
+
+                            <div class="pipeline-step">
+                                <div class="pipeline-number">3</div>
+                                <div>
+                                    <h3>Transformation</h3>
+                                    <p>Map columns and apply business rules.</p>
+                                </div>
+                            </div>
+
+                            <div class="pipeline-step">
+                                <div class="pipeline-number">4</div>
+                                <div>
+                                    <h3>Reconciliation</h3>
+                                    <p>Match records and identify discrepancies.</p>
+                                </div>
+                            </div>
+
+                            <div class="pipeline-step">
+                                <div class="pipeline-number">5</div>
+                                <div>
+                                    <h3>Report Output</h3>
+                                    <p>Generate the standardized report.</p>
+                                </div>
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+
+            <div hidden>
+                <form class="panel stock-upload" id="stockUpload">
+                    <div class="panel-heading">
+                        <h2>Generate Main Report</h2>
+                        <p>Use provider workbooks and bank records for the same business date and cutoff.</p>
+                    </div>
+                    <label class="form-label" for="stockDate">Business date</label>
+                    <input id="stockDate" name="business_date" class="form-select" type="date" value="2026-11-25" required>
+                    <label class="form-label" for="stockMrobo">MROBO Today</label>
+                    <input id="stockMrobo" name="mrobo" class="form-select" type="file" accept=".xlsx" required>
+                    <label class="form-label" for="stockRealrobo">RealROBO Today</label>
+                    <input id="stockRealrobo" name="realrobo" class="form-select" type="file" accept=".xlsx" required>
+                    <label class="form-label" for="stockPayments">HDFC Bank Statement or Payment Details (.xls, .xlsx)</label>
+                    <input id="stockPayments" name="payments" class="form-select" type="file" accept=".xls,.xlsx" required>
+                    <button class="primary-button full-button" type="submit">Generate Main Report</button>
+                    <p class="notice" id="stockStatus" role="status" hidden></p>
+                    <div id="stockFallback"></div>
+                </form>
+            </div>
+
+            <!-- HISTORY PAGE -->
+            <section class="page" id="page-history">
+
+                <div class="page-heading">
+                    <div>
+                        <h1>Processing History</h1>
+                        <p>View the simulated file processing activity.</p>
+                    </div>
+                </div>
+
+                <div class="panel">
+
+                    <div class="table-responsive">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>FILE NAME</th>
+                                    <th>SOURCE</th>
+                                    <th>REPORT</th>
+                                    <th>TIME</th>
+                                    <th>STATUS</th>
+                                </tr>
+                            </thead>
+                            <tbody id="historyTable">
+                                <tr>
+                                    <td colspan="5" class="empty-cell">
+                                        No uploaded files yet.
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+            </section>
+
+
+            <!-- REPORT PAGE TEMPLATE CONTENTS -->
+            <section class="page report-page" id="page-rbdata"></section>
+            <section class="page report-page" id="page-summary"></section>
+            <section class="page report-page" id="page-stock"></section>
+            <section class="page report-page" id="page-purchase"></section>
+            <section class="page report-page" id="page-sales"></section>
+
+
+            <!-- EXCEPTIONS PAGE -->
+            <section class="page" id="page-exceptions">
+
+                <div class="page-heading">
+                    <div>
+                        <h1>Exception Management</h1>
+                        <p>Review simulated data discrepancies and processing issues.</p>
+                    </div>
+                </div>
+
+                <div class="panel">
+
+                    <div class="table-responsive">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>ISSUE</th>
+                                    <th>REPORT</th>
+                                    <th>PRIORITY</th>
+                                    <th>STATUS</th>
+                                    <th>ACTION</th>
+                                </tr>
+                            </thead>
+
+                            <tbody id="exceptionTable"></tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+            </section>
+
+
+            <!-- APPROVALS PAGE -->
+            <section class="page" id="page-approvals">
+
+                <div class="page-heading">
+                    <div>
+                        <h1>Approvals</h1>
+                        <p>Review simulated report approval requests.</p>
+                    </div>
+                </div>
+
+                <div class="panel">
+
+                    <div class="table-responsive">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>REQUEST</th>
+                                    <th>MODULE</th>
+                                    <th>DATE</th>
+                                    <th>STATUS</th>
+                                    <th>ACTION</th>
+                                </tr>
+                            </thead>
+                            <tbody id="approvalTable"></tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+            </section>
+
+
+            <!-- AUDIT PAGE -->
+            <section class="page" id="page-audit">
+
+                <div class="page-heading">
+                    <div>
+                        <h1>Audit History</h1>
+                        <p>Track prototype actions performed in this browser session.</p>
+                    </div>
+                </div>
+
+                <div class="panel">
+
+                    <div class="table-responsive">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>EVENT</th>
+                                    <th>DETAILS</th>
+                                    <th>TIME</th>
+                                </tr>
+                            </thead>
+                            <tbody id="auditTable"></tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+            </section>
+
+        </div>
+
+    </main>
+
+</div>
+
+
+<!-- TOAST -->
+<div class="toast" id="toast"></div>
+<dialog class="report-dialog" id="reportPreview" aria-labelledby="previewName">
+    <div class="report-dialog-header">
+        <h2 id="previewName"></h2>
+        <form method="dialog"><button class="workspace-switch">Close</button></form>
+    </div>
+    <p id="previewDetails"></p>
+    <div id="previewContent"></div>
+</dialog>
+
+<aside class="hub-help" aria-label="RupeeBiz help">
+    <section id="hubHelpPanel" class="hub-help-panel" aria-labelledby="hubHelpTitle" hidden>
+        <header class="hub-help-header">
+            <h2 id="hubHelpTitle">RupeeBiz Help</h2>
+            <button id="hubHelpClose" type="button" aria-label="Close help">×</button>
+        </header>
+        <div class="hub-help-content">
+            <p>Choose a question about the Hub.</p>
+            <div id="hubHelpQuestions" class="hub-help-questions"></div>
+            <div id="hubHelpReply" class="hub-help-reply" role="status" hidden></div>
+        </div>
+    </section>
+    <button class="hub-help-launcher" id="hubHelpOpen" type="button" aria-label="Open RupeeBiz help"
+        aria-expanded="false" aria-controls="hubHelpPanel">
+        <span class="hub-help-robot" aria-hidden="true"><span></span></span>
+        <span class="hub-help-bubble" aria-hidden="true">•••</span>
+    </button>
+</aside>
+
+<script src="script.js"></script>
+
 </body>
 </html>
