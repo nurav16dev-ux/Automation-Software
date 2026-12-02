@@ -10,7 +10,7 @@ import sys
 import uuid
 
 BASE = Path(__file__).resolve().parent
-sys.path.insert(0, str(BASE / "hub_deps"))
+sys.path.append(str(BASE / "hub_deps"))
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
