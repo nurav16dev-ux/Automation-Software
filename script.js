@@ -1772,4 +1772,5 @@ hubHelpPanel.addEventListener("keydown", event => {
         event.preventDefault();
         toggleHubHelp(false);
     }
+    
 });
