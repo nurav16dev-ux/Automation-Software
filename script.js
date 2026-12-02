@@ -494,8 +494,7 @@ function setupUploadMode(page, container) {
                 </div>
                 ${[["mrobo", "MROBO"], ["realrobo", "RealROBO"]].map(([source, name]) => `
                     <div class="provider-actions" role="group" aria-label="${name} actions">
-                        <button class="secondary-button" type="button" data-download-source="${source}" data-operator="airtel">Update ${name} Airtel</button>
-                        <button class="secondary-button" type="button" data-download-source="${source}" data-operator="vodafone">Update ${name} Vodafone</button>
+                        <button class="secondary-button" type="button" data-purchase-update="${source}">Update Purchase ${name}</button>
                         <button class="secondary-button" type="button" data-download-source="${source}">Stat ${name}</button>
                     </div>`).join("")}
                 <p role="status" data-download-status hidden></p>
@@ -559,16 +558,138 @@ function setupUploadMode(page, container) {
         input.checked = input.value === (uploadModes.get(page) ?? "manual");
         input.addEventListener("change", () => applyMode(input.value));
     });
-    downloads.querySelectorAll("[data-download-source]").forEach(button => {
-        button.addEventListener("click", () => {
+    downloads.querySelectorAll("[data-purchase-update]").forEach(button => {
+        button.addEventListener("click", async () => {
             if (workspaceRole() !== "employee") return;
             status.hidden = false;
-            status.textContent = button.dataset.operator
-                ? button.textContent + " is awaiting Playwright setup."
-                : "This Playwright script is awaiting setup. Use Manual Upload to select provider files.";
+            await runProviderPurchaseUpdate(button, panel, status);
+        });
+    });
+    downloads.querySelectorAll("[data-download-source]").forEach(button => {
+        button.addEventListener("click", async () => {
+            if (workspaceRole() !== "employee") return;
+            status.hidden = false;
+            await fetchProviderStatistics(button, page, panel, status);
         });
     });
     applyMode(uploadModes.get(page) ?? "manual");
+}
+
+async function runProviderPurchaseUpdate(button, panel, status) {
+    const provider = button.dataset.purchaseUpdate;
+    const label = provider === "mrobo" ? "MROBO" : "RealROBO";
+    if (location.protocol !== "http:" || location.port !== "8770"
+        || !["127.0.0.1", "localhost"].includes(location.hostname)) {
+        status.textContent = "Open the RupeeBiz Hub from its local server on port 8770 first.";
+        return;
+    }
+
+    const actionButtons = [...panel.querySelectorAll(".provider-actions button")];
+    actionButtons.forEach(item => item.disabled = true);
+    status.textContent = "Starting " + label + " purchase update. The script will click Airtel and Vodafone for each account; keep Chrome open and visible.";
+    try {
+        const startResponse = await fetch("/api/providers/purchase-update/" + provider, {
+            method: "POST",
+            cache: "no-store"
+        });
+        const started = await startResponse.json().catch(() => ({}));
+        if (!startResponse.ok) {
+            throw new Error(typeof started.detail === "string" ? started.detail : label + " purchase update could not start.");
+        }
+
+        const jobId = started.job_id;
+        if (!jobId) throw new Error("The server did not return a purchase update job ID.");
+
+        while (true) {
+            await new Promise(resolve => setTimeout(resolve, 1500));
+            const pollResponse = await fetch("/api/providers/purchase-update/jobs/" + encodeURIComponent(jobId), {
+                cache: "no-store"
+            });
+            const job = await pollResponse.json().catch(() => ({}));
+            if (!pollResponse.ok) {
+                throw new Error(typeof job.detail === "string" ? job.detail : "Could not read the purchase update status.");
+            }
+            if (job.status === "running") {
+                status.textContent = label + " purchase updater is working through the accounts. Keep this page and Chrome open.";
+                continue;
+            }
+            if (job.status === "completed") {
+                status.textContent = label + " updater finished. Summary report: " + job.summary + ". Review its account and click errors there.";
+                addAudit("Provider Purchase Update", label + " · summary: " + job.summary);
+                break;
+            }
+            throw new Error(job.detail || (label + " purchase updater failed. Check the Desktop summary report."));
+        }
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        actionButtons.forEach(item => item.disabled = false);
+    }
+}
+
+async function fetchProviderStatistics(button, page, panel, status) {
+    const provider = button.dataset.downloadSource;
+    const label = provider === "mrobo" ? "MROBO" : "RealROBO";
+    if (location.protocol !== "http:" || location.port !== "8770"
+        || !["127.0.0.1", "localhost"].includes(location.hostname)) {
+        status.textContent = "Open the RupeeBiz Hub from its local server on port 8770 first.";
+        return;
+    }
+
+    const today = new Date();
+    const localToday = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
+    const dateInput = panel.querySelector('input[name="business_date"]');
+    const selectedDate = dateInput?.value || (page === "rbdata" ? localToday : "");
+    if (!selectedDate) {
+        status.textContent = "Choose the Business date before fetching provider statistics.";
+        dateInput?.focus();
+        return;
+    }
+
+    const statButtons = [...panel.querySelectorAll('.provider-actions [data-download-source]:not([data-operator])')];
+    statButtons.forEach(item => item.disabled = true);
+    status.textContent = "Running Playwright for " + label + " for " + selectedDate + ". Keep this page open while it fetches the report.";
+    try {
+        const response = await fetch("/api/providers/stat/" + provider, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ business_date: selectedDate })
+        });
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            throw new Error(typeof result.detail === "string" ? result.detail : label + " report fetch failed.");
+        }
+
+        const blob = await response.blob();
+        const disposition = response.headers.get("Content-Disposition") || "";
+        const filenameMatch = disposition.match(/filename\*?=(?:UTF-8''|\")?([^;\"]+)/i);
+        const serverFilename = filenameMatch
+            ? decodeURIComponent(filenameMatch[1].replace(/\"/g, "").trim())
+            : label + "_Statistics_Centralized.xlsx";
+        const extension = serverFilename.match(/\.[^.]+$/)?.[0] || ".xlsx";
+        const filename = label + "_Statistics_" + selectedDate + "_Centralized" + extension;
+        const file = new File([blob], filename, { type: blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+
+        if (page === "rbdata") {
+            sourceType.value = provider === "mrobo" ? "mRobo" : "realRobo";
+            addFiles([file]);
+        } else {
+            const input = panel.querySelector(`input[type="file"][name="${provider}"]`);
+            if (!input) throw new Error("Could not find the " + label + " upload field on this report page.");
+            const transfer = new DataTransfer();
+            transfer.items.add(file);
+            input.files = transfer.files;
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+
+        downloadReport({ name: file.name, blob: file });
+        addAudit("Provider Statistics fetched", label + " · " + file.name);
+        status.textContent = label + " report for " + selectedDate + " fetched, downloaded, and attached: " + file.name;
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        statButtons.forEach(item => item.disabled = false);
+    }
 }
 
 function needsProviderFiles(form) {
@@ -576,7 +697,7 @@ function needsProviderFiles(form) {
     if (["mrobo", "realrobo"].every(name => form.elements[name].files.length)) return false;
     const status = form.querySelector("[data-download-status]");
     status.hidden = false;
-    status.textContent = "Fetch both provider files before generating the report. Use Manual Upload while Playwright is awaiting setup.";
+    status.textContent = "Click Stat MROBO and Stat RealROBO to fetch and attach both provider reports before generating the report.";
     return true;
 }
 
@@ -1599,7 +1720,7 @@ const hubHelpTopics = [
     ["How do I upload source files?", 
         "Open the report you want to run. On Daily Stock, Purchase Tracker, and RB Data, choose Manual Upload to select the files yourself. Daily Stock needs MROBO, RealROBO, and the raw HDFC statement. Purchase Tracker needs the two provider exports and four bank statements."],
     ["How does Playwright Upload work?", 
-        "On Daily Stock, Purchase Tracker, or RB Data, choose Playwright Upload to see Stat MROBO and Stat RealROBO. These buttons are awaiting script setup. For now, use Manual Upload for provider files. You can still drop bank and other source files in their manual upload areas."],
+        "Choose the Business date first, then select Playwright Upload and click Stat MROBO or Stat RealROBO. Each button runs the matching local Playwright script for that date, downloads its Statistics workbook, and attaches the file to the report page. Chrome must be running with remote debugging on port 9222."],
     ["How do I update the Purchase Tracker?", 
         "Select a business date in Purchase Tracker and upload MROBO, RealROBO, ICICI, ICICI (2), HDFC, and IDFC. Generate Monthly Tracker updates that date in the monthly workbook and recalculates the existing formulas. Generate Daily Input Review checks source coverage and flags possible overlaps or missing allocations."],
     ["Where can I download my report?", 
