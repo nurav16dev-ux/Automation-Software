@@ -7,6 +7,7 @@ import time
 from tempfile import mkdtemp
 import os
 import sys
+import uuid
 
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE / "hub_deps"))
@@ -29,6 +30,7 @@ PURCHASE_REVIEW = "/api/reports/purchase-tracker/daily-review"
 PURCHASE_MONTH = "/api/reports/purchase-tracker/monthly"
 REPORT_INFOGRAPHIC = "/api/reports/infographic"
 PROVIDER_STAT_PATH = "/api/providers/stat"
+PURCHASE_UPDATE_PATH = "/api/providers/purchase-update"
 INFOGRAPHIC_LIMIT = 256 * 1024 * 1024
 PLAYWRIGHT_HOME = Path(os.environ.get("RUPEEBIZ_PLAYWRIGHT_HOME", r"C:\Playwright"))
 PLAYWRIGHT_PYTHON = PLAYWRIGHT_HOME / "venv" / "Scripts" / "python.exe"
@@ -45,6 +47,21 @@ PROVIDER_STAT_JOBS = {
     },
 }
 _provider_stat_lock = threading.Lock()
+PURCHASE_UPDATE_JOBS = {
+    "mrobo": {
+        "label": "MROBO",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO_Update_Purchase.py",
+        "summary": Path.home() / "Desktop" / "MROBO_Purchase_Update_Summary.csv",
+    },
+    "realrobo": {
+        "label": "RealROBO",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo_Update_Purchase.py",
+        "summary": Path.home() / "Desktop" / "RealRobo_Purchase_Update_Summary.csv",
+    },
+}
+_purchase_update_lock = _provider_stat_lock
+_purchase_update_jobs_lock = threading.Lock()
+_purchase_update_jobs = {}
 DEFAULT_FRONTEND = BASE if (BASE / "index.html").is_file() else BASE / "RupeeBiz Hub Frontend"
 FRONTEND = Path(os.environ.get("RUPEEBIZ_FRONTEND", DEFAULT_FRONTEND))
 
@@ -54,7 +71,8 @@ async def local_upload_guard(request: Request, call_next):
     if request.method == "POST":
         if request.headers.get("origin") != f"{request.url.scheme}://{request.headers.get('host')}":
             return JSONResponse({"detail": "Open the Hub from the local server before uploading."}, status_code=403)
-        if request.url.path.startswith(PROVIDER_STAT_PATH + "/"):
+        if (request.url.path.startswith(PROVIDER_STAT_PATH + "/")
+                or request.url.path.startswith(PURCHASE_UPDATE_PATH + "/")):
             return await call_next(request)
         size = request.headers.get("content-length", "")
         is_review = request.url.path in {PURCHASE_REVIEW, PURCHASE_MONTH}
@@ -173,6 +191,84 @@ def fetch_provider_statistics(provider: str, business_date: date = Form(...)):
         )
     finally:
         _provider_stat_lock.release()
+
+
+def _run_purchase_update_job(job_id: str, job: dict):
+    script_env = os.environ.copy()
+    try:
+        result = subprocess.run(
+            [str(PLAYWRIGHT_PYTHON), str(job["script"])],
+            cwd=str(job["script"].parent),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=script_env,
+            timeout=45 * 60,
+            check=False,
+        )
+        output = (result.stdout or "") + ("\n" + result.stderr if result.stderr else "")
+        with _purchase_update_jobs_lock:
+            _purchase_update_jobs[job_id].update({
+                "status": "completed" if result.returncode == 0 else "failed",
+                "returncode": result.returncode,
+                "output": output[-6000:],
+                "detail": "" if result.returncode == 0 else (output.strip()[-1800:] or "The updater exited with an error."),
+            })
+    except subprocess.TimeoutExpired:
+        with _purchase_update_jobs_lock:
+            _purchase_update_jobs[job_id].update({
+                "status": "failed",
+                "detail": f"{job['label']} purchase update exceeded 45 minutes and was stopped.",
+            })
+    except Exception as exc:
+        with _purchase_update_jobs_lock:
+            _purchase_update_jobs[job_id].update({
+                "status": "failed",
+                "detail": f"Could not run {job['label']} purchase updater: {exc}",
+            })
+    finally:
+        _purchase_update_lock.release()
+
+
+@app.post(PURCHASE_UPDATE_PATH + "/{provider}")
+def start_purchase_update(provider: str):
+    job = PURCHASE_UPDATE_JOBS.get(provider)
+    if job is None:
+        raise HTTPException(404, "Unknown provider.")
+    if not PLAYWRIGHT_PYTHON.is_file():
+        raise HTTPException(503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}.")
+    if not job["script"].is_file():
+        raise HTTPException(503, f"The {job['label']} purchase updater was not found at {job['script']}.")
+    if not _purchase_update_lock.acquire(blocking=False):
+        raise HTTPException(409, "Another MROBO or RealROBO purchase update is already running.")
+
+    job_id = uuid.uuid4().hex
+    with _purchase_update_jobs_lock:
+        _purchase_update_jobs[job_id] = {
+            "provider": provider,
+            "label": job["label"],
+            "status": "running",
+            "summary": str(job["summary"]),
+            "output": "",
+            "detail": "",
+        }
+    threading.Thread(
+        target=_run_purchase_update_job,
+        args=(job_id, job),
+        daemon=True,
+    ).start()
+    return {"job_id": job_id, "status": "running", "label": job["label"]}
+
+
+@app.get(PURCHASE_UPDATE_PATH + "/jobs/{job_id}")
+def purchase_update_status(job_id: str):
+    with _purchase_update_jobs_lock:
+        job = _purchase_update_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Purchase update job was not found.")
+        return dict(job)
 
 
 @app.post(PURCHASE_REVIEW)
