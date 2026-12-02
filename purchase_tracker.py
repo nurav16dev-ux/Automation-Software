@@ -9,7 +9,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.datetime import from_excel
 from pyxlsb import open_workbook as open_binary_workbook
-from xlrd import XL_CELL_DATE, open_workbook as open_legacy_workbook, xldate_as_datetime
+from xlrd import XL_CELL_DATE, XL_CELL_ERROR, error_text_from_code, open_workbook as open_legacy_workbook, xldate_as_datetime
 
 
 MROBO = (
@@ -84,7 +84,7 @@ def extract(rows, columns, provider, id_column, date_column, label_columns):
     return records
 
 
-def worksheets(file, max_col=None):
+def worksheets(file, max_col=None, *, named=False):
     signature = file.read(8)
     file.seek(0)
     if signature.startswith(b"PK"):
@@ -95,12 +95,14 @@ def worksheets(file, max_col=None):
             with open_binary_workbook(file) as workbook:
                 for index in range(1, len(workbook.sheets) + 1):
                     with workbook.get_sheet(index) as sheet:
-                        yield ((row[0].r + 1, tuple(cell.v for cell in row[:max_col])) for row in sheet.rows(sparse=True))
+                        rows = ((row[0].r + 1, tuple(cell.v for cell in row[:max_col])) for row in sheet.rows(sparse=True))
+                        yield (workbook.sheets[index - 1], rows) if named else rows
         else:
             workbook = load_workbook(file, read_only=True, data_only=True, keep_links=False)
             try:
                 for sheet in workbook.worksheets:
-                    yield enumerate(sheet.iter_rows(max_col=max_col, values_only=True), 1)
+                    rows = enumerate(sheet.iter_rows(max_col=max_col, values_only=True), 1)
+                    yield (sheet.title, rows) if named else rows
             finally:
                 workbook.close()
     elif signature.startswith(bytes.fromhex("D0 CF 11 E0")) or signature[:2].hex() in {"0900", "0902", "0904", "0908"}:
@@ -108,13 +110,16 @@ def worksheets(file, max_col=None):
         try:
             for index in range(workbook.nsheets):
                 sheet = workbook.sheet_by_index(index)
-                yield (
+                rows = (
                     (i + 1, tuple(
-                        xldate_as_datetime(cell.value, workbook.datemode) if cell.ctype == XL_CELL_DATE else cell.value
+                        xldate_as_datetime(cell.value, workbook.datemode) if cell.ctype == XL_CELL_DATE
+                        else error_text_from_code.get(cell.value, "#N/A") if named and cell.ctype == XL_CELL_ERROR
+                        else cell.value
                         for cell in sheet.row_slice(i, end_colx=max_col)
                     ))
                     for i in range(sheet.nrows)
                 )
+                yield (sheet.name, rows) if named else rows
         finally:
             workbook.release_resources()
     else:
@@ -125,9 +130,10 @@ def worksheets(file, max_col=None):
             parser = HtmlRows()
             parser.feed(decoded)
             parser.close()
-            yield enumerate((row[:max_col] for row in parser.rows), 1)
+            rows = enumerate((row[:max_col] for row in parser.rows), 1)
         else:
-            yield enumerate(csv.reader(StringIO(decoded, newline=""), strict=True), 1)
+            rows = enumerate(csv.reader(StringIO(decoded, newline=""), strict=True), 1)
+        yield ("Sheet1", rows) if named else rows
 
 
 def provider_records(mrobo, realrobo):

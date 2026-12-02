@@ -6,7 +6,9 @@ param(
     [string]$BusinessDate,
     [string]$PaymentOverlay,
     [string]$BankTodayData,
-    [switch]$AllowPartialBankPreview
+    [string]$BfBalances,
+    [switch]$AllowPartialBankPreview,
+    [switch]$LeaveManualFieldsBlank
 )
 $ErrorActionPreference = 'Stop'
 $excel = $null
@@ -139,6 +141,45 @@ function Set-ReportValue($Cell, $Value) {
     }
 }
 
+function Get-BfOpeningBalance($Sheet, [string]$Formula) {
+    $pattern = "SUMIFS\((?<amount>'(?:Mrobotic|Real Robo) Today'!\`$H[\`$0-9]*:\`$H[\`$0-9]*),(?<description>'(?:Mrobotic|Real Robo) Today'!\`$D[\`$0-9]*:\`$D[\`$0-9]*),(?<criterion>'Main Report'!\`$G[0-9]+&`"\*`")\)"
+    $terms = [regex]::Matches($Formula, $pattern, 'IgnoreCase')
+    if ($terms.Count -ne 2) { return $null }
+    $counts = foreach ($term in $terms) {
+        'COUNTIFS({0},{1},{2},"<>")' -f $term.Groups['description'].Value,
+            $term.Groups['criterion'].Value, $term.Groups['amount'].Value
+    }
+    $present = $Sheet.Evaluate('=' + ($counts -join '+'))
+    if ($present -isnot [double] -or $present -le 0) { return $null }
+    $opening = $Sheet.Evaluate('=' + (($terms | ForEach-Object { $_.Value }) -join '+'))
+    if ($opening -is [double]) { return $opening }
+    return $null
+}
+
+function Clear-ManualReportFields($Sheet) {
+    # These inputs and dependent billing fields are deliberately left empty in the Hub export.
+    foreach ($columns in @('H:L', 'M:N', 'P:P', 'T:T', 'Z:AA', 'AF:AK', 'AO:AP')) {
+        $first, $last = $columns.Split(':')
+        $range = $Sheet.Range("${first}5:${last}398")
+        [void]$range.ClearContents()
+        $remaining = $range.Formula
+        for ($i = 1; $i -le $remaining.GetLength(0); $i++) {
+            for ($j = 1; $j -le $remaining.GetLength(1); $j++) {
+                if (-not [string]::IsNullOrEmpty([string]($remaining[$i, $j]))) {
+                    [void]$range.Cells.Item($i, $j).ClearContents()
+                }
+            }
+        }
+    }
+    $currentDiff = $Sheet.Range('Y5:Y398').Formula
+    for ($row = 5; $row -le 398; $row++) {
+        $formula = ([string]$currentDiff[($row - 4), 1]).Replace('$', '')
+        if ($formula -ne "=V${row}-W${row}" -or -not $Sheet.Cells.Item($row, 23).HasFormula) {
+            [void]$Sheet.Cells.Item($row, 25).ClearContents()
+        }
+    }
+}
+
 function Update-PaymentDetails($Sheet, $Path, [bool]$FreshPayments) {
     $payload = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $Path -Raw -Encoding UTF8)
     $updates = @($payload)
@@ -246,7 +287,9 @@ try {
     $mi = Get-InputExtent $m $mCols[7] 'MROBO upload' 4901
     $ri = Get-InputExtent $r $rCols[1] 'RealROBO upload' 50000
     if ($mi.Day -ne $ri.Day) {
-        throw 'The uploads cover different business dates.'
+        $mroboDate = [datetime]::FromOADate($mi.Day).ToString('yyyy-MM-dd')
+        $realRoboDate = [datetime]::FromOADate($ri.Day).ToString('yyyy-MM-dd')
+        throw "The uploads cover different business dates. MROBO: $mroboDate. RealROBO: $realRoboDate. Upload both files for the same date."
     }
     if ($BusinessDate -and [datetime]::FromOADate($mi.Day).ToString('yyyy-MM-dd') -ne $BusinessDate) {
         $inputDay = [datetime]::FromOADate($mi.Day).ToString('yyyy-MM-dd')
@@ -272,6 +315,59 @@ try {
     }
 
     $main = $referenceBook.Worksheets.Item('Main Report')
+    if ($LeaveManualFieldsBlank -and -not $providerOnly) {
+        Clear-ManualReportFields $main
+    }
+    if ($partialBank) {
+        $paymentFormulas = $main.Range('U5:U398').Formula
+        $lookupPattern = '^(=VLOOKUP\(\$?G[0-9]+,''Payment Details''!\$F\$3:\$K\$[0-9]+,''Payment Details''!\$?K\$?1,0\))'
+        for ($row = 5; $row -le 398; $row++) {
+            $formula = [string]$paymentFormulas[($row - 4), 1]
+            if ($formula -match $lookupPattern) {
+                # Carry the bank lookup forward without any template-day additions.
+                $lookup = $Matches[1] -replace '\$K\$[0-9]+,', '$$K$$398,'
+                if ($lookup -ne $formula) { $main.Cells.Item($row, 21).Formula = $lookup }
+            }
+        }
+    }
+    $bfValues = @()
+    $priorSales = @{}
+    $priorDiff = @{}
+    if ($providerOnly -or $BfBalances) {
+        $byParty = @{}
+        if ($BfBalances) {
+            $entries = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $BfBalances -Raw -Encoding UTF8)
+            foreach ($entry in $entries) {
+                if ($null -ne $entry.Difference) {
+                    $byParty[$entry.Party] = [double]::Parse([string]$entry.Difference, [Globalization.CultureInfo]::InvariantCulture)
+                }
+                if ($null -ne $entry.Sales) {
+                    $priorSales[$entry.Party] = [double]::Parse([string]$entry.Sales, [Globalization.CultureInfo]::InvariantCulture)
+                }
+                if ($null -ne $entry.YesterdayDiff) {
+                    $priorDiff[$entry.Party] = [double]::Parse([string]$entry.YesterdayDiff, [Globalization.CultureInfo]::InvariantCulture)
+                }
+            }
+        }
+        $partyNames = $main.Range('G5:G398').Value2
+        $formulas = $main.Range('X5:X398').Formula
+        for ($row = 5; $row -le 398; $row++) {
+            $party = ([string]$partyNames[($row - 4), 1]).Trim()
+            if ($party -and $priorSales.ContainsKey($party)) {
+                Set-ReportValue ($main.Cells.Item($row, 17)) $priorSales[$party]
+            }
+            if ($party -and $priorDiff.ContainsKey($party)) {
+                Set-ReportValue ($main.Cells.Item($row, 20)) $priorDiff[$party]
+            }
+            $formula = [string]$formulas[($row - 4), 1]
+            if (-not $party -or $formula -notmatch 'Mrobotic Today|Real Robo Today') { continue }
+            $value = if ($byParty.ContainsKey($party)) { $byParty[$party] }
+                elseif ($providerOnly) { Get-BfOpeningBalance $main $formula }
+            if ($null -eq $value) { continue }
+            $bfValues += @{ Row = $row; Column = 24; Value = $value }
+            Set-ReportValue ($main.Cells.Item($row, 24)) $value
+        }
+    }
     if ($PaymentOverlay -or $BankTodayData) { $main.Range('U5:U398').Calculate() }
     $main.Calculate()
     # Keep the template layout. Freeze only populated Main Report cells before
@@ -284,7 +380,9 @@ try {
     if ($providerOnly) {
         $mainFormulas = $block.Formula
         for ($row = 5; $row -le $lastRow; $row++) {
-            if ([string]::IsNullOrWhiteSpace([string]($mainValues[$row, 7]))) { continue }
+            $party = ([string]$mainValues[$row, 7]).Trim()
+            if (-not $party) { continue }
+            $hasTodaySales = $false
             foreach ($column in @(15, 18, 23)) {
                 $formula = [string]($mainFormulas[$row, $column])
                 if ($formula -notmatch "^=SUMIFS\('(Mrobotic Today|Real Robo Today)'!") { continue }
@@ -293,29 +391,89 @@ try {
                 $value = $mainValues[$row, $column]
                 if ($value -is [double]) {
                     $providerValues += @{ Row = $row; Column = $column; Value = $value }
+                    if ($column -eq 18) { $hasTodaySales = $true }
                 }
+            }
+            if ($priorSales.ContainsKey($party)) {
+                $providerValues += @{ Row = $row; Column = 17; Value = $priorSales[$party] }
+                $ratio = $mainValues[$row, 19]
+                if ($hasTodaySales -and $priorSales[$party] -ne 0 -and $ratio -is [double]) {
+                    $providerValues += @{ Row = $row; Column = 19; Value = $ratio }
+                }
+            }
+            if ($priorDiff.ContainsKey($party)) {
+                $providerValues += @{ Row = $row; Column = 20; Value = $priorDiff[$party] }
             }
         }
         if (-not $providerValues.Count) { throw 'The template did not yield provider-only values.' }
+        $providerValues += $bfValues
         if ($partialBank) {
             $matched = 0
             for ($row = 5; $row -le $lastRow; $row++) {
                 $party = ([string]$mainValues[$row, 7]).Trim()
+                $value = $mainValues[$row, 21]
+                $formula = [string]$mainFormulas[$row, 21]
                 if ($BankTodayData) {
-                    $value = $mainValues[$row, 21]
-                    if ($party -and ([string]$mainFormulas[$row, 21]) -match "^=VLOOKUP\(.*'Payment Details'!" -and
-                        $value -is [double] -and $value -ne 0) {
-                        $providerValues += @{ Row = $row; Column = 21; Value = $value }
-                    }
-                } elseif ($party -and $paymentTotals.ContainsKey($party)) {
-                    $value = $mainValues[$row, 21]
-                    $formula = [string]$mainFormulas[$row, 21]
+                    if (-not $party -or $formula -notmatch "^=VLOOKUP\(.*'Payment Details'!" -or
+                        $value -isnot [double] -or $value -eq 0) { continue }
+                } else {
+                    if (-not $party -or -not $paymentTotals.ContainsKey($party)) { continue }
                     if ($formula -notmatch "^=VLOOKUP\(.*'Payment Details'!" -or $value -isnot [double] -or
                         [Math]::Abs($value - $paymentTotals[$party]) -gt 0.000001) {
                         throw "Bank payment lookup could not be verified on Main Report row $row."
                     }
-                    $providerValues += @{ Row = $row; Column = 21; Value = $value }
-                    $matched++
+                }
+                $providerValues += @{ Row = $row; Column = 21; Value = $value }
+                $matched++
+                $receivable = $mainValues[$row, 22]
+                $receivableFormula = ([string]$mainFormulas[$row, 22]).Replace('$', '')
+                if ($receivable -is [double] -and $receivableFormula -match "^=U${row}\*\(100%\+E(\d+)\)$") {
+                    $rateRow = [int]$Matches[1]
+                    if ($rateRow -ge 5 -and $rateRow -le $lastRow) {
+                        $rate = $mainValues[$rateRow, 5]
+                        if ($rate -is [double] -or ($rate -is [int] -and $rate -ge 0)) {
+                            $providerValues += @{ Row = $row; Column = 22; Value = $receivable }
+                        }
+                    }
+                }
+                $verified = @{}
+                foreach ($entry in $providerValues) {
+                    if ($entry.Row -eq $row) { $verified[$entry.Column] = $entry.Value }
+                }
+                if (-not ($verified.ContainsKey(22) -and $verified.ContainsKey(23))) { continue }
+                $current = $mainValues[$row, 25]
+                $hasCarry = $priorDiff.ContainsKey($party) -and $byParty.ContainsKey($party) -and $verified.ContainsKey(24)
+                $carryFormula = "=T${row}+(V${row}-W${row})-X${row}"
+                $currentFormula = ([string]$mainFormulas[$row, 25]).Replace('$', '')
+                if ($current -isnot [double] -or
+                    ($currentFormula -ne "=V${row}-W${row}" -and
+                    -not ($hasCarry -and $currentFormula -eq $carryFormula))) { continue }
+                $providerValues += @{ Row = $row; Column = 25; Value = $current }
+                $adjusted = $mainValues[$row, 26]
+                $adjustedFormula = ([string]$mainFormulas[$row, 26]).Replace('$', '')
+                if ($hasCarry -and $adjusted -is [double] -and
+                    $adjustedFormula -in @("=IF(T${row}<0,Y${row}-T${row},Y${row})", $carryFormula)) {
+                    $providerValues += @{ Row = $row; Column = 26; Value = $adjusted }
+                }
+                $receivableBalance = $mainValues[$row, 16]
+                if ($receivableBalance -is [double] -and ([string]$mainFormulas[$row, 16]).Replace('$', '') -eq
+                    "=IF(Y${row}>0,Y${row},0)") {
+                    $providerValues += @{ Row = $row; Column = 16; Value = $receivableBalance }
+                    $requirement = $mainValues[$row, 14]
+                    $requirementFormula = ([string]$mainFormulas[$row, 14]).Replace('$', '')
+                    $expected = '=IFERROR(MAX(Q{0},R{0})*1.3,"-")-IFERROR(MIN(R{0},Q{0})-O{0}-P{0},"-")' -f $row
+                    if ($requirement -is [double] -and $requirementFormula -eq $expected -and
+                        $verified.ContainsKey(15) -and $verified.ContainsKey(17) -and $verified.ContainsKey(18)) {
+                        $providerValues += @{ Row = $row; Column = 14; Value = $requirement }
+                        $billing = $mainValues[$row, 32]
+                        $billingFormula = ([string]$mainFormulas[$row, 32]).Replace('$', '')
+                        $refs = [regex]::Matches($billingFormula, '[A-Z]{1,3}[0-9]+')
+                        if ($billing -is [double] -and $refs.Count -gt 0 -and
+                            @($refs | Where-Object { $_.Value -ne "N$row" }).Count -eq 0 -and
+                            $billingFormula -match '^=IF\(' -and $billingFormula -notmatch '[!\[\]]') {
+                            $providerValues += @{ Row = $row; Column = 32; Value = $billing }
+                        }
+                    }
                 }
             }
             if (-not $BankTodayData -and -not $matched) { throw 'Bank payments did not match any party in the Main Report template.' }
@@ -376,9 +534,32 @@ try {
         foreach ($entry in $providerValues) {
             Set-ReportValue ($main.Cells.Item($entry.Row, $entry.Column)) $entry.Value
         }
+        if ($partialBank) {
+            # Reuse the template totals after only verified payments and receivables are restored.
+            for ($column = 21; $column -le 22; $column++) {
+                $letter = if ($column -eq 21) { 'U' } else { 'V' }
+                for ($row = 5; $row -le $lastRow; $row++) {
+                    $formula = ([string]$mainFormulas[$row, $column]).Replace('$', '')
+                    if ($formula -notmatch "^=(?:SUM\(|SUBTOTAL\(9,)($letter)(\d+):$letter(\d+)\)$") { continue }
+                    $first = [int]$Matches[2]
+                    $last = [int]$Matches[3]
+                    if ($first -lt 5 -or $last -ge $row -or $first -gt $last) { continue }
+                    $values = $main.Range("$letter${first}:$letter$last").Value2
+                    if (@($values | Where-Object { $_ -is [double] }).Count -eq 0) { continue }
+                    $cell = $main.Cells.Item($row, $column)
+                    $cell.Formula = $formula
+                    $cell.Calculate()
+                    Set-ReportValue $cell $cell.Value2
+                }
+            }
+        }
         $preview = $block.Value2
         $allowed = @(2, 3, 4, 5, 6, 7, 15, 18, 23)
-        if ($partialBank) { $allowed += 21 }
+        if ($bfValues.Count) { $allowed += 24 }
+        if ($priorSales.Count) { $allowed += @(17, 19) }
+        if ($priorDiff.Count) { $allowed += 20 }
+        if ($partialBank) { $allowed += @(14, 16, 25, 26, 32) }
+        if ($partialBank) { $allowed += @(21, 22) }
         for ($row = 5; $row -le $lastRow; $row++) {
             for ($column = 1; $column -le $lastColumn; $column++) {
                 $value = $preview[$row, $column]
