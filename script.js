@@ -989,22 +989,29 @@ stockUpload.addEventListener("submit", async event => {
             throw new Error(typeof result.detail === "string" ? result.detail : "Check the business date and all three Excel uploads.");
         }
         const day = form.get("business_date");
+        const cutoff = form.get("cutoff_time");
         const scope = response.headers.get("X-Report-Scope");
+        const runId = response.headers.get("X-Report-Run-Id");
+        const issueCount = Number(response.headers.get("X-Report-Issues") || 0);
         const partial = scope === "partial-bank-preview";
         const preview = partial || scope === "bank-preview";
         const bankMessage = partial
             ? "The preview includes mapped payments. Fields that need prior closing balances or billing are blank."
             : "The preview includes mapped payments. Other amounts come from the reference workbook.";
-        const name = "Main Report " + day + (partial ? " - partial bank preview" : preview ? " - bank preview" : "") + ".xlsx";
+        const name = "Main Report " + day + " " + cutoff.replace(":", "")
+            + (partial ? " - partial bank preview" : preview ? " - bank preview" : "") + ".xlsx";
         const file = new File([await response.blob()], name, { type: response.headers.get("Content-Type") });
-        const label = partial ? "Daily Stock Report · Partial bank preview" : preview ? "Daily Stock Report · Bank preview" : "Daily Stock Report";
-        run.forEach(item => item.status = preview ? "Bank preview" : "Completed");
+        const label = "Daily Stock Report · " + cutoff
+            + (partial ? " · Partial bank preview" : preview ? " · Bank preview" : "");
+        run.forEach(item => item.status = issueCount ? "Needs review" : preview ? "Bank preview" : "Completed");
         processingCount += run.length;
         document.getElementById("statFiles").textContent = processingCount.toLocaleString();
-        addAudit("Main Report generated", day + " · " + label);
+        addAudit("Main Report generated", day + " · " + cutoff + " · " + label + (runId ? " · Run " + runId : ""));
         try {
             await saveReports([file], label);
-            message.textContent = preview
+            message.textContent = issueCount
+                ? "Main Report saved, but " + issueCount + " formula issue(s) were recorded for review. Run " + runId + "."
+                : preview
                 ? "Bank preview saved to Generated Reports. " + bankMessage
                 : "Main Report saved to Generated Reports.";
         } catch {
