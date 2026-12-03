@@ -606,11 +606,14 @@
                     <label class="form-label" for="stockDate">Business date</label>
                     <input id="stockDate" name="business_date" class="form-select" type="date" required>
                     <label class="form-label" for="stockMrobo">MROBO Today</label>
-                    <input id="stockMrobo" name="mrobo" class="form-select" type="file" accept=".xlsx" required>
+                    <input id="stockMrobo" name="mrobo" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required>
                     <label class="form-label" for="stockRealrobo">RealROBO Today</label>
-                    <input id="stockRealrobo" name="realrobo" class="form-select" type="file" accept=".xlsx" required>
+                    <input id="stockRealrobo" name="realrobo" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required>
                     <label class="form-label" for="stockPayments">Bank_today Workbook or Raw HDFC Statement</label>
-                    <input id="stockPayments" name="payments" class="form-select" type="file" accept=".xls,.xlsx,.xlsm" required>
+                    <input id="stockPayments" name="payments" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required>
+                    <label class="form-label" for="stockPreviousReport">Previous Day Daily Stock Report (optional)</label>
+                    <input id="stockPreviousReport" name="previous_report" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" data-optional>
+                    <p class="file-hint">Upload the finalized workbook with Main Report and both provider Today tabs to carry forward vendor closing balances.</p>
                     <button class="primary-button full-button" type="submit">Generate Main Report</button>
                     <p class="notice" id="stockStatus" role="status" hidden></p>
                     <div id="stockFallback"></div>

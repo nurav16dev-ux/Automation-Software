@@ -43,11 +43,11 @@ def parse_rows(rows, epoch):
             if all(name in headers for name in names):
                 columns = [headers.index(name) for name in names]
             continue
-        day, narration, ref, debit, credit, balance = (row[i] for i in columns)
+        day, narration, ref, debit, credit, balance = (row[i] if i < len(row) else None for i in columns)
         if isinstance(day, datetime):
             day = day.date()
-        elif isinstance(day, (float, int)) and epoch is not None and 1 <= day <= 100000:
-            day = xlrd.xldate_as_datetime(day, epoch).date()
+        elif isinstance(day, (float, int)) and 1 <= day <= 100000:
+            day = xlrd.xldate_as_datetime(day, epoch or 0).date()
         elif not isinstance(day, date):
             for fmt in ('%d/%m/%y', '%d/%m/%Y', '%d-%m-%Y'):
                 try:
@@ -55,7 +55,7 @@ def parse_rows(rows, epoch):
                     break
                 except ValueError:
                     continue
-        if isinstance(day, date) and str(narration).strip():
+        if isinstance(day, date) and narration is not None and str(narration).strip():
             yield number, day, str(narration), str(ref or '').strip(), debit, credit, balance
     if columns is None:
         raise ValueError('The expected HDFC transaction headers were not found.')
@@ -88,8 +88,54 @@ def money(value):
     return Decimal(str(value).replace(',', '').strip())
 
 
+def narration_words(value):
+    return " ".join(re.findall(r"[^\W_]+", value.casefold()))
+
+
+def narration_matcher(rules, parties):
+    aliases = defaultdict(set)
+    for key, (name, _) in parties.items():
+        for alias in (key, name):
+            normalized = narration_words(alias)
+            if normalized:
+                aliases[normalized].add(key)
+
+    keywords = []
+    for label, pattern in rules:
+        normalized = narration_words(pattern)
+        exact_key = label.strip().casefold()
+        candidates = {exact_key} if exact_key in parties else aliases.get(narration_words(label), set())
+        if normalized:
+            keywords.append((f" {normalized} ", candidates))
+
+    def match(text):
+        normalized = f" {narration_words(text)} "
+        explicit = [candidates for pattern, candidates in keywords if pattern in normalized]
+        matches = {key for candidates in explicit for key in candidates}
+        if len(matches) == 1 and all(explicit):
+            return matches.pop(), None
+        if len(matches) > 1 or (matches and explicit):
+            return None, "Multiple vendor matches"
+        # A complete party name or mapped vendor label is useful when the
+        # sheet has no separate narration rule for that vendor.
+        exact = {
+            key
+            for alias, candidates in aliases.items()
+            if len(alias.split()) >= 3 and f" {alias} " in normalized
+            for key in candidates
+        }
+        if len(exact) == 1 and not explicit:
+            return exact.pop(), None
+        if len(exact) > 1:
+            return None, "Multiple vendor matches"
+        return None, "Vendor missing from Payment Details" if explicit else "No vendor mapping"
+
+    return match
+
+
 def prepare(statement, reference, business_day, database=None):
     rules, parties = reference_rules(reference)
+    match_narration = narration_matcher(rules, parties)
     totals = defaultdict(Decimal)
     counts = Counter()
     seen = set()
@@ -117,15 +163,12 @@ def prepare(statement, reference, business_day, database=None):
         # Rows without bank references can legitimately have identical values.
         key_parts = identity if ref else (Path(statement).name, row, *identity)
         fingerprint = sha256(json.dumps(key_parts, default=str).encode()).hexdigest()
-        matches = {label.casefold() for label, pattern in rules if pattern in text.casefold()}
-        if len(matches) != 1 or not matches.issubset(parties):
-            reason = 'Multiple vendor matches' if len(matches) > 1 else (
-                'Vendor missing from Payment Details' if matches else 'No vendor mapping')
+        key, reason = match_narration(text)
+        if key is None:
             statuses[reason] += 1
             review.append((row, reason))
             journal[fingerprint] = (day.isoformat(), ref, str(debit), str(credit), None, reason)
             continue
-        key = matches.pop()
         journal[fingerprint] = (day.isoformat(), ref, str(debit), str(credit), key, 'Matched')
         totals[key] += debit - credit
         counts[key] += 1

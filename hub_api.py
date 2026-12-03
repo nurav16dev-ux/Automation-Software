@@ -10,7 +10,7 @@ import sys
 import uuid
 
 BASE = Path(__file__).resolve().parent
-sys.path.insert(0, str(BASE / "hub_deps"))
+sys.path.append(str(BASE / "hub_deps"))
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -18,6 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.background import BackgroundTask
 
 from hdfc_dashboard import BANK_TODAY_MAX_BYTES, MAX_BYTES, generate_main_report
+from stock_upload_formats import EXCEL_EXTENSIONS, stock_workbook_bytes
 from purchase_tracker import UPLOAD_EXTENSIONS, daily_input_review, provider_inputs
 from purchase_month import monthly_tracker
 from report_infographic import infographic
@@ -80,13 +81,13 @@ async def local_upload_guard(request: Request, call_next):
         if request.url.path == REPORT_INFOGRAPHIC:
             limit = INFOGRAPHIC_LIMIT
         if request.url.path == "/api/reports/daily-stock":
-            limit = 2 * MAX_BYTES + BANK_TODAY_MAX_BYTES
+            limit = 2 * MAX_BYTES + 2 * BANK_TODAY_MAX_BYTES
         if not size.isdigit() or int(size) > limit + 64 * 1024:
             detail = "Choose provider files up to 25 MB and bank files up to 75 MB each." if is_review else "Choose files no larger than 25 MB each."
             if request.url.path == REPORT_INFOGRAPHIC:
                 detail = "This workbook exceeds the 256 MB infographic preview limit."
             if request.url.path == "/api/reports/daily-stock":
-                detail = "Choose provider files up to 25 MB and a bank workbook up to 75 MB."
+                detail = "Choose provider files up to 25 MB and bank and previous-day workbooks up to 75 MB each."
             return JSONResponse({"detail": detail}, status_code=413)
     return await call_next(request)
 
@@ -97,18 +98,22 @@ def daily_stock(
     mrobo: UploadFile = File(...),
     realrobo: UploadFile = File(...),
     payments: UploadFile = File(...),
+    previous_report: UploadFile | None = File(None),
 ):
     uploads = {}
-    for key, file in (("mrobo", mrobo), ("realrobo", realrobo), ("payments", payments)):
-        allowed = {".xls", ".xlsx", ".xlsm"} if key == "payments" else {".xlsx"}
-        if Path(file.filename or "").suffix.lower() not in allowed:
-            raise HTTPException(400, "Use .xlsx for providers and upload Bank_today (.xlsx or .xlsm) or a raw HDFC statement.")
-        limit = BANK_TODAY_MAX_BYTES if key == "payments" else MAX_BYTES
+    for key, file in (("mrobo", mrobo), ("realrobo", realrobo), ("payments", payments),
+                      ("previous_report", previous_report)):
+        if file is None:
+            continue
+        if Path(file.filename or "").suffix.lower() not in EXCEL_EXTENSIONS:
+            raise HTTPException(400, "Choose an Excel workbook or template: .xls, .xlsx, .xlsm, .xlsb, .xlt, .xltx, or .xltm.")
+        limit = BANK_TODAY_MAX_BYTES if key in {"payments", "previous_report"} else MAX_BYTES
         content = file.file.read(limit + 1)
         if not content or len(content) > limit:
             raise HTTPException(400, f"The {key} workbook must be nonempty and at most {limit // (1024 * 1024)} MB.")
         uploads[key] = content
     try:
+        uploads = {key: stock_workbook_bytes(content, key) for key, content in uploads.items()}
         workbook, headers = generate_main_report(business_date, uploads, raw_bank_only=True)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None

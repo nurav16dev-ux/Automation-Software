@@ -16,6 +16,7 @@ from payment_overlay import NoPaymentDetails, bank_today_payload, payment_overla
 BASE = Path(__file__).resolve().parent
 REFERENCE = Path(r'C:\Users\ASUS\OneDrive\Desktop\reference\Daily stock report New  16-11-2026_ 6 PM.xlsm')
 REFERENCE_25 = REFERENCE.with_name('Daily stock report New 25-11-2026_12 AM.xlsm')
+REFERENCE_30 = Path.home() / 'OneDrive/Desktop/oct/Daily stock report New 30-11-2026_final pm.xlsm'
 MAX_BYTES = 25 * 1024 * 1024
 BANK_TODAY_MAX_BYTES = 75 * 1024 * 1024
 EXCEL_JOB = Lock()
@@ -24,12 +25,20 @@ def reference_for_day(day):
     configured = BASE / 'private-references' / f'{day.isoformat()}.xlsm'
     if configured.is_file():
         return configured
+    if day >= date(2026, 11, 30) and REFERENCE_30.is_file():
+        return REFERENCE_30
     if day == date(2026, 11, 25) and REFERENCE_25.is_file():
         return REFERENCE_25
     return REFERENCE
 
 
 def generate_main_report(day, uploads, *, raw_bank_only=False):
+    if raw_bank_only and day == date(2026, 12, 1) and 'previous_report' not in uploads and REFERENCE_30.is_file():
+        uploads = {**uploads, 'previous_report': REFERENCE_30.read_bytes()}
+    bf_updates = None
+    if raw_bank_only or 'previous_report' in uploads:
+        from bf_balance import bf_balances
+        bf_updates = bf_balances(day, uploads, include_tracker=not raw_bank_only)
     reference = reference_for_day(day)
     if raw_bank_only and reference == REFERENCE and day != date(2026, 11, 16) and REFERENCE_25.is_file():
         reference = REFERENCE_25
@@ -41,6 +50,8 @@ def generate_main_report(day, uploads, *, raw_bank_only=False):
         with TemporaryDirectory(prefix='rupeebiz-main-') as folder:
             paths = {}
             for slot, data in uploads.items():
+                if slot == 'previous_report':
+                    continue
                 if slot == 'payments' and data.startswith(bytes.fromhex('D0 CF 11 E0 A1 B1 1A E1')):
                     path = Path(folder) / 'statement.xls'
                     path.write_bytes(data)
@@ -92,12 +103,17 @@ def generate_main_report(day, uploads, *, raw_bank_only=False):
                     payment_args = ['-PaymentOverlay', str(payment_data)]
                     if raw_bank_only:
                         payment_args.append('-AllowPartialBankPreview')
+            if bf_updates is not None:
+                payload = Path(folder) / 'bf_balances.json'
+                payload.write_text(json.dumps(bf_updates), encoding='utf-8')
+                payment_args += ['-BfBalances', str(payload)]
             try:
                 result = run([
                     'powershell.exe', '-NoProfile', '-NonInteractive', '-File',
                     str(BASE / 'generate_main_report.ps1'), '-Reference', str(reference),
                     '-Mrobo', str(paths['mrobo']), '-RealRobo', str(paths['realrobo']),
-                    '-Output', str(output), '-BusinessDate', day.isoformat(), *payment_args,
+                    '-Output', str(output), '-BusinessDate', day.isoformat(),
+                    *(['-LeaveManualFieldsBlank'] if raw_bank_only else []), *payment_args,
                 ], capture_output=True, text=True, errors='replace', timeout=420)
             except TimeoutExpired:
                 raise ValueError('Excel did not finish generating the Main Report. Close other Excel workbooks and retry.') from None

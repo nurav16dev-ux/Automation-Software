@@ -544,7 +544,7 @@ function setupUploadMode(page, container) {
         for (const input of fields) {
             const provider = ["mrobo", "realrobo"].includes(input.name);
             input.closest(".upload-file-field").hidden = automated && provider;
-            input.required = !(automated && provider);
+            input.required = !input.hasAttribute("data-optional") && !(automated && provider);
         }
         if (isRbData) {
             const providers = ["mRobo", "realRobo"];
@@ -970,6 +970,7 @@ stockUpload.addEventListener("submit", async event => {
         return;
     }
     const form = new FormData(stockUpload);
+    if (!form.get("previous_report")?.size) form.delete("previous_report");
     const inputs = [["mrobo", "MROBO"], ["realrobo", "RealROBO"], ["payments", "Bank payments"]];
     const button = stockUpload.querySelector("button[type=submit]");
     if (button.disabled) return;
@@ -991,12 +992,9 @@ stockUpload.addEventListener("submit", async event => {
         const scope = response.headers.get("X-Report-Scope");
         const partial = scope === "partial-bank-preview";
         const preview = partial || scope === "bank-preview";
-        const bankReviewRows = response.headers.get("X-Bank-Review-Rows");
         const bankMessage = partial
-            ? (bankReviewRows === null ? "Payments come from Bank_today. " : `${bankReviewRows} bank rows need review. Payment shows matched HDFC only. `)
-                + "Fields that need prior closing balances or billing are blank."
-            : bankReviewRows === null ? "Review the bank exceptions before using it."
-            : `${response.headers.get("X-Updated-Parties")} HDFC parties updated. ${bankReviewRows} statement rows need review. Other amounts come from the reference workbook.`;
+            ? "The preview includes mapped payments. Fields that need prior closing balances or billing are blank."
+            : "The preview includes mapped payments. Other amounts come from the reference workbook.";
         const name = "Main Report " + day + (partial ? " - partial bank preview" : preview ? " - bank preview" : "") + ".xlsx";
         const file = new File([await response.blob()], name, { type: response.headers.get("Content-Type") });
         const label = partial ? "Daily Stock Report · Partial bank preview" : preview ? "Daily Stock Report · Bank preview" : "Daily Stock Report";
