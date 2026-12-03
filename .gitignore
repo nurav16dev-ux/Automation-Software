@@ -32,3 +32,7 @@ token.json
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Playwright browser profile and authentication
+/Playwright/existing_chrome/
+/Playwright/.auth/
