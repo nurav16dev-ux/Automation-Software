@@ -605,6 +605,15 @@
                     </div>
                     <label class="form-label" for="stockDate">Business date</label>
                     <input id="stockDate" name="business_date" class="form-select" type="date" required>
+                    <label class="form-label" for="stockCutoff">Report cutoff</label>
+                    <select id="stockCutoff" name="cutoff_time" class="form-select" required>
+                        <option value="">Select cutoff</option>
+                        <option value="10:00">10:00 AM</option>
+                        <option value="12:00">12:00 PM</option>
+                        <option value="14:00">2:00 PM</option>
+                        <option value="16:00">4:00 PM</option>
+                        <option value="18:00">6:00 PM</option>
+                    </select>
                     <label class="form-label" for="stockMrobo">MROBO Today</label>
                     <input id="stockMrobo" name="mrobo" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required>
                     <label class="form-label" for="stockRealrobo">RealROBO Today</label>

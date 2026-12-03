@@ -21,6 +21,9 @@ credentials.json
 secrets.json
 token.json
 
+# Uploaded workbooks and generated report files
+data/
+
 # Local databases
 *.db
 *.sqlite
