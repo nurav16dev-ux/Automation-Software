@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, time as datetime_time
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,12 +12,23 @@ import uuid
 BASE = Path(__file__).resolve().parent
 sys.path.append(str(BASE / "hub_deps"))
 
+from dotenv import load_dotenv
+load_dotenv(BASE / ".env")
+
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.background import BackgroundTask
 
 from hdfc_dashboard import BANK_TODAY_MAX_BYTES, MAX_BYTES, generate_main_report
+from report_database import (
+    create_report_run,
+    fail_report_run,
+    finish_report_run,
+    save_input_files,
+    save_main_report_rows,
+    save_report_output,
+)
 from stock_upload_formats import EXCEL_EXTENSIONS, stock_workbook_bytes
 from purchase_tracker import UPLOAD_EXTENSIONS, daily_input_review, provider_inputs
 from purchase_month import monthly_tracker
@@ -95,12 +106,20 @@ async def local_upload_guard(request: Request, call_next):
 @app.post("/api/reports/daily-stock")
 def daily_stock(
     business_date: date = Form(...),
+    cutoff_time: datetime_time = Form(...),
     mrobo: UploadFile = File(...),
     realrobo: UploadFile = File(...),
     payments: UploadFile = File(...),
     previous_report: UploadFile | None = File(None),
 ):
+    if cutoff_time not in {
+        datetime_time(10, 0), datetime_time(12, 0), datetime_time(14, 0),
+        datetime_time(16, 0), datetime_time(18, 0),
+    }:
+        raise HTTPException(400, "Choose a report cutoff of 10 AM, 12 PM, 2 PM, 4 PM, or 6 PM.")
     uploads = {}
+    filenames = {}
+    run_id = None
     for key, file in (("mrobo", mrobo), ("realrobo", realrobo), ("payments", payments),
                       ("previous_report", previous_report)):
         if file is None:
@@ -112,14 +131,34 @@ def daily_stock(
         if not content or len(content) > limit:
             raise HTTPException(400, f"The {key} workbook must be nonempty and at most {limit // (1024 * 1024)} MB.")
         uploads[key] = content
+        filenames[key] = Path(file.filename or f"{key}.xlsx").name
     try:
+        run_id = create_report_run(business_date, cutoff_time)
+        run_dir = save_input_files(run_id, uploads, filenames)
         uploads = {key: stock_workbook_bytes(content, key) for key, content in uploads.items()}
         workbook, headers = generate_main_report(business_date, uploads, raw_bank_only=True)
+        scope = headers.get("X-Report-Scope", "full")
+        output_name = f"Main Report {business_date.isoformat()} {cutoff_time.strftime('%H%M')}"
+        if scope != "full":
+            output_name += f" - {scope}"
+        output_name += ".xlsx"
+        save_report_output(run_id, output_name, workbook, run_dir)
+        issue_count = save_main_report_rows(run_id, workbook)
+        finish_report_run(run_id, issue_count)
     except ValueError as exc:
+        fail_report_run(run_id, str(exc))
         raise HTTPException(400, str(exc)) from None
     except Exception:
-        raise HTTPException(500, "Could not generate the Main Report. Check that the three workbooks are readable.") from None
-    return Response(workbook, media_type=XLSX, headers={**headers, "Cache-Control": "no-store"})
+        fail_report_run(run_id, "Daily Stock Report generation or PostgreSQL saving failed.")
+        run_note = f" Report run {run_id} was marked failed." if run_id is not None else ""
+        raise HTTPException(500, "Could not generate or save the Main Report. Check the portal and PostgreSQL connection." + run_note) from None
+    return Response(workbook, media_type=XLSX, headers={
+        **headers,
+        "X-Report-Run-Id": str(run_id),
+        "X-Report-Cutoff": cutoff_time.strftime("%H:%M"),
+        "X-Report-Issues": str(issue_count),
+        "Cache-Control": "no-store",
+    })
 
 
 @app.post("/api/reports/purchase-tracker/provider-inputs")
