@@ -1769,3 +1769,21 @@ body.dark .access-landing {
     .access-choice { transition: none; }
     .access-choice:hover { transform: none; }
 }
+
+
+/* ---------- DATE PICKER ICON ---------- */
+
+/* Light Mode - Dark Blue Calendar Icon */
+input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: brightness(0) saturate(100%) invert(15%)
+            sepia(80%) saturate(2000%) hue-rotate(210deg);
+    opacity: 1;
+    cursor: pointer;
+}
+
+/* Dark Mode - Black Calendar Icon */
+body.dark input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: brightness(0) invert(1);
+    opacity: 1;
+    cursor: pointer;
+}
