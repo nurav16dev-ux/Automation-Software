@@ -1,0 +1,874 @@
+2026/11/28-16:19:43.294 238c Reusing MANIFEST C:\Playwright\existing_chrome\Default\IndexedDB\https_web.whatsapp.com_0.indexeddb.leveldb/MANIFEST-000001
+2026/11/28-16:19:43.296 238c Recovering log #5248
+2026/11/28-16:19:43.298 238c Reusing old log C:\Playwright\existing_chrome\Default\IndexedDB\https_web.whatsapp.com_0.indexeddb.leveldb/005248.log 
+2026/11/28-16:19:44.022 66ec Compacting 1@1 + 10@2 files
+2026/11/28-16:19:44.069 66ec Generated table #5263@1: 28808 keys, 2260763 bytes
+2026/11/28-16:19:44.102 66ec Generated table #5264@1: 19133 keys, 2200677 bytes
+2026/11/28-16:19:44.150 66ec Generated table #5265@1: 27902 keys, 2254331 bytes
+2026/11/28-16:19:44.176 66ec Generated table #5266@1: 15557 keys, 2168252 bytes
+2026/11/28-16:19:44.197 66ec Generated table #5267@1: 4721 keys, 2124203 bytes
+2026/11/28-16:19:44.216 66ec Generated table #5268@1: 5950 keys, 2125250 bytes
+2026/11/28-16:19:44.236 66ec Generated table #5269@1: 5551 keys, 2126558 bytes
+2026/11/28-16:19:44.268 66ec Generated table #5270@1: 68021 keys, 2210721 bytes
+2026/11/28-16:19:44.307 66ec Generated table #5271@1: 99682 keys, 2250374 bytes
+2026/11/28-16:19:44.345 66ec Generated table #5272@1: 98316 keys, 2248767 bytes
+2026/11/28-16:19:44.347 66ec Generated table #5273@1: 826 keys, 19781 bytes
+2026/11/28-16:19:44.347 66ec Compacted 1@1 + 10@2 files => 21989677 bytes
+2026/11/28-16:19:44.348 66ec compacted to: files[ 0 2 46 0 0 0 0 ]
+2026/11/28-16:19:44.349 66ec Delete type=2 #5221
+2026/11/28-16:19:44.349 66ec Delete type=2 #5222
+2026/11/28-16:19:44.349 66ec Delete type=2 #5223
+2026/11/28-16:19:44.349 66ec Delete type=2 #5224
+2026/11/28-16:19:44.349 66ec Delete type=2 #5225
+2026/11/28-16:19:44.349 66ec Delete type=2 #5226
+2026/11/28-16:19:44.349 66ec Delete type=2 #5227
+2026/11/28-16:19:44.349 66ec Delete type=2 #5228
+2026/11/28-16:19:44.349 66ec Delete type=2 #5229
+2026/11/28-16:19:44.349 66ec Delete type=2 #5230
+2026/11/28-16:19:44.349 66ec Delete type=2 #5252
+2026/11/28-16:19:46.921 66ec Compacting 1@1 + 10@2 files
+2026/11/28-16:19:46.940 66ec Generated table #5274@1: 1525 keys, 2139729 bytes
+2026/11/28-16:19:46.961 66ec Generated table #5275@1: 2893 keys, 2155266 bytes
+2026/11/28-16:19:46.980 66ec Generated table #5276@1: 2709 keys, 2153656 bytes
+2026/11/28-16:19:47.000 66ec Generated table #5277@1: 2632 keys, 2155315 bytes
+2026/11/28-16:19:47.020 66ec Generated table #5278@1: 1246 keys, 2135678 bytes
+2026/11/28-16:19:47.044 66ec Generated table #5279@1: 2867 keys, 2152271 bytes
+2026/11/28-16:19:47.066 66ec Generated table #5280@1: 2630 keys, 2152387 bytes
+2026/11/28-16:19:47.086 66ec Generated table #5281@1: 4188 keys, 2152751 bytes
+2026/11/28-16:19:47.126 66ec Generated table #5282@1: 35453 keys, 2243729 bytes
+2026/11/28-16:19:47.169 66ec Generated table #5283@1: 27044 keys, 2270170 bytes
+2026/11/28-16:19:47.172 66ec Generated table #5284@1: 183 keys, 14368 bytes
+2026/11/28-16:19:47.172 66ec Compacted 1@1 + 10@2 files => 21725320 bytes
+2026/11/28-16:19:47.173 66ec compacted to: files[ 0 1 47 0 0 0 0 ]
+2026/11/28-16:19:47.174 30a0 Compacting 1@1 + 11@2 files
+2026/11/28-16:19:47.215 30a0 Generated table #5285@1: 98591 keys, 2249500 bytes
+2026/11/28-16:19:47.257 30a0 Generated table #5286@1: 99377 keys, 2249552 bytes
+2026/11/28-16:19:47.297 30a0 Generated table #5287@1: 97977 keys, 2248155 bytes
+2026/11/28-16:19:47.342 30a0 Generated table #5288@1: 97233 keys, 2245838 bytes
+2026/11/28-16:19:47.381 30a0 Generated table #5289@1: 98324 keys, 2247988 bytes
+2026/11/28-16:19:47.420 30a0 Generated table #5290@1: 98826 keys, 2246733 bytes
+2026/11/28-16:19:47.461 30a0 Generated table #5291@1: 98312 keys, 2248878 bytes
+2026/11/28-16:19:47.492 30a0 Generated table #5292@1: 61409 keys, 2207965 bytes
+2026/11/28-16:19:47.500 30a0 Generated table #5293@1: 8557 keys, 316696 bytes
+2026/11/28-16:19:47.500 30a0 Compacted 1@1 + 11@2 files => 18261305 bytes
+2026/11/28-16:19:47.501 30a0 compacted to: files[ 0 0 45 0 0 0 0 ]
+2026/11/28-16:19:49.545 238c Level-0 table #5295: started
+2026/11/28-16:19:49.565 238c Level-0 table #5295: 1258497 bytes OK
+2026/11/28-16:19:49.567 238c Delete type=2 #5051
+2026/11/28-16:19:49.567 238c Delete type=2 #5052
+2026/11/28-16:19:49.567 238c Delete type=2 #5145
+2026/11/28-16:19:49.567 238c Delete type=2 #5205
+2026/11/28-16:19:49.567 238c Delete type=2 #5206
+2026/11/28-16:19:49.567 238c Delete type=2 #5213
+2026/11/28-16:19:49.567 238c Delete type=2 #5214
+2026/11/28-16:19:49.567 238c Delete type=2 #5215
+2026/11/28-16:19:49.567 238c Delete type=2 #5216
+2026/11/28-16:19:49.567 238c Delete type=2 #5217
+2026/11/28-16:19:49.567 238c Delete type=2 #5218
+2026/11/28-16:19:49.567 238c Delete type=2 #5219
+2026/11/28-16:19:49.567 238c Delete type=2 #5220
+2026/11/28-16:19:49.567 238c Delete type=2 #5231
+2026/11/28-16:19:49.567 238c Delete type=2 #5241
+2026/11/28-16:19:49.567 238c Delete type=2 #5242
+2026/11/28-16:19:49.567 238c Delete type=2 #5243
+2026/11/28-16:19:49.567 238c Delete type=2 #5244
+2026/11/28-16:19:49.567 238c Delete type=2 #5245
+2026/11/28-16:19:49.567 238c Delete type=2 #5246
+2026/11/28-16:19:49.567 238c Delete type=2 #5247
+2026/11/28-16:19:49.567 238c Delete type=0 #5248
+2026/11/28-16:19:49.567 238c Delete type=2 #5251
+2026/11/28-16:19:49.567 238c Delete type=2 #5253
+2026/11/28-16:19:49.579 66ec Compacting 1@0 + 0@1 files
+2026/11/28-16:19:49.593 66ec Generated table #5296@0: 25004 keys, 565563 bytes
+2026/11/28-16:19:49.596 66ec Generated table #5297@0: 63 keys, 55912 bytes
+2026/11/28-16:19:49.600 66ec Generated table #5298@0: 1510 keys, 105993 bytes
+2026/11/28-16:19:49.602 66ec Generated table #5299@0: 287 keys, 31422 bytes
+2026/11/28-16:19:49.602 66ec Compacted 1@0 + 0@1 files => 758890 bytes
+2026/11/28-16:19:49.603 66ec compacted to: files[ 0 4 45 0 0 0 0 ]
+2026/11/28-16:19:49.633 66ec Compacting 1@1 + 6@2 files
+2026/11/28-16:19:49.684 66ec Generated table #5300@1: 27050 keys, 2270132 bytes
+2026/11/28-16:19:49.743 66ec Generated table #5301@1: 28795 keys, 2260854 bytes
+2026/11/28-16:19:49.778 66ec Generated table #5302@1: 18821 keys, 2201248 bytes
+2026/11/28-16:19:49.817 66ec Generated table #5303@1: 28495 keys, 2254413 bytes
+2026/11/28-16:19:49.842 66ec Generated table #5304@1: 15721 keys, 2166248 bytes
+2026/11/28-16:19:49.845 66ec Generated table #5305@1: 38 keys, 37642 bytes
+2026/11/28-16:19:49.845 66ec Compacted 1@1 + 6@2 files => 11190537 bytes
+2026/11/28-16:19:49.846 66ec compacted to: files[ 0 3 45 0 0 0 0 ]
+2026/11/28-16:19:49.847 66ec Delete type=2 #5295
+2026/11/28-16:19:50.003 66ec Compacting 1@1 + 11@2 files
+2026/11/28-16:19:50.087 66ec Generated table #5306@1: 56678 keys, 2203505 bytes
+2026/11/28-16:19:50.119 66ec Level-0 table #5309: started
+2026/11/28-16:19:50.132 66ec Level-0 table #5309: 1326427 bytes OK
+2026/11/28-16:19:50.134 66ec Delete type=2 #5263
+2026/11/28-16:19:50.134 66ec Delete type=2 #5264
+2026/11/28-16:19:50.134 66ec Delete type=2 #5265
+2026/11/28-16:19:50.134 66ec Delete type=2 #5266
+2026/11/28-16:19:50.134 66ec Delete type=2 #5283
+2026/11/28-16:19:50.134 66ec Delete type=2 #5284
+2026/11/28-16:19:50.134 66ec Delete type=0 #5294
+2026/11/28-16:19:50.134 66ec Delete type=2 #5298
+2026/11/28-16:19:50.162 66ec Generated table #5307@1: 86428 keys, 2328769 bytes
+2026/11/28-16:19:50.197 66ec Generated table #5310@1: 22041 keys, 2174807 bytes
+2026/11/28-16:19:50.245 66ec Generated table #5311@1: 58901 keys, 2219309 bytes
+2026/11/28-16:19:50.293 66ec Generated table #5312@1: 64298 keys, 2229665 bytes
+2026/11/28-16:19:50.336 66ec Generated table #5313@1: 51086 keys, 2219984 bytes
+2026/11/28-16:19:50.376 66ec Generated table #5314@1: 31991 keys, 2190103 bytes
+2026/11/28-16:19:50.403 66ec Generated table #5315@1: 23889 keys, 2175509 bytes
+2026/11/28-16:19:50.427 66ec Generated table #5316@1: 1202 keys, 2141542 bytes
+2026/11/28-16:19:50.433 66ec Generated table #5317@1: 103 keys, 304103 bytes
+2026/11/28-16:19:50.433 66ec Compacted 1@1 + 11@2 files => 20187296 bytes
+2026/11/28-16:19:50.434 66ec compacted to: files[ 1 2 44 0 0 0 0 ]
+2026/11/28-16:19:50.435 66ec Delete type=2 #5085
+2026/11/28-16:19:50.435 66ec Delete type=2 #5123
+2026/11/28-16:19:50.435 66ec Delete type=2 #5240
+2026/11/28-16:19:50.435 66ec Delete type=2 #5254
+2026/11/28-16:19:50.435 66ec Delete type=2 #5255
+2026/11/28-16:19:50.435 66ec Delete type=2 #5256
+2026/11/28-16:19:50.435 66ec Delete type=2 #5257
+2026/11/28-16:19:50.435 66ec Delete type=2 #5258
+2026/11/28-16:19:50.435 66ec Delete type=2 #5259
+2026/11/28-16:19:50.435 66ec Delete type=2 #5260
+2026/11/28-16:19:50.435 66ec Delete type=2 #5261
+2026/11/28-16:19:50.435 66ec Delete type=2 #5296
+2026/11/28-16:19:50.440 66ec Compacting 1@0 + 2@1 files
+2026/11/28-16:19:50.450 66ec Generated table #5318@0: 14743 keys, 304365 bytes
+2026/11/28-16:19:50.452 66ec Generated table #5319@0: 63 keys, 55912 bytes
+2026/11/28-16:19:50.458 66ec Generated table #5320@0: 2137 keys, 274747 bytes
+2026/11/28-16:19:50.461 66ec Generated table #5321@0: 392 keys, 50269 bytes
+2026/11/28-16:19:50.461 66ec Compacted 1@0 + 2@1 files => 685293 bytes
+2026/11/28-16:19:50.462 66ec compacted to: files[ 0 4 44 0 0 0 0 ]
+2026/11/28-16:19:50.462 66ec Delete type=2 #5297
+2026/11/28-16:19:50.462 66ec Delete type=2 #5299
+2026/11/28-16:19:50.462 66ec Delete type=2 #5309
+2026/11/28-16:19:50.503 66ec Compacting 1@1 + 3@2 files
+2026/11/28-16:19:50.540 66ec Generated table #5322@1: 18791 keys, 2200020 bytes
+2026/11/28-16:19:50.594 66ec Generated table #5323@1: 28517 keys, 2254129 bytes
+2026/11/28-16:19:50.625 66ec Generated table #5324@1: 15739 keys, 2169252 bytes
+2026/11/28-16:19:50.627 66ec Generated table #5325@1: 29 keys, 55926 bytes
+2026/11/28-16:19:50.627 66ec Compacted 1@1 + 3@2 files => 6679327 bytes
+2026/11/28-16:19:50.628 66ec compacted to: files[ 0 3 45 0 0 0 0 ]
+2026/11/28-16:19:50.763 66ec Compacting 1@1 + 10@2 files
+2026/11/28-16:19:50.779 66ec Generated table #5326@1: 580 keys, 2129567 bytes
+2026/11/28-16:19:50.794 66ec Generated table #5327@1: 1518 keys, 2138745 bytes
+2026/11/28-16:19:50.811 66ec Generated table #5328@1: 2888 keys, 2152824 bytes
+2026/11/28-16:19:50.833 66ec Generated table #5329@1: 2695 keys, 2153020 bytes
+2026/11/28-16:19:50.859 66ec Generated table #5330@1: 2652 keys, 2152489 bytes
+2026/11/28-16:19:50.875 66ec Generated table #5331@1: 1185 keys, 2134090 bytes
+2026/11/28-16:19:50.892 66ec Generated table #5332@1: 2868 keys, 2152701 bytes
+2026/11/28-16:19:50.915 66ec Generated table #5333@1: 2628 keys, 2150858 bytes
+2026/11/28-16:19:50.938 66ec Generated table #5334@1: 3347 keys, 2152248 bytes
+2026/11/28-16:19:50.992 66ec Generated table #5335@1: 35682 keys, 2243154 bytes
+2026/11/28-16:19:50.997 66ec Generated table #5336@1: 723 keys, 56038 bytes
+2026/11/28-16:19:50.998 66ec Compacted 1@1 + 10@2 files => 21615734 bytes
+2026/11/28-16:19:50.999 66ec compacted to: files[ 0 2 46 0 0 0 0 ]
+2026/11/28-16:19:50.999 66ec Delete type=2 #5302
+2026/11/28-16:19:50.999 66ec Delete type=2 #5303
+2026/11/28-16:19:50.999 66ec Delete type=2 #5304
+2026/11/28-16:19:50.999 66ec Delete type=2 #5320
+2026/11/28-16:19:51.024 66ec Compacting 1@1 + 3@2 files
+2026/11/28-16:19:51.062 66ec Generated table #5337@1: 54048 keys, 2198311 bytes
+2026/11/28-16:19:51.100 66ec Generated table #5338@1: 88971 keys, 2329719 bytes
+2026/11/28-16:19:51.112 66ec Level-0 table #5341: started
+2026/11/28-16:19:51.129 66ec Level-0 table #5341: 1335604 bytes OK
+2026/11/28-16:19:51.131 66ec Delete type=2 #4370
+2026/11/28-16:19:51.131 66ec Delete type=2 #5274
+2026/11/28-16:19:51.131 66ec Delete type=2 #5275
+2026/11/28-16:19:51.131 66ec Delete type=2 #5276
+2026/11/28-16:19:51.131 66ec Delete type=2 #5277
+2026/11/28-16:19:51.131 66ec Delete type=2 #5278
+2026/11/28-16:19:51.131 66ec Delete type=2 #5279
+2026/11/28-16:19:51.131 66ec Delete type=2 #5280
+2026/11/28-16:19:51.131 66ec Delete type=2 #5281
+2026/11/28-16:19:51.131 66ec Delete type=2 #5282
+2026/11/28-16:19:51.131 66ec Delete type=0 #5308
+2026/11/28-16:19:51.131 66ec Delete type=2 #5319
+2026/11/28-16:19:51.156 66ec Generated table #5339@1: 26521 keys, 2179986 bytes
+2026/11/28-16:19:51.161 66ec Generated table #5342@1: 1724 keys, 171822 bytes
+2026/11/28-16:19:51.161 66ec Compacted 1@1 + 3@2 files => 6879838 bytes
+2026/11/28-16:19:51.162 66ec compacted to: files[ 1 1 47 0 0 0 0 ]
+2026/11/28-16:19:51.185 66ec Compacting 1@0 + 1@1 files
+2026/11/28-16:19:51.197 66ec Generated table #5343@0: 23880 keys, 497615 bytes
+2026/11/28-16:19:51.200 66ec Generated table #5344@0: 136 keys, 68319 bytes
+2026/11/28-16:19:51.205 66ec Generated table #5345@0: 2645 keys, 216873 bytes
+2026/11/28-16:19:51.208 66ec Generated table #5346@0: 985 keys, 91019 bytes
+2026/11/28-16:19:51.208 66ec Compacted 1@0 + 1@1 files => 873826 bytes
+2026/11/28-16:19:51.209 66ec compacted to: files[ 0 4 47 0 0 0 0 ]
+2026/11/28-16:19:51.210 66ec Compacting 1@1 + 12@2 files
+2026/11/28-16:19:51.247 66ec Generated table #5347@1: 55380 keys, 2201484 bytes
+2026/11/28-16:19:51.285 66ec Generated table #5348@1: 91056 keys, 2333746 bytes
+2026/11/28-16:19:51.314 66ec Generated table #5349@1: 28226 keys, 2186578 bytes
+2026/11/28-16:19:51.354 66ec Generated table #5350@1: 54286 keys, 2213253 bytes
+2026/11/28-16:19:51.397 66ec Generated table #5351@1: 64311 keys, 2229996 bytes
+2026/11/28-16:19:51.443 66ec Generated table #5352@1: 53244 keys, 2220945 bytes
+2026/11/28-16:19:51.481 66ec Generated table #5353@1: 34214 keys, 2193876 bytes
+2026/11/28-16:19:51.509 66ec Generated table #5354@1: 26473 keys, 2184814 bytes
+2026/11/28-16:19:51.526 66ec Generated table #5355@1: 1172 keys, 2137146 bytes
+2026/11/28-16:19:51.541 66ec Generated table #5356@1: 752 keys, 2130084 bytes
+2026/11/28-16:19:51.546 66ec Generated table #5357@1: 281 keys, 524820 bytes
+2026/11/28-16:19:51.546 66ec Compacted 1@1 + 12@2 files => 22556742 bytes
+2026/11/28-16:19:51.548 66ec compacted to: files[ 0 3 46 0 0 0 0 ]
+2026/11/28-16:19:51.548 66ec Delete type=2 #5306
+2026/11/28-16:19:51.548 66ec Delete type=2 #5307
+2026/11/28-16:19:51.548 66ec Delete type=2 #5310
+2026/11/28-16:19:51.548 66ec Delete type=2 #5318
+2026/11/28-16:19:51.548 66ec Delete type=2 #5321
+2026/11/28-16:19:51.548 66ec Delete type=2 #5341
+2026/11/28-16:19:51.643 66ec Compacting 1@1 + 11@2 files
+2026/11/28-16:19:51.680 66ec Generated table #5358@1: 717 keys, 2134918 bytes
+2026/11/28-16:19:51.695 66ec Generated table #5359@1: 1031 keys, 2141119 bytes
+2026/11/28-16:19:51.718 66ec Generated table #5360@1: 2679 keys, 2151477 bytes
+2026/11/28-16:19:51.740 66ec Generated table #5361@1: 2530 keys, 2150348 bytes
+2026/11/28-16:19:51.761 66ec Generated table #5362@1: 3175 keys, 2160219 bytes
+2026/11/28-16:19:51.779 66ec Generated table #5363@1: 1343 keys, 2142626 bytes
+2026/11/28-16:19:51.796 66ec Generated table #5364@1: 2322 keys, 2146933 bytes
+2026/11/28-16:19:51.821 66ec Generated table #5365@1: 2763 keys, 2154081 bytes
+2026/11/28-16:19:51.845 66ec Generated table #5366@1: 2652 keys, 2148600 bytes
+2026/11/28-16:19:51.884 66ec Generated table #5367@1: 29154 keys, 2215114 bytes
+2026/11/28-16:19:51.900 66ec Generated table #5368@1: 8006 keys, 619709 bytes
+2026/11/28-16:19:51.900 66ec Compacted 1@1 + 11@2 files => 22165144 bytes
+2026/11/28-16:19:51.901 66ec compacted to: files[ 0 2 46 0 0 0 0 ]
+2026/11/28-16:19:51.902 66ec Delete type=2 #5086
+2026/11/28-16:19:51.902 66ec Delete type=2 #5311
+2026/11/28-16:19:51.902 66ec Delete type=2 #5312
+2026/11/28-16:19:51.902 66ec Delete type=2 #5313
+2026/11/28-16:19:51.902 66ec Delete type=2 #5314
+2026/11/28-16:19:51.902 66ec Delete type=2 #5315
+2026/11/28-16:19:51.902 66ec Delete type=2 #5316
+2026/11/28-16:19:51.902 66ec Delete type=2 #5317
+2026/11/28-16:19:51.902 66ec Delete type=2 #5337
+2026/11/28-16:19:51.902 66ec Delete type=2 #5338
+2026/11/28-16:19:51.902 66ec Delete type=2 #5339
+2026/11/28-16:19:51.902 66ec Delete type=2 #5342
+2026/11/28-16:19:51.902 66ec Delete type=2 #5343
+2026/11/28-16:19:51.936 66ec Compacting 1@1 + 11@2 files
+2026/11/28-16:19:51.984 66ec Generated table #5369@1: 27018 keys, 2270169 bytes
+2026/11/28-16:19:52.034 66ec Generated table #5370@1: 28783 keys, 2260723 bytes
+2026/11/28-16:19:52.068 66ec Generated table #5371@1: 18602 keys, 2200799 bytes
+2026/11/28-16:19:52.119 66ec Generated table #5372@1: 28862 keys, 2255363 bytes
+2026/11/28-16:19:52.156 66ec Generated table #5373@1: 16007 keys, 2169254 bytes
+2026/11/28-16:19:52.173 66ec Generated table #5374@1: 4331 keys, 2120698 bytes
+2026/11/28-16:19:52.200 66ec Generated table #5375@1: 5585 keys, 2124890 bytes
+2026/11/28-16:19:52.226 66ec Generated table #5376@1: 5686 keys, 2126693 bytes
+2026/11/28-16:19:52.260 66ec Generated table #5377@1: 57932 keys, 2197280 bytes
+2026/11/28-16:19:52.266 66ec Generated table #5378@1: 10780 keys, 227169 bytes
+2026/11/28-16:19:52.266 66ec Compacted 1@1 + 11@2 files => 19953038 bytes
+2026/11/28-16:19:52.267 66ec compacted to: files[ 0 1 45 0 0 0 0 ]
+2026/11/28-16:19:52.267 66ec Delete type=2 #3988
+2026/11/28-16:19:52.267 66ec Delete type=2 #5267
+2026/11/28-16:19:52.267 66ec Delete type=2 #5268
+2026/11/28-16:19:52.267 66ec Delete type=2 #5269
+2026/11/28-16:19:52.267 66ec Delete type=2 #5270
+2026/11/28-16:19:52.267 66ec Delete type=2 #5300
+2026/11/28-16:19:52.268 66ec Delete type=2 #5301
+2026/11/28-16:19:52.268 66ec Delete type=2 #5305
+2026/11/28-16:19:52.268 66ec Delete type=2 #5322
+2026/11/28-16:19:52.268 66ec Delete type=2 #5323
+2026/11/28-16:19:52.268 66ec Delete type=2 #5324
+2026/11/28-16:19:52.268 66ec Delete type=2 #5325
+2026/11/28-16:19:52.268 66ec Delete type=2 #5326
+2026/11/28-16:19:52.268 66ec Delete type=2 #5327
+2026/11/28-16:19:52.268 66ec Delete type=2 #5328
+2026/11/28-16:19:52.268 66ec Delete type=2 #5329
+2026/11/28-16:19:52.268 66ec Delete type=2 #5330
+2026/11/28-16:19:52.268 66ec Delete type=2 #5331
+2026/11/28-16:19:52.268 66ec Delete type=2 #5332
+2026/11/28-16:19:52.268 66ec Delete type=2 #5333
+2026/11/28-16:19:52.268 66ec Delete type=2 #5334
+2026/11/28-16:19:52.268 66ec Delete type=2 #5335
+2026/11/28-16:19:52.268 66ec Delete type=2 #5344
+2026/11/28-16:19:52.268 66ec Delete type=2 #5345
+2026/11/28-16:19:53.011 66ec Compacting 1@1 + 2@2 files
+2026/11/28-16:19:53.045 66ec Generated table #5379@1: 60420 keys, 2207672 bytes
+2026/11/28-16:19:53.052 66ec Generated table #5380@1: 10194 keys, 368312 bytes
+2026/11/28-16:19:53.052 66ec Compacted 1@1 + 2@2 files => 2575984 bytes
+2026/11/28-16:19:53.053 66ec compacted to: files[ 0 0 45 0 0 0 0 ]
+2026/11/28-16:19:53.054 66ec Delete type=2 #5292
+2026/11/28-16:19:53.054 66ec Delete type=2 #5293
+2026/11/28-16:19:53.054 66ec Delete type=2 #5346
+2026/11/28-16:19:53.613 66ec Level-0 table #5382: started
+2026/11/28-16:19:53.628 66ec Level-0 table #5382: 1167719 bytes OK
+2026/11/28-16:19:53.629 66ec Delete type=0 #5340
+2026/11/28-16:19:53.709 66ec Compacting 1@0 + 0@1 files
+2026/11/28-16:19:53.725 66ec Generated table #5383@0: 32256 keys, 433445 bytes
+2026/11/28-16:19:53.727 66ec Generated table #5384@0: 262 keys, 24630 bytes
+2026/11/28-16:19:53.729 66ec Generated table #5385@0: 2790 keys, 75144 bytes
+2026/11/28-16:19:53.731 66ec Generated table #5386@0: 161 keys, 3723 bytes
+2026/11/28-16:19:53.731 66ec Compacted 1@0 + 0@1 files => 536942 bytes
+2026/11/28-16:19:53.732 66ec compacted to: files[ 0 4 45 0 0 0 0 ]
+2026/11/28-16:19:53.732 66ec Delete type=2 #5382
+2026/11/28-16:19:54.053 66ec Compacting 1@1 + 12@2 files
+2026/11/28-16:19:54.072 66ec Generated table #5387@1: 1342 keys, 2141987 bytes
+2026/11/28-16:19:54.088 66ec Generated table #5388@1: 2562 keys, 2148531 bytes
+2026/11/28-16:19:54.104 66ec Generated table #5389@1: 2605 keys, 2151173 bytes
+2026/11/28-16:19:54.121 66ec Generated table #5390@1: 2808 keys, 2152595 bytes
+2026/11/28-16:19:54.140 66ec Level-0 table #5393: started
+2026/11/28-16:19:54.152 66ec Level-0 table #5393: 1221137 bytes OK
+2026/11/28-16:19:54.153 66ec Delete type=0 #5381
+2026/11/28-16:19:54.170 66ec Generated table #5391@1: 31331 keys, 2224705 bytes
+2026/11/28-16:19:54.215 66ec Generated table #5394@1: 27030 keys, 2270342 bytes
+2026/11/28-16:19:54.254 66ec Generated table #5395@1: 29096 keys, 2259110 bytes
+2026/11/28-16:19:54.282 66ec Generated table #5396@1: 16543 keys, 2229466 bytes
+2026/11/28-16:19:54.282 66ec Level-0 table #5398: started
+2026/11/28-16:19:54.294 66ec Level-0 table #5398: 1262926 bytes OK
+2026/11/28-16:19:54.296 66ec Delete type=0 #5392
+2026/11/28-16:19:54.336 66ec Generated table #5399@1: 34780 keys, 2246840 bytes
+2026/11/28-16:19:54.362 66ec Generated table #5400@1: 17718 keys, 2193359 bytes
+2026/11/28-16:19:54.362 66ec Level-0 table #5402: started
+2026/11/28-16:19:54.375 66ec Level-0 table #5402: 1304387 bytes OK
+2026/11/28-16:19:54.376 66ec Delete type=0 #5397
+2026/11/28-16:19:54.381 66ec Generated table #5403@1: 236 keys, 418575 bytes
+2026/11/28-16:19:54.381 66ec Compacted 1@1 + 12@2 files => 22436683 bytes
+2026/11/28-16:19:54.382 66ec compacted to: files[ 3 3 44 0 0 0 0 ]
+2026/11/28-16:19:54.383 66ec Delete type=2 #5336
+2026/11/28-16:19:54.383 66ec Delete type=2 #5363
+2026/11/28-16:19:54.383 66ec Delete type=2 #5364
+2026/11/28-16:19:54.383 66ec Delete type=2 #5365
+2026/11/28-16:19:54.383 66ec Delete type=2 #5366
+2026/11/28-16:19:54.383 66ec Delete type=2 #5367
+2026/11/28-16:19:54.383 66ec Delete type=2 #5368
+2026/11/28-16:19:54.383 66ec Delete type=2 #5369
+2026/11/28-16:19:54.383 66ec Delete type=2 #5370
+2026/11/28-16:19:54.383 66ec Delete type=2 #5371
+2026/11/28-16:19:54.383 66ec Delete type=2 #5372
+2026/11/28-16:19:54.383 66ec Delete type=2 #5373
+2026/11/28-16:19:54.383 66ec Delete type=2 #5384
+2026/11/28-16:19:54.387 30a0 Compacting 3@0 + 3@1 files
+2026/11/28-16:19:54.422 30a0 Generated table #5404@0: 58937 keys, 1714440 bytes
+2026/11/28-16:19:54.443 30a0 Generated table #5405@0: 16990 keys, 1302681 bytes
+2026/11/28-16:19:54.445 30a0 Generated table #5406@0: 1938 keys, 38814 bytes
+2026/11/28-16:19:54.445 30a0 Compacted 3@0 + 3@1 files => 3055935 bytes
+2026/11/28-16:19:54.446 30a0 compacted to: files[ 0 3 44 0 0 0 0 ]
+2026/11/28-16:19:54.447 30a0 Delete type=2 #5383
+2026/11/28-16:19:54.447 30a0 Delete type=2 #5385
+2026/11/28-16:19:54.447 30a0 Delete type=2 #5386
+2026/11/28-16:19:54.447 30a0 Delete type=2 #5393
+2026/11/28-16:19:54.447 30a0 Delete type=2 #5398
+2026/11/28-16:19:54.447 30a0 Delete type=2 #5402
+2026/11/28-16:19:54.623 66ec Compacting 1@1 + 8@2 files
+2026/11/28-16:19:54.658 66ec Generated table #5407@1: 32483 keys, 2170611 bytes
+2026/11/28-16:19:54.694 66ec Generated table #5408@1: 85696 keys, 2233725 bytes
+2026/11/28-16:19:54.726 66ec Generated table #5409@1: 52628 keys, 2296559 bytes
+2026/11/28-16:19:54.760 66ec Generated table #5410@1: 24918 keys, 2177727 bytes
+2026/11/28-16:19:54.802 66ec Generated table #5411@1: 73271 keys, 2236199 bytes
+2026/11/28-16:19:54.844 66ec Generated table #5412@1: 61348 keys, 2227816 bytes
+2026/11/28-16:19:54.879 66ec Generated table #5413@1: 46100 keys, 2213547 bytes
+2026/11/28-16:19:54.912 66ec Generated table #5414@1: 35728 keys, 2188622 bytes
+2026/11/28-16:19:54.922 66ec Generated table #5415@1: 1459 keys, 1045502 bytes
+2026/11/28-16:19:54.922 66ec Compacted 1@1 + 8@2 files => 18790308 bytes
+2026/11/28-16:19:54.924 66ec compacted to: files[ 0 2 45 0 0 0 0 ]
+2026/11/28-16:19:54.925 66ec Delete type=2 #5347
+2026/11/28-16:19:54.925 66ec Delete type=2 #5348
+2026/11/28-16:19:54.925 66ec Delete type=2 #5349
+2026/11/28-16:19:54.925 66ec Delete type=2 #5350
+2026/11/28-16:19:54.925 66ec Delete type=2 #5351
+2026/11/28-16:19:54.925 66ec Delete type=2 #5352
+2026/11/28-16:19:54.925 66ec Delete type=2 #5353
+2026/11/28-16:19:54.925 66ec Delete type=2 #5354
+2026/11/28-16:19:54.925 66ec Delete type=2 #5404
+2026/11/28-16:21:26.919 66d0 Compacting 1@1 + 8@2 files
+2026/11/28-16:21:26.971 66d0 Generated table #5416@1: 99243 keys, 2247468 bytes
+2026/11/28-16:21:27.013 66d0 Generated table #5417@1: 97927 keys, 2246336 bytes
+2026/11/28-16:21:27.052 66d0 Generated table #5418@1: 97219 keys, 2245628 bytes
+2026/11/28-16:21:27.092 66d0 Generated table #5419@1: 98285 keys, 2248511 bytes
+2026/11/28-16:21:27.130 66d0 Generated table #5420@1: 98890 keys, 2247481 bytes
+2026/11/28-16:21:27.169 66d0 Generated table #5421@1: 98323 keys, 2248918 bytes
+2026/11/28-16:21:27.199 66d0 Generated table #5422@1: 61017 keys, 2208427 bytes
+2026/11/28-16:21:27.207 66d0 Generated table #5423@1: 11656 keys, 407508 bytes
+2026/11/28-16:21:27.207 66d0 Compacted 1@1 + 8@2 files => 16100277 bytes
+2026/11/28-16:21:27.208 66d0 compacted to: files[ 0 1 45 0 0 0 0 ]
+2026/11/28-16:21:27.209 66d0 Delete type=2 #5286
+2026/11/28-16:21:27.209 66d0 Delete type=2 #5287
+2026/11/28-16:21:27.209 66d0 Delete type=2 #5288
+2026/11/28-16:21:27.209 66d0 Delete type=2 #5289
+2026/11/28-16:21:27.209 66d0 Delete type=2 #5290
+2026/11/28-16:21:27.209 66d0 Delete type=2 #5291
+2026/11/28-16:21:27.209 66d0 Delete type=2 #5379
+2026/11/28-16:21:27.209 66d0 Delete type=2 #5380
+2026/11/28-16:21:27.209 66d0 Delete type=2 #5406
+2026/11/28-16:22:47.404 66ec Level-0 table #5425: started
+2026/11/28-16:22:47.429 66ec Level-0 table #5425: 1105915 bytes OK
+2026/11/28-16:22:47.431 66ec Delete type=0 #5401
+2026/11/28-16:22:51.750 30a0 Compacting 1@0 + 1@1 files
+2026/11/28-16:22:51.776 30a0 Generated table #5426@0: 26320 keys, 305734 bytes
+2026/11/28-16:22:51.808 30a0 Generated table #5427@0: 19508 keys, 1567328 bytes
+2026/11/28-16:22:51.811 30a0 Generated table #5428@0: 1159 keys, 47614 bytes
+2026/11/28-16:22:51.821 30a0 Generated table #5429@0: 544 keys, 14131 bytes
+2026/11/28-16:22:51.821 30a0 Compacted 1@0 + 1@1 files => 1934807 bytes
+2026/11/28-16:22:51.825 30a0 compacted to: files[ 0 4 45 0 0 0 0 ]
+2026/11/28-16:22:51.826 30a0 Delete type=2 #5405
+2026/11/28-16:22:51.826 30a0 Delete type=2 #5425
+2026/11/28-16:23:18.685 238c Compacting 1@1 + 9@2 files
+2026/11/28-16:23:18.737 238c Generated table #5430@1: 53439 keys, 2197438 bytes
+2026/11/28-16:23:18.778 238c Generated table #5431@1: 87077 keys, 2332935 bytes
+2026/11/28-16:23:18.814 238c Generated table #5432@1: 25600 keys, 2178489 bytes
+2026/11/28-16:23:18.876 238c Generated table #5433@1: 56238 keys, 2214714 bytes
+2026/11/28-16:23:18.956 238c Generated table #5434@1: 64308 keys, 2230287 bytes
+2026/11/28-16:23:18.999 238c Generated table #5435@1: 52384 keys, 2219352 bytes
+2026/11/28-16:23:19.036 238c Generated table #5436@1: 33070 keys, 2191542 bytes
+2026/11/28-16:23:19.063 238c Generated table #5437@1: 25519 keys, 2105202 bytes
+2026/11/28-16:23:19.063 238c Compacted 1@1 + 9@2 files => 17669959 bytes
+2026/11/28-16:23:19.064 238c compacted to: files[ 0 3 44 0 0 0 0 ]
+2026/11/28-16:23:19.064 238c Delete type=2 #5407
+2026/11/28-16:23:19.064 238c Delete type=2 #5408
+2026/11/28-16:23:19.064 238c Delete type=2 #5409
+2026/11/28-16:23:19.064 238c Delete type=2 #5410
+2026/11/28-16:23:19.064 238c Delete type=2 #5411
+2026/11/28-16:23:19.064 238c Delete type=2 #5412
+2026/11/28-16:23:19.064 238c Delete type=2 #5413
+2026/11/28-16:23:19.064 238c Delete type=2 #5414
+2026/11/28-16:23:19.064 238c Delete type=2 #5415
+2026/11/28-16:23:19.064 238c Delete type=2 #5426
+2026/11/28-16:23:50.924 66ec Compacting 1@1 + 10@2 files
+2026/11/28-16:23:50.946 66ec Generated table #5438@1: 3175 keys, 2160247 bytes
+2026/11/28-16:23:50.961 66ec Generated table #5439@1: 1342 keys, 2141987 bytes
+2026/11/28-16:23:50.980 66ec Generated table #5440@1: 2562 keys, 2148531 bytes
+2026/11/28-16:23:50.996 66ec Generated table #5441@1: 2605 keys, 2151173 bytes
+2026/11/28-16:23:51.018 66ec Generated table #5442@1: 2808 keys, 2152595 bytes
+2026/11/28-16:23:51.054 66ec Generated table #5443@1: 31335 keys, 2224951 bytes
+2026/11/28-16:23:51.092 66ec Generated table #5444@1: 27042 keys, 2270996 bytes
+2026/11/28-16:23:51.134 66ec Generated table #5445@1: 29088 keys, 2258796 bytes
+2026/11/28-16:23:51.171 66ec Generated table #5446@1: 16531 keys, 2227871 bytes
+2026/11/28-16:23:51.232 66ec Generated table #5447@1: 34772 keys, 2247853 bytes
+2026/11/28-16:23:51.234 66ec Generated table #5448@1: 8 keys, 1720 bytes
+2026/11/28-16:23:51.234 66ec Compacted 1@1 + 10@2 files => 21986720 bytes
+2026/11/28-16:23:51.236 66ec compacted to: files[ 0 2 45 0 0 0 0 ]
+2026/11/28-16:23:51.236 66ec Delete type=2 #5362
+2026/11/28-16:23:51.236 66ec Delete type=2 #5387
+2026/11/28-16:23:51.236 66ec Delete type=2 #5388
+2026/11/28-16:23:51.236 66ec Delete type=2 #5389
+2026/11/28-16:23:51.236 66ec Delete type=2 #5390
+2026/11/28-16:23:51.236 66ec Delete type=2 #5391
+2026/11/28-16:23:51.236 66ec Delete type=2 #5394
+2026/11/28-16:23:51.236 66ec Delete type=2 #5395
+2026/11/28-16:23:51.236 66ec Delete type=2 #5396
+2026/11/28-16:23:51.236 66ec Delete type=2 #5399
+2026/11/28-16:23:51.236 66ec Delete type=2 #5427
+2026/11/28-16:24:44.526 66ec Compacting 1@1 + 13@2 files
+2026/11/28-16:24:44.563 66ec Generated table #5449@1: 17718 keys, 2193307 bytes
+2026/11/28-16:24:44.586 66ec Generated table #5450@1: 3445 keys, 2122558 bytes
+2026/11/28-16:24:44.606 66ec Generated table #5451@1: 5091 keys, 2126649 bytes
+2026/11/28-16:24:44.628 66ec Generated table #5452@1: 5531 keys, 2126660 bytes
+2026/11/28-16:24:44.658 66ec Generated table #5453@1: 35790 keys, 2165464 bytes
+2026/11/28-16:24:44.703 66ec Generated table #5454@1: 103460 keys, 2255975 bytes
+2026/11/28-16:24:44.746 66ec Generated table #5455@1: 98763 keys, 2247892 bytes
+2026/11/28-16:24:44.786 66ec Generated table #5456@1: 98477 keys, 2249158 bytes
+2026/11/28-16:24:44.821 66ec Generated table #5457@1: 98784 keys, 2248341 bytes
+2026/11/28-16:24:44.864 66ec Generated table #5458@1: 98478 keys, 2246768 bytes
+2026/11/28-16:24:44.879 66ec Generated table #5459@1: 32471 keys, 742382 bytes
+2026/11/28-16:24:44.880 66ec Compacted 1@1 + 13@2 files => 22725154 bytes
+2026/11/28-16:24:44.881 66ec compacted to: files[ 0 1 43 0 0 0 0 ]
+2026/11/28-16:24:44.881 66ec Delete type=2 #5271
+2026/11/28-16:24:44.881 66ec Delete type=2 #5272
+2026/11/28-16:24:44.881 66ec Delete type=2 #5273
+2026/11/28-16:24:44.881 66ec Delete type=2 #5285
+2026/11/28-16:24:44.881 66ec Delete type=2 #5374
+2026/11/28-16:24:44.881 66ec Delete type=2 #5375
+2026/11/28-16:24:44.881 66ec Delete type=2 #5376
+2026/11/28-16:24:44.881 66ec Delete type=2 #5377
+2026/11/28-16:24:44.881 66ec Delete type=2 #5378
+2026/11/28-16:24:44.881 66ec Delete type=2 #5400
+2026/11/28-16:24:44.881 66ec Delete type=2 #5403
+2026/11/28-16:24:44.881 66ec Delete type=2 #5416
+2026/11/28-16:24:44.881 66ec Delete type=2 #5417
+2026/11/28-16:24:44.881 66ec Delete type=2 #5428
+2026/11/28-16:25:52.824 238c Level-0 table #5461: started
+2026/11/28-16:25:52.853 238c Level-0 table #5461: 1421799 bytes OK
+2026/11/28-16:25:52.855 238c Delete type=0 #5424
+2026/11/28-16:26:41.109 66ec Compacting 1@0 + 1@1 files
+2026/11/28-16:26:41.130 66ec Generated table #5462@0: 13449 keys, 283198 bytes
+2026/11/28-16:26:41.142 66ec Generated table #5463@0: 4419 keys, 349453 bytes
+2026/11/28-16:26:41.148 66ec Generated table #5464@0: 702 keys, 42289 bytes
+2026/11/28-16:26:41.148 66ec Compacted 1@0 + 1@1 files => 674940 bytes
+2026/11/28-16:26:41.150 66ec compacted to: files[ 0 3 43 0 0 0 0 ]
+2026/11/28-16:26:41.150 66ec Delete type=2 #5429
+2026/11/28-16:26:41.151 66ec Delete type=2 #5461
+2026/11/28-16:26:50.127 66ec Compacting 1@1 + 9@2 files
+2026/11/28-16:26:50.162 66ec Generated table #5465@1: 51742 keys, 2197269 bytes
+2026/11/28-16:26:50.198 66ec Generated table #5466@1: 86580 keys, 2344117 bytes
+2026/11/28-16:26:50.231 66ec Generated table #5467@1: 28263 keys, 2185897 bytes
+2026/11/28-16:26:50.266 66ec Generated table #5468@1: 54205 keys, 2211731 bytes
+2026/11/28-16:26:50.307 66ec Generated table #5469@1: 64311 keys, 2230027 bytes
+2026/11/28-16:26:50.343 66ec Generated table #5470@1: 53266 keys, 2220764 bytes
+2026/11/28-16:26:50.375 66ec Generated table #5471@1: 34219 keys, 2193598 bytes
+2026/11/28-16:26:50.403 66ec Generated table #5472@1: 26527 keys, 2178476 bytes
+2026/11/28-16:26:50.420 66ec Generated table #5473@1: 1161 keys, 2136609 bytes
+2026/11/28-16:26:50.423 66ec Generated table #5474@1: 20 keys, 36489 bytes
+2026/11/28-16:26:50.423 66ec Compacted 1@1 + 9@2 files => 19934977 bytes
+2026/11/28-16:26:50.424 66ec compacted to: files[ 0 2 44 0 0 0 0 ]
+2026/11/28-16:26:50.424 66ec Delete type=2 #5355
+2026/11/28-16:26:50.424 66ec Delete type=2 #5430
+2026/11/28-16:26:50.424 66ec Delete type=2 #5431
+2026/11/28-16:26:50.424 66ec Delete type=2 #5432
+2026/11/28-16:26:50.424 66ec Delete type=2 #5433
+2026/11/28-16:26:50.424 66ec Delete type=2 #5434
+2026/11/28-16:26:50.424 66ec Delete type=2 #5435
+2026/11/28-16:26:50.424 66ec Delete type=2 #5436
+2026/11/28-16:26:50.424 66ec Delete type=2 #5437
+2026/11/28-16:26:50.424 66ec Delete type=2 #5462
+2026/11/28-16:27:46.364 30a0 Compacting 1@1 + 11@2 files
+2026/11/28-16:27:46.386 30a0 Generated table #5475@1: 1341 keys, 2138985 bytes
+2026/11/28-16:27:46.406 30a0 Generated table #5476@1: 2541 keys, 2148057 bytes
+2026/11/28-16:27:46.426 30a0 Generated table #5477@1: 2619 keys, 2153263 bytes
+2026/11/28-16:27:46.453 30a0 Generated table #5478@1: 2784 keys, 2152005 bytes
+2026/11/28-16:27:46.489 30a0 Generated table #5479@1: 31002 keys, 2223810 bytes
+2026/11/28-16:27:46.533 30a0 Generated table #5480@1: 27055 keys, 2270961 bytes
+2026/11/28-16:27:46.571 30a0 Generated table #5481@1: 29132 keys, 2259056 bytes
+2026/11/28-16:27:46.601 30a0 Generated table #5482@1: 16889 keys, 2232597 bytes
+2026/11/28-16:27:46.641 30a0 Generated table #5483@1: 34605 keys, 2244486 bytes
+2026/11/28-16:27:46.671 30a0 Generated table #5484@1: 17860 keys, 2193593 bytes
+2026/11/28-16:27:46.674 30a0 Generated table #5485@1: 38 keys, 39443 bytes
+2026/11/28-16:27:46.674 30a0 Compacted 1@1 + 11@2 files => 22056256 bytes
+2026/11/28-16:27:46.675 30a0 compacted to: files[ 0 1 44 0 0 0 0 ]
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5439
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5440
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5441
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5442
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5443
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5444
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5445
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5446
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5447
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5448
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5449
+2026/11/28-16:27:46.675 30a0 Delete type=2 #5463
+2026/11/28-16:29:20.729 30a0 Level-0 table #5487: started
+2026/11/28-16:29:20.761 30a0 Level-0 table #5487: 1623554 bytes OK
+2026/11/28-16:29:20.762 30a0 Delete type=0 #5460
+2026/11/28-16:29:50.355 66ec Compacting 1@0 + 1@1 files
+2026/11/28-16:29:50.373 66ec Generated table #5488@0: 13339 keys, 351016 bytes
+2026/11/28-16:29:50.380 66ec Generated table #5489@0: 3736 keys, 314764 bytes
+2026/11/28-16:29:50.382 66ec Generated table #5490@0: 718 keys, 43319 bytes
+2026/11/28-16:29:50.382 66ec Compacted 1@0 + 1@1 files => 709099 bytes
+2026/11/28-16:29:50.384 66ec compacted to: files[ 0 3 44 0 0 0 0 ]
+2026/11/28-16:30:22.823 66ec Compacting 1@1 + 8@2 files
+2026/11/28-16:30:22.899 66ec Generated table #5491@1: 45847 keys, 2190224 bytes
+2026/11/28-16:30:22.975 66ec Generated table #5492@1: 93943 keys, 2312920 bytes
+2026/11/28-16:30:23.047 66ec Generated table #5493@1: 26986 keys, 2233930 bytes
+2026/11/28-16:30:23.101 66ec Generated table #5494@1: 51660 keys, 2209924 bytes
+2026/11/28-16:30:23.163 66ec Generated table #5495@1: 64362 keys, 2231198 bytes
+2026/11/28-16:30:23.222 66ec Generated table #5496@1: 54253 keys, 2221370 bytes
+2026/11/28-16:30:23.268 66ec Generated table #5497@1: 35771 keys, 2196369 bytes
+2026/11/28-16:30:23.308 66ec Generated table #5498@1: 27773 keys, 2186104 bytes
+2026/11/28-16:30:23.310 66ec Generated table #5499@1: 35 keys, 122791 bytes
+2026/11/28-16:30:23.310 66ec Compacted 1@1 + 8@2 files => 17904830 bytes
+2026/11/28-16:30:23.312 66ec compacted to: files[ 0 2 45 0 0 0 0 ]
+2026/11/28-16:30:23.312 66ec Delete type=2 #5464
+2026/11/28-16:30:23.312 66ec Delete type=2 #5465
+2026/11/28-16:30:23.312 66ec Delete type=2 #5466
+2026/11/28-16:30:23.312 66ec Delete type=2 #5467
+2026/11/28-16:30:23.312 66ec Delete type=2 #5468
+2026/11/28-16:30:23.312 66ec Delete type=2 #5469
+2026/11/28-16:30:23.312 66ec Delete type=2 #5470
+2026/11/28-16:30:23.312 66ec Delete type=2 #5471
+2026/11/28-16:30:23.312 66ec Delete type=2 #5472
+2026/11/28-16:30:23.312 66ec Delete type=2 #5487
+2026/11/28-16:30:23.312 66ec Delete type=2 #5488
+2026/11/28-16:30:50.846 66ec Compacting 1@1 + 6@2 files
+2026/11/28-16:30:50.878 66ec Generated table #5500@1: 2723 keys, 2150049 bytes
+2026/11/28-16:30:50.921 66ec Generated table #5501@1: 30420 keys, 2221063 bytes
+2026/11/28-16:30:50.977 66ec Generated table #5502@1: 27045 keys, 2270460 bytes
+2026/11/28-16:30:51.040 66ec Generated table #5503@1: 29211 keys, 2258957 bytes
+2026/11/28-16:30:51.092 66ec Generated table #5504@1: 17532 keys, 2222353 bytes
+2026/11/28-16:30:51.151 66ec Generated table #5505@1: 34194 keys, 2237530 bytes
+2026/11/28-16:30:51.155 66ec Generated table #5506@1: 412 keys, 68914 bytes
+2026/11/28-16:30:51.155 66ec Compacted 1@1 + 6@2 files => 13429326 bytes
+2026/11/28-16:30:51.156 66ec compacted to: files[ 0 1 46 0 0 0 0 ]
+2026/11/28-16:30:51.158 66ec Delete type=2 #5478
+2026/11/28-16:30:51.158 66ec Delete type=2 #5479
+2026/11/28-16:30:51.158 66ec Delete type=2 #5480
+2026/11/28-16:30:51.158 66ec Delete type=2 #5481
+2026/11/28-16:30:51.158 66ec Delete type=2 #5482
+2026/11/28-16:30:51.158 66ec Delete type=2 #5483
+2026/11/28-16:30:51.158 66ec Delete type=2 #5489
+2026/11/28-16:33:13.927 238c Level-0 table #5508: started
+2026/11/28-16:33:13.955 238c Level-0 table #5508: 1279668 bytes OK
+2026/11/28-16:33:13.958 238c Delete type=0 #5486
+2026/11/28-16:34:24.872 66ec Compacting 1@0 + 0@1 files
+2026/11/28-16:34:24.886 66ec Generated table #5509@0: 11971 keys, 226773 bytes
+2026/11/28-16:34:24.893 66ec Generated table #5510@0: 3570 keys, 258531 bytes
+2026/11/28-16:34:24.893 66ec Compacted 1@0 + 0@1 files => 485304 bytes
+2026/11/28-16:34:24.894 66ec compacted to: files[ 0 3 46 0 0 0 0 ]
+2026/11/28-16:34:52.242 66ec Compacting 1@1 + 8@2 files
+2026/11/28-16:34:52.315 66ec Generated table #5511@1: 47226 keys, 2192195 bytes
+2026/11/28-16:34:52.374 66ec Generated table #5512@1: 92380 keys, 2317584 bytes
+2026/11/28-16:34:52.447 66ec Generated table #5513@1: 27184 keys, 2227128 bytes
+2026/11/28-16:34:52.533 66ec Generated table #5514@1: 51999 keys, 2209066 bytes
+2026/11/28-16:34:52.583 66ec Generated table #5515@1: 64360 keys, 2231084 bytes
+2026/11/28-16:34:52.651 66ec Generated table #5516@1: 54101 keys, 2220735 bytes
+2026/11/28-16:34:52.703 66ec Generated table #5517@1: 35566 keys, 2196084 bytes
+2026/11/28-16:34:52.753 66ec Generated table #5518@1: 27599 keys, 2169961 bytes
+2026/11/28-16:34:52.753 66ec Compacted 1@1 + 8@2 files => 17763837 bytes
+2026/11/28-16:34:52.756 66ec compacted to: files[ 0 2 46 0 0 0 0 ]
+2026/11/28-16:34:52.756 66ec Delete type=2 #5491
+2026/11/28-16:34:52.756 66ec Delete type=2 #5492
+2026/11/28-16:34:52.756 66ec Delete type=2 #5493
+2026/11/28-16:34:52.756 66ec Delete type=2 #5494
+2026/11/28-16:34:52.756 66ec Delete type=2 #5495
+2026/11/28-16:34:52.756 66ec Delete type=2 #5496
+2026/11/28-16:34:52.756 66ec Delete type=2 #5497
+2026/11/28-16:34:52.756 66ec Delete type=2 #5498
+2026/11/28-16:34:52.756 66ec Delete type=2 #5508
+2026/11/28-16:34:52.756 66ec Delete type=2 #5509
+2026/11/28-16:35:05.582 66ec Compacting 1@1 + 7@2 files
+2026/11/28-16:35:05.631 66ec Generated table #5519@1: 30422 keys, 2220909 bytes
+2026/11/28-16:35:05.684 66ec Generated table #5520@1: 27047 keys, 2270046 bytes
+2026/11/28-16:35:05.732 66ec Generated table #5521@1: 29211 keys, 2258957 bytes
+2026/11/28-16:35:05.766 66ec Generated table #5522@1: 17533 keys, 2222485 bytes
+2026/11/28-16:35:05.807 66ec Generated table #5523@1: 34205 keys, 2237660 bytes
+2026/11/28-16:35:05.848 66ec Generated table #5524@1: 18233 keys, 2202123 bytes
+2026/11/28-16:35:05.850 66ec Generated table #5525@1: 28 keys, 59603 bytes
+2026/11/28-16:35:05.850 66ec Compacted 1@1 + 7@2 files => 13471783 bytes
+2026/11/28-16:35:05.852 66ec compacted to: files[ 0 1 46 0 0 0 0 ]
+2026/11/28-16:35:05.852 66ec Delete type=2 #5484
+2026/11/28-16:35:05.852 66ec Delete type=2 #5501
+2026/11/28-16:35:05.852 66ec Delete type=2 #5502
+2026/11/28-16:35:05.852 66ec Delete type=2 #5503
+2026/11/28-16:35:05.852 66ec Delete type=2 #5504
+2026/11/28-16:35:05.852 66ec Delete type=2 #5505
+2026/11/28-16:35:05.852 66ec Delete type=2 #5506
+2026/11/28-16:35:05.852 66ec Delete type=2 #5510
+2026/11/28-16:38:02.069 66ec Level-0 table #5527: started
+2026/11/28-16:38:02.092 66ec Level-0 table #5527: 1252135 bytes OK
+2026/11/28-16:38:02.095 66ec Delete type=0 #5507
+2026/11/28-16:38:10.413 66ec Compacting 1@0 + 0@1 files
+2026/11/28-16:38:10.430 66ec Generated table #5528@0: 10994 keys, 224226 bytes
+2026/11/28-16:38:10.453 66ec Generated table #5529@0: 6889 keys, 509962 bytes
+2026/11/28-16:38:10.453 66ec Compacted 1@0 + 0@1 files => 734188 bytes
+2026/11/28-16:38:10.455 66ec compacted to: files[ 0 3 46 0 0 0 0 ]
+2026/11/28-16:38:10.455 66ec Delete type=2 #5527
+2026/11/28-16:39:32.241 66ec Compacting 1@1 + 9@2 files
+2026/11/28-16:39:32.286 66ec Generated table #5530@1: 46975 keys, 2190187 bytes
+2026/11/28-16:39:32.369 66ec Generated table #5531@1: 92695 keys, 2313280 bytes
+2026/11/28-16:39:32.434 66ec Generated table #5532@1: 27121 keys, 2227053 bytes
+2026/11/28-16:39:32.494 66ec Generated table #5533@1: 51871 keys, 2208826 bytes
+2026/11/28-16:39:32.546 66ec Generated table #5534@1: 64361 keys, 2231149 bytes
+2026/11/28-16:39:32.587 66ec Generated table #5535@1: 54180 keys, 2222095 bytes
+2026/11/28-16:39:32.642 66ec Generated table #5536@1: 35624 keys, 2196314 bytes
+2026/11/28-16:39:32.679 66ec Generated table #5537@1: 27659 keys, 2183267 bytes
+2026/11/28-16:39:32.682 66ec Generated table #5538@1: 35 keys, 120269 bytes
+2026/11/28-16:39:32.682 66ec Compacted 1@1 + 9@2 files => 17892440 bytes
+2026/11/28-16:39:32.684 66ec compacted to: files[ 0 2 46 0 0 0 0 ]
+2026/11/28-16:39:32.684 66ec Delete type=2 #5499
+2026/11/28-16:39:32.684 66ec Delete type=2 #5511
+2026/11/28-16:39:32.684 66ec Delete type=2 #5512
+2026/11/28-16:39:32.684 66ec Delete type=2 #5513
+2026/11/28-16:39:32.684 66ec Delete type=2 #5514
+2026/11/28-16:39:32.684 66ec Delete type=2 #5515
+2026/11/28-16:39:32.684 66ec Delete type=2 #5516
+2026/11/28-16:39:32.685 66ec Delete type=2 #5517
+2026/11/28-16:39:32.685 66ec Delete type=2 #5518
+2026/11/28-16:39:32.685 66ec Delete type=2 #5528
+2026/11/28-16:41:04.557 66ec Compacting 1@1 + 6@2 files
+2026/11/28-16:41:04.601 66ec Generated table #5539@1: 30424 keys, 2221142 bytes
+2026/11/28-16:41:04.650 66ec Generated table #5540@1: 27055 keys, 2270566 bytes
+2026/11/28-16:41:04.729 66ec Generated table #5541@1: 29206 keys, 2259018 bytes
+2026/11/28-16:41:04.800 66ec Generated table #5542@1: 17534 keys, 2222139 bytes
+2026/11/28-16:41:04.859 66ec Generated table #5543@1: 34215 keys, 2238464 bytes
+2026/11/28-16:41:04.891 66ec Generated table #5544@1: 18223 keys, 2200438 bytes
+2026/11/28-16:41:04.891 66ec Compacted 1@1 + 6@2 files => 13411767 bytes
+2026/11/28-16:41:04.893 66ec compacted to: files[ 0 1 46 0 0 0 0 ]
+2026/11/28-16:41:04.894 66ec Delete type=2 #5519
+2026/11/28-16:41:04.894 66ec Delete type=2 #5520
+2026/11/28-16:41:04.894 66ec Delete type=2 #5521
+2026/11/28-16:41:04.894 66ec Delete type=2 #5522
+2026/11/28-16:41:04.894 66ec Delete type=2 #5523
+2026/11/28-16:41:04.894 66ec Delete type=2 #5524
+2026/11/28-16:41:04.894 66ec Delete type=2 #5529
+2026/11/28-16:43:31.045 66ec Compacting 1@1 + 6@2 files
+2026/11/28-16:43:31.121 66ec Generated table #5545@1: 97219 keys, 2245981 bytes
+2026/11/28-16:43:31.204 66ec Generated table #5546@1: 98289 keys, 2248371 bytes
+2026/11/28-16:43:31.279 66ec Generated table #5547@1: 98909 keys, 2247828 bytes
+2026/11/28-16:43:31.348 66ec Generated table #5548@1: 98319 keys, 2249009 bytes
+2026/11/28-16:43:31.397 66ec Generated table #5549@1: 61044 keys, 2207377 bytes
+2026/11/28-16:43:31.415 66ec Generated table #5550@1: 11208 keys, 394776 bytes
+2026/11/28-16:43:31.415 66ec Compacted 1@1 + 6@2 files => 11593342 bytes
+2026/11/28-16:43:31.418 66ec compacted to: files[ 0 0 46 0 0 0 0 ]
+2026/11/28-16:43:31.418 66ec Delete type=2 #5418
+2026/11/28-16:43:31.418 66ec Delete type=2 #5419
+2026/11/28-16:43:31.418 66ec Delete type=2 #5420
+2026/11/28-16:43:31.418 66ec Delete type=2 #5421
+2026/11/28-16:43:31.418 66ec Delete type=2 #5422
+2026/11/28-16:43:31.418 66ec Delete type=2 #5423
+2026/11/28-16:43:31.418 66ec Delete type=2 #5490
+2026/11/28-16:47:09.806 66ec Level-0 table #5552: started
+2026/11/28-16:47:09.826 66ec Level-0 table #5552: 1273339 bytes OK
+2026/11/28-16:47:09.828 66ec Delete type=0 #5526
+2026/11/28-16:47:18.547 66ec Compacting 1@0 + 0@1 files
+2026/11/28-16:47:18.570 66ec Generated table #5553@0: 13339 keys, 231994 bytes
+2026/11/28-16:47:18.590 66ec Generated table #5554@0: 4250 keys, 382158 bytes
+2026/11/28-16:47:18.595 66ec Generated table #5555@0: 387 keys, 11042 bytes
+2026/11/28-16:47:18.601 66ec Generated table #5556@0: 37 keys, 2059 bytes
+2026/11/28-16:47:18.601 66ec Compacted 1@0 + 0@1 files => 627253 bytes
+2026/11/28-16:47:18.603 66ec compacted to: files[ 0 4 46 0 0 0 0 ]
+2026/11/28-16:47:18.604 66ec Delete type=2 #5552
+2026/11/28-16:47:24.293 66ec Compacting 1@1 + 10@2 files
+2026/11/28-16:47:24.332 66ec Generated table #5557@1: 1342 keys, 2140837 bytes
+2026/11/28-16:47:24.368 66ec Generated table #5558@1: 2541 keys, 2148057 bytes
+2026/11/28-16:47:24.409 66ec Generated table #5559@1: 2619 keys, 2153263 bytes
+2026/11/28-16:47:24.458 66ec Generated table #5560@1: 2723 keys, 2150049 bytes
+2026/11/28-16:47:24.505 66ec Generated table #5561@1: 30419 keys, 2220576 bytes
+2026/11/28-16:47:24.565 66ec Generated table #5562@1: 27054 keys, 2270831 bytes
+2026/11/28-16:47:24.624 66ec Generated table #5563@1: 29206 keys, 2259476 bytes
+2026/11/28-16:47:24.677 66ec Generated table #5564@1: 17598 keys, 2220091 bytes
+2026/11/28-16:47:24.735 66ec Generated table #5565@1: 34134 keys, 2236293 bytes
+2026/11/28-16:47:24.779 66ec Generated table #5566@1: 18301 keys, 2203809 bytes
+2026/11/28-16:47:24.782 66ec Generated table #5567@1: 12 keys, 14884 bytes
+2026/11/28-16:47:24.782 66ec Compacted 1@1 + 10@2 files => 22018166 bytes
+2026/11/28-16:47:24.784 66ec compacted to: files[ 0 3 47 0 0 0 0 ]
+2026/11/28-16:47:24.785 66ec Delete type=2 #5475
+2026/11/28-16:47:24.785 66ec Delete type=2 #5476
+2026/11/28-16:47:24.785 66ec Delete type=2 #5477
+2026/11/28-16:47:24.785 66ec Delete type=2 #5500
+2026/11/28-16:47:24.785 66ec Delete type=2 #5539
+2026/11/28-16:47:24.785 66ec Delete type=2 #5540
+2026/11/28-16:47:24.785 66ec Delete type=2 #5541
+2026/11/28-16:47:24.785 66ec Delete type=2 #5542
+2026/11/28-16:47:24.785 66ec Delete type=2 #5543
+2026/11/28-16:47:24.785 66ec Delete type=2 #5544
+2026/11/28-16:47:24.785 66ec Delete type=2 #5554
+2026/11/28-16:48:16.253 66ec Compacting 1@1 + 10@2 files
+2026/11/28-16:48:16.308 66ec Generated table #5568@1: 50293 keys, 2194943 bytes
+2026/11/28-16:48:16.363 66ec Generated table #5569@1: 87874 keys, 2332951 bytes
+2026/11/28-16:48:16.397 66ec Generated table #5570@1: 27719 keys, 2204770 bytes
+2026/11/28-16:48:16.438 66ec Generated table #5571@1: 53091 keys, 2211372 bytes
+2026/11/28-16:48:16.483 66ec Generated table #5572@1: 64310 keys, 2229523 bytes
+2026/11/28-16:48:16.527 66ec Generated table #5573@1: 53711 keys, 2221405 bytes
+2026/11/28-16:48:16.569 66ec Generated table #5574@1: 34885 keys, 2194326 bytes
+2026/11/28-16:48:16.605 66ec Generated table #5575@1: 27091 keys, 2182847 bytes
+2026/11/28-16:48:16.621 66ec Generated table #5576@1: 1142 keys, 2142885 bytes
+2026/11/28-16:48:16.625 66ec Generated table #5577@1: 44 keys, 78992 bytes
+2026/11/28-16:48:16.625 66ec Compacted 1@1 + 10@2 files => 19994014 bytes
+2026/11/28-16:48:16.626 66ec compacted to: files[ 0 2 47 0 0 0 0 ]
+2026/11/28-16:48:16.626 66ec Delete type=2 #5473
+2026/11/28-16:48:16.626 66ec Delete type=2 #5530
+2026/11/28-16:48:16.626 66ec Delete type=2 #5531
+2026/11/28-16:48:16.626 66ec Delete type=2 #5532
+2026/11/28-16:48:16.626 66ec Delete type=2 #5533
+2026/11/28-16:48:16.626 66ec Delete type=2 #5534
+2026/11/28-16:48:16.626 66ec Delete type=2 #5535
+2026/11/28-16:48:16.626 66ec Delete type=2 #5536
+2026/11/28-16:48:16.626 66ec Delete type=2 #5537
+2026/11/28-16:48:16.626 66ec Delete type=2 #5538
+2026/11/28-16:48:16.626 66ec Delete type=2 #5553
+2026/11/28-16:54:59.563 66ec Level-0 table #5579: started
+2026/11/28-16:54:59.584 66ec Level-0 table #5579: 1197821 bytes OK
+2026/11/28-16:54:59.587 66ec Delete type=0 #5551
+2026/11/28-16:55:01.530 66ec Compacting 1@0 + 2@1 files
+2026/11/28-16:55:01.565 66ec Generated table #5580@0: 12457 keys, 198077 bytes
+2026/11/28-16:55:01.595 66ec Generated table #5581@0: 4724 keys, 353941 bytes
+2026/11/28-16:55:01.601 66ec Generated table #5582@0: 234 keys, 31138 bytes
+2026/11/28-16:55:01.606 66ec Generated table #5583@0: 234 keys, 7540 bytes
+2026/11/28-16:55:01.606 66ec Compacted 1@0 + 2@1 files => 590696 bytes
+2026/11/28-16:55:01.608 66ec compacted to: files[ 0 4 47 0 0 0 0 ]
+2026/11/28-16:55:01.609 66ec Delete type=2 #5555
+2026/11/28-16:55:01.609 66ec Delete type=2 #5556
+2026/11/28-16:55:01.609 66ec Delete type=2 #5579
+2026/11/28-16:55:02.250 66ec Compacting 1@1 + 8@2 files
+2026/11/28-16:55:02.308 66ec Generated table #5584@1: 50820 keys, 2194499 bytes
+2026/11/28-16:55:02.364 66ec Generated table #5585@1: 87761 keys, 2331344 bytes
+2026/11/28-16:55:02.404 66ec Generated table #5586@1: 27701 keys, 2205509 bytes
+2026/11/28-16:55:02.444 66ec Generated table #5587@1: 53025 keys, 2211139 bytes
+2026/11/28-16:55:02.494 66ec Generated table #5588@1: 64311 keys, 2229612 bytes
+2026/11/28-16:55:02.537 66ec Generated table #5589@1: 53731 keys, 2221162 bytes
+2026/11/28-16:55:02.577 66ec Generated table #5590@1: 34932 keys, 2194862 bytes
+2026/11/28-16:55:02.608 66ec Generated table #5591@1: 27124 keys, 2182586 bytes
+2026/11/28-16:55:02.610 66ec Generated table #5592@1: 2 keys, 8863 bytes
+2026/11/28-16:55:02.610 66ec Compacted 1@1 + 8@2 files => 17779576 bytes
+2026/11/28-16:55:02.612 66ec compacted to: files[ 0 3 48 0 0 0 0 ]
+2026/11/28-16:55:02.612 66ec Delete type=2 #5568
+2026/11/28-16:55:02.612 66ec Delete type=2 #5569
+2026/11/28-16:55:02.612 66ec Delete type=2 #5570
+2026/11/28-16:55:02.612 66ec Delete type=2 #5571
+2026/11/28-16:55:02.612 66ec Delete type=2 #5572
+2026/11/28-16:55:02.612 66ec Delete type=2 #5573
+2026/11/28-16:55:02.612 66ec Delete type=2 #5574
+2026/11/28-16:55:02.612 66ec Delete type=2 #5575
+2026/11/28-16:55:02.612 66ec Delete type=2 #5580
+2026/11/28-16:55:37.829 66ec Compacting 1@1 + 10@2 files
+2026/11/28-16:55:37.858 66ec Generated table #5593@1: 3175 keys, 2158672 bytes
+2026/11/28-16:55:37.885 66ec Generated table #5594@1: 1343 keys, 2139861 bytes
+2026/11/28-16:55:37.913 66ec Generated table #5595@1: 2496 keys, 2148502 bytes
+2026/11/28-16:55:37.937 66ec Generated table #5596@1: 2649 keys, 2152217 bytes
+2026/11/28-16:55:37.955 66ec Generated table #5597@1: 2691 keys, 2151021 bytes
+2026/11/28-16:55:38.000 66ec Generated table #5598@1: 30022 keys, 2219871 bytes
+2026/11/28-16:55:38.050 66ec Generated table #5599@1: 27114 keys, 2269971 bytes
+2026/11/28-16:55:38.101 66ec Generated table #5600@1: 29131 keys, 2260415 bytes
+2026/11/28-16:55:38.144 66ec Generated table #5601@1: 18092 keys, 2227485 bytes
+2026/11/28-16:55:38.200 66ec Generated table #5602@1: 33839 keys, 2233274 bytes
+2026/11/28-16:55:38.204 66ec Generated table #5603@1: 301 keys, 33909 bytes
+2026/11/28-16:55:38.204 66ec Compacted 1@1 + 10@2 files => 21995198 bytes
+2026/11/28-16:55:38.205 66ec compacted to: files[ 0 2 49 0 0 0 0 ]
+2026/11/28-16:55:38.206 66ec Delete type=2 #5438
+2026/11/28-16:55:38.206 66ec Delete type=2 #5557
+2026/11/28-16:55:38.206 66ec Delete type=2 #5558
+2026/11/28-16:55:38.206 66ec Delete type=2 #5559
+2026/11/28-16:55:38.206 66ec Delete type=2 #5560
+2026/11/28-16:55:38.206 66ec Delete type=2 #5561
+2026/11/28-16:55:38.206 66ec Delete type=2 #5562
+2026/11/28-16:55:38.206 66ec Delete type=2 #5563
+2026/11/28-16:55:38.206 66ec Delete type=2 #5564
+2026/11/28-16:55:38.206 66ec Delete type=2 #5565
+2026/11/28-16:55:38.206 66ec Delete type=2 #5581
+2026/11/28-16:58:02.718 30a0 Level-0 table #5605: started
+2026/11/28-16:58:02.742 30a0 Level-0 table #5605: 1192853 bytes OK
+2026/11/28-16:58:02.744 30a0 Delete type=0 #5578
+2026/11/28-16:59:32.259 66ec Compacting 1@0 + 2@1 files
+2026/11/28-16:59:32.285 66ec Generated table #5606@0: 10220 keys, 247306 bytes
+2026/11/28-16:59:32.288 66ec Generated table #5607@0: 16 keys, 9134 bytes
+2026/11/28-16:59:32.301 66ec Generated table #5608@0: 5897 keys, 411002 bytes
+2026/11/28-16:59:32.304 66ec Generated table #5609@0: 476 keys, 13644 bytes
+2026/11/28-16:59:32.304 66ec Compacted 1@0 + 2@1 files => 681086 bytes
+2026/11/28-16:59:32.306 66ec compacted to: files[ 0 4 49 0 0 0 0 ]
+2026/11/28-16:59:32.307 66ec Delete type=2 #5582
+2026/11/28-16:59:32.307 66ec Delete type=2 #5583
+2026/11/28-16:59:32.307 66ec Delete type=2 #5605
+2026/11/28-16:59:52.247 66ec Compacting 1@1 + 8@2 files
+2026/11/28-16:59:52.295 66ec Generated table #5610@1: 43902 keys, 2187893 bytes
+2026/11/28-16:59:52.339 66ec Generated table #5611@1: 96837 keys, 2299054 bytes
+2026/11/28-16:59:52.373 66ec Generated table #5612@1: 26511 keys, 2244379 bytes
+2026/11/28-16:59:52.410 66ec Generated table #5613@1: 50599 keys, 2208601 bytes
+2026/11/28-16:59:52.455 66ec Generated table #5614@1: 64362 keys, 2230850 bytes
+2026/11/28-16:59:52.496 66ec Generated table #5615@1: 54681 keys, 2222215 bytes
+2026/11/28-16:59:52.532 66ec Generated table #5616@1: 36396 keys, 2197034 bytes
+2026/11/28-16:59:52.564 66ec Generated table #5617@1: 28309 keys, 2182084 bytes
+2026/11/28-16:59:52.568 66ec Generated table #5618@1: 29 keys, 124001 bytes
+2026/11/28-16:59:52.568 66ec Compacted 1@1 + 8@2 files => 17896111 bytes
+2026/11/28-16:59:52.570 66ec compacted to: files[ 0 3 50 0 0 0 0 ]
+2026/11/28-16:59:52.570 66ec Delete type=2 #5584
+2026/11/28-16:59:52.570 66ec Delete type=2 #5585
+2026/11/28-16:59:52.570 66ec Delete type=2 #5586
+2026/11/28-16:59:52.570 66ec Delete type=2 #5587
+2026/11/28-16:59:52.570 66ec Delete type=2 #5588
+2026/11/28-16:59:52.571 66ec Delete type=2 #5589
+2026/11/28-16:59:52.571 66ec Delete type=2 #5590
+2026/11/28-16:59:52.571 66ec Delete type=2 #5591
+2026/11/28-16:59:52.571 66ec Delete type=2 #5606
+2026/11/28-17:00:35.355 66ec Compacting 1@1 + 14@2 files
+2026/11/28-17:00:35.410 66ec Generated table #5619@1: 29117 keys, 2259330 bytes
+2026/11/28-17:00:35.448 66ec Generated table #5620@1: 18113 keys, 2227561 bytes
+2026/11/28-17:00:35.496 66ec Generated table #5621@1: 33821 keys, 2233110 bytes
+2026/11/28-17:00:35.527 66ec Generated table #5622@1: 18553 keys, 2206295 bytes
+2026/11/28-17:00:35.548 66ec Generated table #5623@1: 3547 keys, 2120775 bytes
+2026/11/28-17:00:35.570 66ec Generated table #5624@1: 4953 keys, 2125501 bytes
+2026/11/28-17:00:35.589 66ec Generated table #5625@1: 5542 keys, 2125423 bytes
+2026/11/28-17:00:35.613 66ec Generated table #5626@1: 26326 keys, 2154166 bytes
+2026/11/28-17:00:35.655 66ec Generated table #5627@1: 104326 keys, 2257390 bytes
+2026/11/28-17:00:35.698 66ec Generated table #5628@1: 98744 keys, 2247347 bytes
+2026/11/28-17:00:35.703 66ec Generated table #5629@1: 8929 keys, 198376 bytes
+2026/11/28-17:00:35.703 66ec Compacted 1@1 + 14@2 files => 22155274 bytes
+2026/11/28-17:00:35.704 66ec compacted to: files[ 0 2 47 0 0 0 0 ]
+2026/11/28-17:00:35.705 66ec Delete type=2 #5450
+2026/11/28-17:00:35.705 66ec Delete type=2 #5451
+2026/11/28-17:00:35.705 66ec Delete type=2 #5452
+2026/11/28-17:00:35.705 66ec Delete type=2 #5453
+2026/11/28-17:00:35.705 66ec Delete type=2 #5454
+2026/11/28-17:00:35.705 66ec Delete type=2 #5455
+2026/11/28-17:00:35.705 66ec Delete type=2 #5485
+2026/11/28-17:00:35.705 66ec Delete type=2 #5525
+2026/11/28-17:00:35.705 66ec Delete type=2 #5566
+2026/11/28-17:00:35.705 66ec Delete type=2 #5567
+2026/11/28-17:00:35.705 66ec Delete type=2 #5600
+2026/11/28-17:00:35.705 66ec Delete type=2 #5601
+2026/11/28-17:00:35.705 66ec Delete type=2 #5602
+2026/11/28-17:00:35.705 66ec Delete type=2 #5603
+2026/11/28-17:00:35.705 66ec Delete type=2 #5608

@@ -1,0 +1,48 @@
+2026/11/28-16:20:10.728 238c Reusing MANIFEST C:\Playwright\existing_chrome\Default\IndexedDB\https_in.pinterest.com_0.indexeddb.leveldb/MANIFEST-000001
+2026/11/28-16:20:10.728 238c Recovering log #6
+2026/11/28-16:20:10.746 238c Reusing old log C:\Playwright\existing_chrome\Default\IndexedDB\https_in.pinterest.com_0.indexeddb.leveldb/000006.log 
+2026/11/28-16:20:25.273 66ec Level-0 table #11: started
+2026/11/28-16:20:25.288 66ec Level-0 table #11: 1503244 bytes OK
+2026/11/28-16:20:25.291 66ec Delete type=0 #6
+2026/11/28-16:20:29.113 66ec Compacting 1@1 + 1@2 files
+2026/11/28-16:20:29.124 66ec Generated table #12@1: 150 keys, 32280 bytes
+2026/11/28-16:20:29.124 66ec Compacted 1@1 + 1@2 files => 32280 bytes
+2026/11/28-16:20:29.126 66ec compacted to: files[ 0 0 1 0 0 0 0 ]
+2026/11/28-16:20:29.126 66ec Delete type=2 #8
+2026/11/28-16:20:29.126 66ec Delete type=2 #11
+2026/11/28-16:23:03.171 66ec Level-0 table #14: started
+2026/11/28-16:23:03.202 66ec Level-0 table #14: 1474501 bytes OK
+2026/11/28-16:23:03.203 66ec Delete type=0 #10
+2026/11/28-16:23:07.029 66ec Compacting 1@1 + 1@2 files
+2026/11/28-16:23:07.045 66ec Generated table #15@1: 187 keys, 22877 bytes
+2026/11/28-16:23:07.045 66ec Compacted 1@1 + 1@2 files => 22877 bytes
+2026/11/28-16:23:07.046 66ec compacted to: files[ 0 0 1 0 0 0 0 ]
+2026/11/28-16:23:07.047 66ec Delete type=2 #12
+2026/11/28-16:23:07.047 66ec Delete type=2 #14
+2026/11/28-16:24:12.327 66ec Level-0 table #17: started
+2026/11/28-16:24:12.350 66ec Level-0 table #17: 1462208 bytes OK
+2026/11/28-16:24:12.354 66ec Delete type=0 #13
+2026/11/28-16:24:16.464 66ec Compacting 1@1 + 1@2 files
+2026/11/28-16:24:16.474 66ec Generated table #18@1: 358 keys, 48807 bytes
+2026/11/28-16:24:16.474 66ec Compacted 1@1 + 1@2 files => 48807 bytes
+2026/11/28-16:24:16.476 66ec compacted to: files[ 0 0 1 0 0 0 0 ]
+2026/11/28-16:24:16.476 66ec Delete type=2 #15
+2026/11/28-16:24:16.476 66ec Delete type=2 #17
+2026/11/28-16:25:10.808 66ec Level-0 table #20: started
+2026/11/28-16:25:10.828 66ec Level-0 table #20: 1454460 bytes OK
+2026/11/28-16:25:10.829 66ec Delete type=0 #16
+2026/11/28-16:26:45.341 66ec Compacting 1@1 + 1@2 files
+2026/11/28-16:26:45.350 66ec Generated table #21@1: 145 keys, 39449 bytes
+2026/11/28-16:26:45.350 66ec Compacted 1@1 + 1@2 files => 39449 bytes
+2026/11/28-16:26:45.351 66ec compacted to: files[ 0 0 1 0 0 0 0 ]
+2026/11/28-16:26:45.352 66ec Delete type=2 #18
+2026/11/28-16:26:45.352 66ec Delete type=2 #20
+2026/11/28-16:27:09.569 66ec Level-0 table #23: started
+2026/11/28-16:27:09.600 66ec Level-0 table #23: 1476190 bytes OK
+2026/11/28-16:27:09.602 66ec Delete type=0 #19
+2026/11/28-16:27:13.774 66ec Compacting 1@1 + 1@2 files
+2026/11/28-16:27:13.791 66ec Generated table #24@1: 136 keys, 21059 bytes
+2026/11/28-16:27:13.791 66ec Compacted 1@1 + 1@2 files => 21059 bytes
+2026/11/28-16:27:13.793 66ec compacted to: files[ 0 0 1 0 0 0 0 ]
+2026/11/28-16:27:13.794 66ec Delete type=2 #21
+2026/11/28-16:27:13.794 66ec Delete type=2 #23
