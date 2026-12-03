@@ -1,0 +1,14 @@
+2026/12/03-10:37:12.712 c90 Reusing MANIFEST C:\Playwright\existing_chrome\Default\IndexedDB\https_mrobotics.in_0.indexeddb.leveldb/MANIFEST-000001
+2026/12/03-10:37:12.713 c90 Recovering log #1111
+2026/12/03-10:37:12.713 c90 Reusing old log C:\Playwright\existing_chrome\Default\IndexedDB\https_mrobotics.in_0.indexeddb.leveldb/001111.log 
+2026/12/03-10:37:12.713 c90 Delete type=2 #1109
+2026/12/03-10:37:12.721 784c Level-0 table #1116: started
+2026/12/03-10:37:12.724 784c Level-0 table #1116: 2064 bytes OK
+2026/12/03-10:37:12.726 784c Delete type=0 #1111
+2026/12/03-10:37:12.726 c90 Manual compaction at level-0 from ' P\x01\x00\x00\x00' @ 72057594037927935 : 1 .. ' Q\x01\x00\x00\x00' @ 0 : 0; will stop at ' P\x01\x00\x00\x05' @ 14411 : 1
+2026/12/03-10:37:12.726 c90 Compacting 1@0 + 1@1 files
+2026/12/03-10:37:12.728 c90 Generated table #1117@0: 54 keys, 1680 bytes
+2026/12/03-10:37:12.728 c90 Compacted 1@0 + 1@1 files => 1680 bytes
+2026/12/03-10:37:12.729 c90 compacted to: files[ 0 1 1 0 0 0 0 ]
+2026/12/03-10:37:12.730 c90 Delete type=2 #1116
+2026/12/03-10:37:12.730 c90 Manual compaction at level-0 from ' P\x01\x00\x00\x05' @ 14411 : 1 .. ' Q\x01\x00\x00\x00' @ 0 : 0; will stop at (end)

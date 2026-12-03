@@ -1,0 +1,15 @@
+2026/11/28-11:19:44.447 59fc Reusing MANIFEST C:\Playwright\existing_chrome\Default\IndexedDB\https_in.pinterest.com_0.indexeddb.leveldb/MANIFEST-000001
+2026/11/28-11:19:44.448 59fc Recovering log #3
+2026/11/28-11:19:44.471 59fc Reusing old log C:\Playwright\existing_chrome\Default\IndexedDB\https_in.pinterest.com_0.indexeddb.leveldb/000003.log 
+2026/11/28-11:20:03.954 35c Level-0 table #5: started
+2026/11/28-11:20:03.983 35c Level-0 table #5: 1373629 bytes OK
+2026/11/28-11:20:03.987 35c Delete type=0 #3
+2026/11/28-11:31:33.537 35c Level-0 table #7: started
+2026/11/28-11:31:33.580 35c Level-0 table #7: 1456602 bytes OK
+2026/11/28-11:31:33.584 35c Delete type=0 #4
+2026/11/28-11:31:37.771 35c Compacting 1@1 + 1@2 files
+2026/11/28-11:31:37.788 35c Generated table #8@1: 288 keys, 35259 bytes
+2026/11/28-11:31:37.789 35c Compacted 1@1 + 1@2 files => 35259 bytes
+2026/11/28-11:31:37.791 35c compacted to: files[ 0 0 1 0 0 0 0 ]
+2026/11/28-11:31:37.791 35c Delete type=2 #5
+2026/11/28-11:31:37.791 35c Delete type=2 #7
