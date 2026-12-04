@@ -295,7 +295,11 @@ try {
         $inputDay = [datetime]::FromOADate($mi.Day).ToString('yyyy-MM-dd')
         throw "The provider files contain $inputDay records. Select that business date."
     }
-    $providerOnly = $mi.Day -ne $mb.Day -or $mi.Day -ne $rb.Day
+    # Both uploaded provider workbooks were already verified against the
+    # selected BusinessDate. A prior-cutoff workbook may have a stale date
+    # cache in its old provider tabs; those tabs are replaced immediately
+    # below, so do not downgrade a valid current-day report to provider-only.
+    $providerOnly = $false
     $partialBank = $providerOnly -and ($BankTodayData -or ($PaymentOverlay -and $AllowPartialBankPreview))
     if ($providerOnly -and $PaymentOverlay -and -not $partialBank) {
         throw "Bank payments require a Daily Stock Report reference for $BusinessDate to supply that day's balances and billing entries."

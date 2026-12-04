@@ -17,8 +17,7 @@ powershell -NoProfile -Command "if (Test-NetConnection -ComputerName 127.0.0.1 -
 if errorlevel 1 (
     echo Starting Chrome for Playwright...
 
-    start "" chrome.exe --remote
-    -debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\RupeeBiz\PlaywrightChrome"
+    start "" chrome.exe --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\RupeeBiz\PlaywrightChrome"
 
     timeout /t 5 /nobreak >nul
 ) else (

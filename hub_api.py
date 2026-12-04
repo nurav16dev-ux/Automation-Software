@@ -8,11 +8,13 @@ from tempfile import mkdtemp
 import os
 import sys
 import uuid
+import logging
 
 BASE = Path(__file__).resolve().parent
 sys.path.append(str(BASE / "hub_deps"))
 
 from dotenv import load_dotenv
+
 load_dotenv(BASE / ".env")
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -34,6 +36,8 @@ from purchase_tracker import UPLOAD_EXTENSIONS, daily_input_review, provider_inp
 from purchase_month import monthly_tracker
 from report_infographic import infographic
 
+logger = logging.getLogger(__name__)
+
 app = FastAPI(title="RupeeBiz Central Data Hub", docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -43,19 +47,54 @@ PURCHASE_MONTH = "/api/reports/purchase-tracker/monthly"
 REPORT_INFOGRAPHIC = "/api/reports/infographic"
 PROVIDER_STAT_PATH = "/api/providers/stat"
 PURCHASE_UPDATE_PATH = "/api/providers/purchase-update"
+PURCHASE_REPORT_EXPORT_PATH = "/api/providers/purchase-report-export"
 INFOGRAPHIC_LIMIT = 256 * 1024 * 1024
-PLAYWRIGHT_HOME = Path(os.environ.get("RUPEEBIZ_PLAYWRIGHT_HOME", r"C:\Playwright"))
-PLAYWRIGHT_PYTHON = PLAYWRIGHT_HOME / "venv" / "Scripts" / "python.exe"
+DEFAULT_PLAYWRIGHT_HOME = (
+    BASE / "Playwright"
+    if (BASE / "Playwright" / "DailyReport").is_dir()
+    else Path(r"C:\Playwright")
+)
+PLAYWRIGHT_HOME = Path(
+    os.environ.get("RUPEEBIZ_PLAYWRIGHT_HOME", str(DEFAULT_PLAYWRIGHT_HOME))
+)
+DEFAULT_PLAYWRIGHT_PYTHON = (
+    PLAYWRIGHT_HOME / "venv" / "Scripts" / "python.exe"
+    if (PLAYWRIGHT_HOME / "venv" / "Scripts" / "python.exe").is_file()
+    else Path(r"C:\Playwright\venv\Scripts\python.exe")
+)
+PLAYWRIGHT_PYTHON = Path(
+    os.environ.get("RUPEEBIZ_PLAYWRIGHT_PYTHON", str(DEFAULT_PLAYWRIGHT_PYTHON))
+)
 PROVIDER_STAT_JOBS = {
     "mrobo": {
         "label": "MROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "mrobo_all.py",
-        "report": Path.home() / "Desktop" / "MRobotics_Reports" / "MRobotics_Statistics_Centralized.xlsx",
+        "report": Path.home()
+        / "Desktop"
+        / "MRobotics_Reports"
+        / "MRobotics_Statistics_Centralized.xlsx",
     },
     "realrobo": {
         "label": "RealROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "RR_all.py",
-        "report": Path.home() / "Desktop" / "RealRobo_Reports" / "RealRobo_Statistics_Centralized.xlsx",
+        "report": Path.home()
+        / "Desktop"
+        / "RealRobo_Reports"
+        / "RealRobo_Statistics_Centralized.xlsx",
+    },
+}
+PROVIDER_EXPORT_JOBS = {
+    "mrobo": {
+        "label": "MROBO",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "Export_mrobo.py",
+        "folder": Path.home() / "Desktop" / "MRobotics_Reports",
+        "prefix": "MRobotics_Export_Centralized_",
+    },
+    "realrobo": {
+        "label": "RealROBO",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "Export_realrobo.py",
+        "folder": Path.home() / "Desktop" / "RealRobo_Reports",
+        "prefix": "RealRobo_Export_Centralized_",
     },
 }
 _provider_stat_lock = threading.Lock()
@@ -74,17 +113,28 @@ PURCHASE_UPDATE_JOBS = {
 _purchase_update_lock = _provider_stat_lock
 _purchase_update_jobs_lock = threading.Lock()
 _purchase_update_jobs = {}
-DEFAULT_FRONTEND = BASE if (BASE / "index.html").is_file() else BASE / "RupeeBiz Hub Frontend"
+DEFAULT_FRONTEND = (
+    BASE if (BASE / "index.html").is_file() else BASE / "RupeeBiz Hub Frontend"
+)
 FRONTEND = Path(os.environ.get("RUPEEBIZ_FRONTEND", DEFAULT_FRONTEND))
 
 
 @app.middleware("http")
 async def local_upload_guard(request: Request, call_next):
     if request.method == "POST":
-        if request.headers.get("origin") != f"{request.url.scheme}://{request.headers.get('host')}":
-            return JSONResponse({"detail": "Open the Hub from the local server before uploading."}, status_code=403)
-        if (request.url.path.startswith(PROVIDER_STAT_PATH + "/")
-                or request.url.path.startswith(PURCHASE_UPDATE_PATH + "/")):
+        if (
+            request.headers.get("origin")
+            != f"{request.url.scheme}://{request.headers.get('host')}"
+        ):
+            return JSONResponse(
+                {"detail": "Open the Hub from the local server before uploading."},
+                status_code=403,
+            )
+        if (
+            request.url.path.startswith(PROVIDER_STAT_PATH + "/")
+            or request.url.path.startswith(PURCHASE_UPDATE_PATH + "/")
+            or request.url.path.startswith(PURCHASE_REPORT_EXPORT_PATH + "/")
+        ):
             return await call_next(request)
         size = request.headers.get("content-length", "")
         is_review = request.url.path in {PURCHASE_REVIEW, PURCHASE_MONTH}
@@ -94,7 +144,11 @@ async def local_upload_guard(request: Request, call_next):
         if request.url.path == "/api/reports/daily-stock":
             limit = 2 * MAX_BYTES + 2 * BANK_TODAY_MAX_BYTES
         if not size.isdigit() or int(size) > limit + 64 * 1024:
-            detail = "Choose provider files up to 25 MB and bank files up to 75 MB each." if is_review else "Choose files no larger than 25 MB each."
+            detail = (
+                "Choose provider files up to 25 MB and bank files up to 75 MB each."
+                if is_review
+                else "Choose files no larger than 25 MB each."
+            )
             if request.url.path == REPORT_INFOGRAPHIC:
                 detail = "This workbook exceeds the 256 MB infographic preview limit."
             if request.url.path == "/api/reports/daily-stock":
@@ -113,32 +167,65 @@ def daily_stock(
     previous_report: UploadFile | None = File(None),
 ):
     if cutoff_time not in {
-        datetime_time(10, 0), datetime_time(12, 0), datetime_time(14, 0),
-        datetime_time(16, 0), datetime_time(18, 0),
+        datetime_time(10, 0),
+        datetime_time(12, 0),
+        datetime_time(14, 0),
+        datetime_time(16, 0),
+        datetime_time(18, 0),
     }:
-        raise HTTPException(400, "Choose a report cutoff of 10 AM, 12 PM, 2 PM, 4 PM, or 6 PM.")
+        raise HTTPException(
+            400, "Choose a report cutoff of 10 AM, 12 PM, 2 PM, 4 PM, or 6 PM."
+        )
     uploads = {}
     filenames = {}
     run_id = None
-    for key, file in (("mrobo", mrobo), ("realrobo", realrobo), ("payments", payments),
-                      ("previous_report", previous_report)):
+    for key, file in (
+        ("mrobo", mrobo),
+        ("realrobo", realrobo),
+        ("payments", payments),
+        ("previous_report", previous_report),
+    ):
         if file is None:
             continue
         if Path(file.filename or "").suffix.lower() not in EXCEL_EXTENSIONS:
-            raise HTTPException(400, "Choose an Excel workbook or template: .xls, .xlsx, .xlsm, .xlsb, .xlt, .xltx, or .xltm.")
-        limit = BANK_TODAY_MAX_BYTES if key in {"payments", "previous_report"} else MAX_BYTES
+            raise HTTPException(
+                400,
+                "Choose an Excel workbook or template: .xls, .xlsx, .xlsm, .xlsb, .xlt, .xltx, or .xltm.",
+            )
+        limit = (
+            BANK_TODAY_MAX_BYTES
+            if key in {"payments", "previous_report"}
+            else MAX_BYTES
+        )
         content = file.file.read(limit + 1)
         if not content or len(content) > limit:
-            raise HTTPException(400, f"The {key} workbook must be nonempty and at most {limit // (1024 * 1024)} MB.")
+            raise HTTPException(
+                400,
+                f"The {key} workbook must be nonempty and at most {limit // (1024 * 1024)} MB.",
+            )
         uploads[key] = content
         filenames[key] = Path(file.filename or f"{key}.xlsx").name
     try:
         run_id = create_report_run(business_date, cutoff_time)
         run_dir = save_input_files(run_id, uploads, filenames)
-        uploads = {key: stock_workbook_bytes(content, key) for key, content in uploads.items()}
-        workbook, headers = generate_main_report(business_date, uploads, raw_bank_only=True)
+        # Keep the uploaded report intact: it provides the template and the
+        # carry-forward data for the selected cutoff. Normalize only the new
+        # provider and bank input workbooks.
+        uploads = {
+            key: (
+                content
+                if key == "previous_report"
+                else stock_workbook_bytes(content, key)
+            )
+            for key, content in uploads.items()
+        }
+        workbook, headers = generate_main_report(
+            business_date, uploads, raw_bank_only=True, cutoff_time=cutoff_time
+        )
         scope = headers.get("X-Report-Scope", "full")
-        output_name = f"Main Report {business_date.isoformat()} {cutoff_time.strftime('%H%M')}"
+        output_name = (
+            f"Main Report {business_date.isoformat()} {cutoff_time.strftime('%H%M')}"
+        )
         if scope != "full":
             output_name += f" - {scope}"
         output_name += ".xlsx"
@@ -148,35 +235,52 @@ def daily_stock(
     except ValueError as exc:
         fail_report_run(run_id, str(exc))
         raise HTTPException(400, str(exc)) from None
-    except Exception:
-        fail_report_run(run_id, "Daily Stock Report generation or PostgreSQL saving failed.")
-        run_note = f" Report run {run_id} was marked failed." if run_id is not None else ""
-        raise HTTPException(500, "Could not generate or save the Main Report. Check the portal and PostgreSQL connection." + run_note) from None
-    return Response(workbook, media_type=XLSX, headers={
-        **headers,
-        "X-Report-Run-Id": str(run_id),
-        "X-Report-Cutoff": cutoff_time.strftime("%H:%M"),
-        "X-Report-Issues": str(issue_count),
-        "Cache-Control": "no-store",
-    })
+    except Exception as exc:
+        logger.exception("Daily Stock Report run %s failed", run_id)
+        fail_report_run(run_id, f"{type(exc).__name__}: {exc}")
+        run_note = (
+            f" Report run {run_id} was marked failed." if run_id is not None else ""
+        )
+        raise HTTPException(
+            500,
+            "Could not generate or save the Main Report. Check the portal and PostgreSQL connection."
+            + run_note,
+        ) from None
+    return Response(
+        workbook,
+        media_type=XLSX,
+        headers={
+            **headers,
+            "X-Report-Run-Id": str(run_id),
+            "X-Report-Cutoff": cutoff_time.strftime("%H:%M"),
+            "X-Report-Issues": str(issue_count),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.post("/api/reports/purchase-tracker/provider-inputs")
-def purchase_provider_inputs(mrobo: UploadFile = File(...), realrobo: UploadFile = File(...)):
+def purchase_provider_inputs(
+    mrobo: UploadFile = File(...), realrobo: UploadFile = File(...)
+):
     uploads = []
     for file, label in ((mrobo, "MROBO"), (realrobo, "RealROBO")):
         if Path(file.filename or "").suffix.lower() not in UPLOAD_EXTENSIONS:
             raise HTTPException(400, f"Choose a {label} Excel workbook or CSV export.")
         content = file.file.read(MAX_BYTES + 1)
         if not content or len(content) > MAX_BYTES:
-            raise HTTPException(400, f"The {label} file must be nonempty and no larger than 25 MB.")
+            raise HTTPException(
+                400, f"The {label} file must be nonempty and no larger than 25 MB."
+            )
         uploads.append(content)
     try:
         workbook = provider_inputs(*uploads)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     except Exception:
-        raise HTTPException(400, "Could not read both Statistics reports as Excel or CSV.") from None
+        raise HTTPException(
+            400, "Could not read both Statistics reports as Excel or CSV."
+        ) from None
     return Response(workbook, media_type=XLSX, headers={"Cache-Control": "no-store"})
 
 
@@ -186,12 +290,19 @@ def fetch_provider_statistics(provider: str, business_date: date = Form(...)):
     if job is None:
         raise HTTPException(404, "Unknown provider.")
     if not _provider_stat_lock.acquire(blocking=False):
-        raise HTTPException(409, "Another provider fetch is already running. Wait for it to finish.")
+        raise HTTPException(
+            409, "Another provider fetch is already running. Wait for it to finish."
+        )
     try:
         if not PLAYWRIGHT_PYTHON.is_file():
-            raise HTTPException(503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}.")
+            raise HTTPException(
+                503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}."
+            )
         if not job["script"].is_file():
-            raise HTTPException(503, f"The {job['label']} Playwright script was not found at {job['script']}.")
+            raise HTTPException(
+                503,
+                f"The {job['label']} Playwright script was not found at {job['script']}.",
+            )
         started_ns = time.time_ns()
         script_env = os.environ.copy()
         script_env["RUPEEBIZ_REPORT_DATE"] = business_date.isoformat()
@@ -209,9 +320,15 @@ def fetch_provider_statistics(provider: str, business_date: date = Form(...)):
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            raise HTTPException(504, f"{job['label']} fetch exceeded 30 minutes and was stopped.") from None
+            raise HTTPException(
+                504, f"{job['label']} fetch exceeded 30 minutes and was stopped."
+            ) from None
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "The Playwright script exited with an error.").strip()[-1200:]
+            detail = (
+                result.stderr
+                or result.stdout
+                or "The Playwright script exited with an error."
+            ).strip()[-1200:]
             raise HTTPException(502, f"{job['label']} fetch failed. {detail}")
         standard_report = job["report"]
         report_candidates = [standard_report]
@@ -221,11 +338,15 @@ def fetch_provider_statistics(provider: str, business_date: date = Form(...)):
             )
         )
         new_reports = [
-            path for path in report_candidates
+            path
+            for path in report_candidates
             if path.is_file() and path.stat().st_mtime_ns > started_ns
         ]
         if not new_reports:
-            raise HTTPException(502, f"{job['label']} did not create a new consolidated Statistics workbook. Check its account results and browser connection.")
+            raise HTTPException(
+                502,
+                f"{job['label']} did not create a new consolidated Statistics workbook. Check its account results and browser connection.",
+            )
         report = max(new_reports, key=lambda path: path.stat().st_mtime_ns)
         return FileResponse(
             report,
@@ -233,6 +354,135 @@ def fetch_provider_statistics(provider: str, business_date: date = Form(...)):
             media_type=XLSX,
             headers={"Cache-Control": "no-store"},
         )
+    finally:
+        _provider_stat_lock.release()
+
+
+@app.post("/api/providers/export/{provider}")
+def export_provider_data(provider: str, business_date: date = Form(...)):
+    job = PROVIDER_EXPORT_JOBS.get(provider)
+    if job is None:
+        raise HTTPException(404, "Unknown provider.")
+    if not _provider_stat_lock.acquire(blocking=False):
+        raise HTTPException(
+            409, "Another provider fetch is already running. Wait for it to finish."
+        )
+    try:
+        if not PLAYWRIGHT_PYTHON.is_file():
+            raise HTTPException(
+                503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}."
+            )
+        if not job["script"].is_file():
+            raise HTTPException(
+                503,
+                f"The {job['label']} export script was not found at {job['script']}.",
+            )
+        started_ns = time.time_ns()
+        script_env = os.environ.copy()
+        script_env["RUPEEBIZ_REPORT_DATE"] = business_date.isoformat()
+        try:
+            result = subprocess.run(
+                [str(PLAYWRIGHT_PYTHON), str(job["script"])],
+                cwd=str(job["script"].parent),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=script_env,
+                timeout=45 * 60,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise HTTPException(
+                504, f"{job['label']} export exceeded 45 minutes and was stopped."
+            ) from None
+        if result.returncode != 0:
+            detail = (
+                result.stderr
+                or result.stdout
+                or "The export script exited with an error."
+            ).strip()[-1600:]
+            raise HTTPException(502, f"{job['label']} export failed. {detail}")
+        report_candidates = list(
+            job["folder"].glob(f"{job['prefix']}{business_date.isoformat()}*.xlsx")
+        )
+        new_reports = [
+            path
+            for path in report_candidates
+            if path.is_file() and path.stat().st_mtime_ns > started_ns
+        ]
+        if not new_reports:
+            detail = (result.stdout or "").strip()[-1200:]
+            suffix = f" Script output: {detail}" if detail else ""
+            raise HTTPException(
+                502,
+                f"{job['label']} did not create a new centralized export workbook for {business_date}.{suffix}",
+            )
+        report = max(new_reports, key=lambda path: path.stat().st_mtime_ns)
+        return FileResponse(
+            report,
+            filename=report.name,
+            media_type=XLSX,
+            headers={"Cache-Control": "no-store"},
+        )
+    finally:
+        _provider_stat_lock.release()
+
+
+@app.post(PURCHASE_REPORT_EXPORT_PATH + "/{provider}")
+def export_purchase_report(provider: str, date_from: date = Form(...), date_to: date = Form(...)):
+    if date_from > date_to:
+        raise HTTPException(400, "From date must be on or before To date.")
+    if provider == "realrobo":
+        label = "RealRobo"
+        script_name = "Download_Purchase_RealRobo.py"
+        output_folder = Path.home() / "Desktop" / "RealRobo_Reports"
+    elif provider == "mrobo":
+        label = "MROBO"
+        script_name = "Download_Purchase_MROBO.py"
+        output_folder = Path.home() / "Desktop" / "MRobotics_Reports"
+    else:
+        raise HTTPException(404, "Unknown provider.")
+
+    script = PLAYWRIGHT_HOME / "DailyReport" / script_name
+    if not PLAYWRIGHT_PYTHON.is_file():
+        raise HTTPException(503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}.")
+    if not script.is_file():
+        raise HTTPException(503, f"{label} Purchase downloader was not found at {script}.")
+    if not _provider_stat_lock.acquire(blocking=False):
+        raise HTTPException(409, "Another provider automation is already running. Wait for it to finish.")
+    try:
+        started_ns = time.time_ns()
+        script_env = os.environ.copy()
+        script_env["RUPEEBIZ_REPORT_DATE_FROM"] = date_from.isoformat()
+        script_env["RUPEEBIZ_REPORT_DATE_TO"] = date_to.isoformat()
+        try:
+            result = subprocess.run(
+                [str(PLAYWRIGHT_PYTHON), str(script)],
+                cwd=str(script.parent),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=script_env,
+                timeout=60 * 60,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, f"{label} Purchase export exceeded 60 minutes and was stopped.") from None
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "The downloader exited with an error.").strip()[-1800:]
+            raise HTTPException(502, f"{label} Purchase export failed. {detail}")
+        output_name = f"{label}_Purchase_Centralized_{date_from.isoformat()}_to_{date_to.isoformat()}"
+        candidates = [p for p in output_folder.glob(output_name + "*.xlsx") if p.is_file() and p.stat().st_mtime_ns > started_ns]
+        if not candidates:
+            detail = (result.stdout or "").strip()[-1200:]
+            suffix = f" Script output: {detail}" if detail else ""
+            raise HTTPException(502, f"{label} did not create the centralized Purchase Report for this date range.{suffix}")
+        report = max(candidates, key=lambda p: p.stat().st_mtime_ns)
+        return FileResponse(report, filename=report.name, media_type=XLSX, headers={"Cache-Control": "no-store"})
     finally:
         _provider_stat_lock.release()
 
@@ -254,24 +504,37 @@ def _run_purchase_update_job(job_id: str, job: dict):
         )
         output = (result.stdout or "") + ("\n" + result.stderr if result.stderr else "")
         with _purchase_update_jobs_lock:
-            _purchase_update_jobs[job_id].update({
-                "status": "completed" if result.returncode == 0 else "failed",
-                "returncode": result.returncode,
-                "output": output[-6000:],
-                "detail": "" if result.returncode == 0 else (output.strip()[-1800:] or "The updater exited with an error."),
-            })
+            _purchase_update_jobs[job_id].update(
+                {
+                    "status": "completed" if result.returncode == 0 else "failed",
+                    "returncode": result.returncode,
+                    "output": output[-6000:],
+                    "detail": (
+                        ""
+                        if result.returncode == 0
+                        else (
+                            output.strip()[-1800:]
+                            or "The updater exited with an error."
+                        )
+                    ),
+                }
+            )
     except subprocess.TimeoutExpired:
         with _purchase_update_jobs_lock:
-            _purchase_update_jobs[job_id].update({
-                "status": "failed",
-                "detail": f"{job['label']} purchase update exceeded 45 minutes and was stopped.",
-            })
+            _purchase_update_jobs[job_id].update(
+                {
+                    "status": "failed",
+                    "detail": f"{job['label']} purchase update exceeded 45 minutes and was stopped.",
+                }
+            )
     except Exception as exc:
         with _purchase_update_jobs_lock:
-            _purchase_update_jobs[job_id].update({
-                "status": "failed",
-                "detail": f"Could not run {job['label']} purchase updater: {exc}",
-            })
+            _purchase_update_jobs[job_id].update(
+                {
+                    "status": "failed",
+                    "detail": f"Could not run {job['label']} purchase updater: {exc}",
+                }
+            )
     finally:
         _purchase_update_lock.release()
 
@@ -282,11 +545,18 @@ def start_purchase_update(provider: str):
     if job is None:
         raise HTTPException(404, "Unknown provider.")
     if not PLAYWRIGHT_PYTHON.is_file():
-        raise HTTPException(503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}.")
+        raise HTTPException(
+            503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}."
+        )
     if not job["script"].is_file():
-        raise HTTPException(503, f"The {job['label']} purchase updater was not found at {job['script']}.")
+        raise HTTPException(
+            503,
+            f"The {job['label']} purchase updater was not found at {job['script']}.",
+        )
     if not _purchase_update_lock.acquire(blocking=False):
-        raise HTTPException(409, "Another MROBO or RealROBO purchase update is already running.")
+        raise HTTPException(
+            409, "Another MROBO or RealROBO purchase update is already running."
+        )
 
     job_id = uuid.uuid4().hex
     with _purchase_update_jobs_lock:
@@ -339,43 +609,69 @@ def purchase_daily_review(
         size = file.file.tell()
         file.file.seek(0)
         if not 0 < size <= limit:
-            raise HTTPException(400, f"{label} must be nonempty and no larger than {limit // (1024 * 1024)} MB.")
+            raise HTTPException(
+                400,
+                f"{label} must be nonempty and no larger than {limit // (1024 * 1024)} MB.",
+            )
     try:
         if request.url.path == PURCHASE_MONTH:
             folder = Path(mkdtemp(prefix="rupeebiz-purchase-"))
             try:
                 output = monthly_tracker(
-                    business_date, mrobo.file.read(), realrobo.file.read(),
-                    {label: file.file for label, file in banks.items()}, folder,
+                    business_date,
+                    mrobo.file.read(),
+                    realrobo.file.read(),
+                    {label: file.file for label, file in banks.items()},
+                    folder,
                 )
             except Exception:
                 shutil.rmtree(folder, ignore_errors=True)
                 raise
-            media = "application/vnd.ms-excel.sheet.binary.macroEnabled.12" if output.suffix == ".xlsb" else XLSX
-            return FileResponse(output, filename=output.name, media_type=media, headers={"Cache-Control": "no-store"},
-                                background=BackgroundTask(shutil.rmtree, folder, ignore_errors=True))
+            media = (
+                "application/vnd.ms-excel.sheet.binary.macroEnabled.12"
+                if output.suffix == ".xlsb"
+                else XLSX
+            )
+            return FileResponse(
+                output,
+                filename=output.name,
+                media_type=media,
+                headers={"Cache-Control": "no-store"},
+                background=BackgroundTask(shutil.rmtree, folder, ignore_errors=True),
+            )
         workbook = daily_input_review(
-            business_date, mrobo.file.read(), realrobo.file.read(),
+            business_date,
+            mrobo.file.read(),
+            realrobo.file.read(),
             {label: file.file for label, file in banks.items()},
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     except Exception:
-        detail = ("Unable to create the monthly workbook. Check that Excel can open the local Tracker template."
-                  if request.url.path == PURCHASE_MONTH else
-                  "Could not read the worksheets. Check that each upload is a readable Excel or CSV file.")
+        detail = (
+            "Unable to create the monthly workbook. Check that Excel can open the local Tracker template."
+            if request.url.path == PURCHASE_MONTH
+            else "Could not read the worksheets. Check that each upload is a readable Excel or CSV file."
+        )
         raise HTTPException(400, detail) from None
     return Response(workbook, media_type=XLSX, headers={"Cache-Control": "no-store"})
 
 
 @app.post(REPORT_INFOGRAPHIC)
 def generated_report_infographic(workbook: UploadFile = File(...)):
-    if Path(workbook.filename or "").suffix.lower() not in {".xls", ".xlsx", ".xlsm", ".xlsb"}:
+    if Path(workbook.filename or "").suffix.lower() not in {
+        ".xls",
+        ".xlsx",
+        ".xlsm",
+        ".xlsb",
+    }:
         raise HTTPException(400, "Choose a readable Excel workbook.")
     try:
         result = infographic(workbook.file)
     except Exception:
-        raise HTTPException(400, "The Hub could not read this workbook for an infographic.") from None
+        raise HTTPException(
+            400, "The Hub could not read this workbook for an infographic."
+        ) from None
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -393,4 +689,5 @@ def frontend_asset(asset: str):
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="127.0.0.1", port=8770, access_log=False)
