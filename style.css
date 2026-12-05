@@ -942,6 +942,52 @@ td {
     accent-color: var(--accent);
 }
 
+#page-purchase .purchase-date-field {
+    grid-column: 1 / -1;
+    max-width: 420px;
+    margin: 0.25rem 0 0.25rem;
+}
+
+#page-purchase #purchaseDailyForm {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+#page-purchase #purchaseDailyForm > h2,
+#page-purchase #purchaseDailyForm > p,
+#page-purchase #purchaseDailyForm > .upload-mode,
+#page-purchase #purchaseDailyForm > .primary-button,
+#page-purchase #purchaseDailyForm > .secondary-button,
+#page-purchase #purchaseDailyForm > p[role="status"] {
+    grid-column: 1 / -1;
+}
+
+#page-purchase .upload-mode {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+#page-purchase .upload-mode-options {
+    grid-column: 1 / -1;
+}
+
+#page-purchase .upload-mode .report-downloads,
+#page-purchase .purchase-report-exports {
+    height: 100%;
+    margin: 0;
+    box-sizing: border-box;
+}
+
+#page-purchase #purchaseDailyForm > .primary-button {
+    grid-column: 1;
+}
+
+#page-purchase #purchaseDailyForm > .secondary-button {
+    grid-column: 2;
+}
+
 .upload-mode .report-downloads {
     display: flex;
     align-items: center;
@@ -1373,6 +1419,16 @@ td {
     .welcome-graphic {
         margin-right: 0;
     }
+
+    #page-purchase #purchaseDailyForm,
+    #page-purchase .upload-mode {
+        grid-template-columns: 1fr;
+    }
+
+    #page-purchase #purchaseDailyForm > .primary-button,
+    #page-purchase #purchaseDailyForm > .secondary-button {
+        grid-column: 1 / -1;
+    }
 }
 
 @media (max-width: 600px) {
@@ -1803,4 +1859,50 @@ body.dark input[type="date"]::-webkit-calendar-picker-indicator {
     filter: brightness(0) invert(1);
     opacity: 1;
     cursor: pointer;
+}
+
+.date-picker-control {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    position: relative;
+}
+
+.date-picker-control .date-display-input {
+    border-radius: 8px 0 0 8px;
+}
+
+.native-date-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.date-picker-button {
+    width: 44px;
+    min-width: 44px;
+    border: 1px solid var(--border);
+    border-left: 0;
+    border-radius: 0 8px 8px 0;
+    background: var(--surface);
+    color: var(--text);
+    display: inline-grid;
+    place-items: center;
+    cursor: pointer;
+}
+
+.date-picker-button:hover {
+    background: var(--surface-strong);
+}
+
+.date-picker-button svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }

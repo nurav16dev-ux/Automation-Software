@@ -196,6 +196,110 @@ let processingCount = 128;
 let toastTimer;
 
 
+/* ---------- CONSISTENT DATE FORMAT ---------- */
+
+function formatIsoDateForDisplay(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return value || "";
+    const [year, month, day] = value.split("-");
+    return `${day}/${month}/${year}`;
+}
+
+function parseDisplayDate(value) {
+    const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((value || "").trim());
+    if (!match) return "";
+    const [, day, month, year] = match;
+    const date = new Date(Number(year), Number(month) - 1, Number(day));
+    if (
+        date.getFullYear() !== Number(year)
+        || date.getMonth() !== Number(month) - 1
+        || date.getDate() !== Number(day)
+    ) return "";
+    return `${year}-${month}-${day}`;
+}
+
+function setupCustomDatePickers(root = document) {
+    root.querySelectorAll('input[type="date"]:not([data-date-picker-enhanced])').forEach(nativeInput => {
+        nativeInput.dataset.datePickerEnhanced = "true";
+
+        const wrapper = document.createElement("div");
+        wrapper.className = "date-picker-control";
+
+        const displayInput = document.createElement("input");
+        displayInput.type = "text";
+        displayInput.className = "form-select date-display-input";
+        displayInput.placeholder = "dd/mm/yyyy";
+        displayInput.inputMode = "numeric";
+        displayInput.autocomplete = "off";
+        displayInput.required = nativeInput.required;
+        displayInput.value = formatIsoDateForDisplay(nativeInput.value);
+
+        if (nativeInput.id) {
+            const originalId = nativeInput.id;
+            displayInput.id = `${originalId}-display`;
+            document.querySelectorAll(`label[for="${originalId}"]`).forEach(label => {
+                label.setAttribute("for", displayInput.id);
+            });
+        }
+
+        const calendarButton = document.createElement("button");
+        calendarButton.type = "button";
+        calendarButton.className = "date-picker-button";
+        calendarButton.setAttribute("aria-label", "Open calendar");
+        calendarButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2v2M17 2v2M3.5 9h17M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/></svg>';
+
+        nativeInput.classList.add("native-date-input");
+        nativeInput.required = false;
+
+        nativeInput.parentNode.insertBefore(wrapper, nativeInput);
+        wrapper.append(displayInput, nativeInput, calendarButton);
+
+        const syncDisplayToNative = () => {
+            const isoDate = parseDisplayDate(displayInput.value);
+            if (isoDate) {
+                nativeInput.value = isoDate;
+                displayInput.setCustomValidity("");
+            } else if (displayInput.value) {
+                nativeInput.value = "";
+                displayInput.setCustomValidity("Enter a valid date in dd/mm/yyyy format.");
+            } else {
+                nativeInput.value = "";
+                displayInput.setCustomValidity("");
+            }
+        };
+
+        displayInput.addEventListener("input", () => {
+            let digits = displayInput.value.replace(/\D/g, "").slice(0, 8);
+            if (digits.length >= 5) {
+                digits = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+            } else if (digits.length >= 3) {
+                digits = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+            }
+            displayInput.value = digits;
+            syncDisplayToNative();
+        });
+
+        displayInput.addEventListener("blur", syncDisplayToNative);
+
+        nativeInput.addEventListener("change", () => {
+            displayInput.value = formatIsoDateForDisplay(nativeInput.value);
+            displayInput.setCustomValidity("");
+        });
+
+        calendarButton.addEventListener("click", () => {
+            if (typeof nativeInput.showPicker === "function") {
+                try {
+                    nativeInput.showPicker();
+                    return;
+                } catch (error) {
+                    // Fall through for browsers that reject showPicker in this context.
+                }
+            }
+            nativeInput.click();
+        });
+    });
+}
+
+
 /* ---------- ELEMENTS ---------- */
 
 const sidebar = document.getElementById("sidebar");
@@ -467,6 +571,8 @@ function renderReportPage(page) {
         setupUploadMode(page, container);
     }
 
+    setupCustomDatePickers(container);
+
     container.querySelectorAll("[data-goto]").forEach(button => {
 
         button.addEventListener("click", () => {
@@ -497,7 +603,7 @@ function setupUploadMode(page, container) {
                 </div>
                 ${[["mrobo", "MROBO"], ["realrobo", "RealROBO"]].map(([source, name]) => `
                     <div class="provider-actions" role="group" aria-label="${name} actions">
-                        ${isRbData ? "" : `<button class="secondary-button" type="button" data-purchase-update="${source}">Update Purchase ${name}</button>`}
+                        ${isRbData || page === "purchase" ? "" : `<button class="secondary-button" type="button" data-purchase-update="${source}">Update Purchase ${name}</button>`}
                         <button class="secondary-button" type="button" data-download-source="${source}">${isRbData ? "Export" : "Stat"} ${name}</button>
                     </div>`).join("")}
                 <p role="status" data-download-status hidden></p>
@@ -506,20 +612,22 @@ function setupUploadMode(page, container) {
     const mode = panel.querySelector(".upload-mode");
     const downloads = mode.querySelector(".report-downloads");
     const status = downloads.querySelector("[data-download-status]");
-    if (page === "stock") {
+    if (page === "purchase") {
+        const purchaseDateLabel = panel.querySelector('label[for="purchaseDate"]');
+        const purchaseDateInput = panel.querySelector("#purchaseDate");
+        if (purchaseDateLabel && purchaseDateInput) {
+            const purchaseDateField = document.createElement("div");
+            purchaseDateField.className = "purchase-date-field";
+            purchaseDateLabel.before(purchaseDateField);
+            purchaseDateField.append(purchaseDateLabel, purchaseDateInput);
+            mode.insertBefore(purchaseDateField, downloads);
+        }
+
         mode.insertAdjacentHTML("beforeend", `
             <section class="purchase-report-exports panel" aria-label="Purchase Report downloads">
                 <div class="panel-heading">
                     <h2>Download Purchase Reports</h2>
-                    <p>The range starts from the Main Report business date. RealRobo uses All Parties; MROBO filters and sorts its All export to this range.</p>
-                </div>
-                <div class="purchase-export-date-range">
-                    <label class="form-label" for="purchaseExportFromDate">From date
-                        <input id="purchaseExportFromDate" class="form-select" type="date" required>
-                    </label>
-                    <label class="form-label" for="purchaseExportToDate">To date
-                        <input id="purchaseExportToDate" class="form-select" type="date" required>
-                    </label>
+                    <p>RealROBO uses All Parties. MROBO exports and sorts the selected business date.</p>
                 </div>
                 <div class="provider-actions" role="group" aria-label="Purchase Report downloads">
                     <button class="secondary-button" type="button" data-purchase-report-export="realrobo">Purchase RealROBO</button>
@@ -527,16 +635,6 @@ function setupUploadMode(page, container) {
                 </div>
                 <p role="status" data-purchase-export-status hidden></p>
             </section>`);
-        const mainDate = panel.querySelector("#stockDate");
-        const fromDate = mode.querySelector("#purchaseExportFromDate");
-        const toDate = mode.querySelector("#purchaseExportToDate");
-        const syncPurchaseDates = () => {
-            if (!mainDate?.value) return;
-            fromDate.value = mainDate.value;
-            toDate.value = mainDate.value;
-        };
-        syncPurchaseDates();
-        mainDate?.addEventListener("change", syncPurchaseDates);
         const exportStatus = mode.querySelector("[data-purchase-export-status]");
         mode.querySelectorAll('[data-purchase-report-export]:not(:disabled)').forEach(button => {
             button.addEventListener("click", async () => {
@@ -635,18 +733,14 @@ function getRbDataDateRange(panel) {
 async function downloadPurchaseReport(button, mode, status) {
     const provider = button.dataset.purchaseReportExport;
     const label = provider === "realrobo" ? "RealROBO" : "MROBO";
-    const fromDate = mode.querySelector("#purchaseExportFromDate")?.value || "";
-    const toDate = mode.querySelector("#purchaseExportToDate")?.value || "";
-    if (!fromDate || !toDate) {
+    const selectedDate = mode.querySelector("#purchaseDate")?.value || "";
+    if (!selectedDate) {
         status.hidden = false;
-        status.textContent = "Choose both Purchase Report dates. The range is linked to the Main Report business date by default.";
+        status.textContent = "Choose the Business date before downloading the Purchase Report.";
         return;
     }
-    if (fromDate > toDate) {
-        status.hidden = false;
-        status.textContent = "From date must be on or before To date.";
-        return;
-    }
+    const fromDate = selectedDate;
+    const toDate = selectedDate;
     if (location.protocol !== "http:" || location.port !== "8770"
         || !["127.0.0.1", "localhost"].includes(location.hostname)) {
         status.hidden = false;
@@ -656,7 +750,7 @@ async function downloadPurchaseReport(button, mode, status) {
     const buttons = [...mode.querySelectorAll('[data-purchase-report-export]:not(:disabled)')];
     buttons.forEach(item => item.disabled = true);
     status.hidden = false;
-    status.textContent = "Downloading " + label + " Purchase Report for " + fromDate + " through " + toDate + ". Keep Chrome open.";
+    status.textContent = "Downloading " + label + " Purchase Report for " + formatIsoDateForDisplay(fromDate) + " through " + formatIsoDateForDisplay(toDate) + ". Keep Chrome open.";
     try {
         const response = await fetch("/api/providers/purchase-report-export/" + provider, {
             method: "POST",
@@ -685,7 +779,7 @@ async function downloadPurchaseReport(button, mode, status) {
         anchor.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         status.textContent = label + " Purchase Report downloaded: " + filename + ". Per-account results and errors are in its Summary sheet.";
-        addAudit("Purchase Report Download", label + " · " + fromDate + " to " + toDate);
+        addAudit("Purchase Report Download", label + " · " + formatIsoDateForDisplay(fromDate) + " to " + formatIsoDateForDisplay(toDate));
     } catch (error) {
         status.textContent = error.message;
     } finally {
@@ -787,7 +881,7 @@ async function exportProviderStatistics(button, page, panel, status) {
     let currentDate = requestStart;
     try {
         while (true) {
-            status.textContent = "Running the " + (isDataExport ? "Export Report" : "Statistics") + " automation for " + label + " (" + (fetchedCount + 1) + "/" + totalDates + ") for " + currentDate + ". Keep this page open while it fetches the report.";
+            status.textContent = "Running the " + (isDataExport ? "Export Report" : "Statistics") + " automation for " + label + " (" + (fetchedCount + 1) + "/" + totalDates + ") for " + formatIsoDateForDisplay(currentDate) + ". Keep this page open while it fetches the report.";
             const response = await fetch((isDataExport ? "/api/providers/export/" : "/api/providers/stat/") + provider, {
                 method: "POST",
                 headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -795,7 +889,7 @@ async function exportProviderStatistics(button, page, panel, status) {
             });
             if (!response.ok) {
                 const result = await response.json().catch(() => ({}));
-                throw new Error(typeof result.detail === "string" ? result.detail : label + " report fetch failed for " + currentDate + ".");
+                throw new Error(typeof result.detail === "string" ? result.detail : label + " report fetch failed for " + formatIsoDateForDisplay(currentDate) + ".");
             }
 
             const blob = await response.blob();
@@ -829,8 +923,8 @@ async function exportProviderStatistics(button, page, panel, status) {
         }
 
         status.textContent = page === "rbdata"
-            ? label + " Export Report files from " + requestStart + " through " + requestEnd + " fetched and attached (" + fetchedCount + " files)."
-            : label + " Statistics report for " + requestStart + " fetched, downloaded, and attached.";
+            ? label + " Export Report files from " + formatIsoDateForDisplay(requestStart) + " through " + formatIsoDateForDisplay(requestEnd) + " fetched and attached (" + fetchedCount + " files)."
+            : label + " Statistics report for " + formatIsoDateForDisplay(requestStart) + " fetched, downloaded, and attached.";
     } catch (error) {
         status.textContent = page === "rbdata" && fetchedCount
             ? "Fetched " + fetchedCount + " of " + totalDates + " reports before stopping. " + error.message
@@ -1201,7 +1295,7 @@ function simulateProcessing() {
             reportUpload.querySelector(!range.fromDate ? 'input[name="date_from"]' : 'input[name="date_to"]')?.focus();
             return;
         }
-        dateRange = range.fromDate + " to " + range.toDate;
+        dateRange = formatIsoDateForDisplay(range.fromDate) + " to " + formatIsoDateForDisplay(range.toDate);
     }
 
     const filesToProcess = [...selectedFiles];
@@ -1936,3 +2030,5 @@ hubHelpPanel.addEventListener("keydown", event => {
         toggleHubHelp(false);
     }
 });
+
+setupCustomDatePickers(document);
