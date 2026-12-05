@@ -8,6 +8,8 @@
 
 const pages = {
     overview: "Overview",
+    "provider-mrobo": "MROBO",
+    "provider-realrobo": "RealROBO",
     history: "Processing History",
     files: "Generated Reports",
     rbdata: "RB Data Report",
@@ -304,7 +306,7 @@ function setupCustomDatePickers(root = document) {
 
 const sidebar = document.getElementById("sidebar");
 const menuToggle = document.getElementById("menuToggle");
-const themeButtons = document.querySelectorAll(".theme-switch");
+const themeButtons = document.querySelectorAll(".theme-picker");
 const breadcrumbTitle = document.getElementById("breadcrumbTitle");
 
 const fileInput = document.getElementById("fileInput");
@@ -420,7 +422,7 @@ function navigateTo(page) {
     });
 
     const activeNav = document.querySelector(
-        `.nav-item[data-page="${page}"]`
+        `.nav-item[data-page="${page.startsWith("provider-") ? "overview" : page}"]`
     );
 
     if (activeNav) {
@@ -476,9 +478,7 @@ document.querySelectorAll("[data-goto]").forEach(element => {
 
 /* ---------- REPORT PAGES ---------- */
 
-document.querySelectorAll("[data-report-list]").forEach(button => {
-    button.addEventListener("click", () => document.getElementById("reportingModules").focus());
-});
+
 
 function renderReportPage(page) {
 
@@ -733,7 +733,7 @@ function getRbDataDateRange(panel) {
 async function downloadPurchaseReport(button, mode, status) {
     const provider = button.dataset.purchaseReportExport;
     const label = provider === "realrobo" ? "RealROBO" : "MROBO";
-    const selectedDate = mode.querySelector("#purchaseDate")?.value || "";
+    const selectedDate = mode.querySelector("#purchaseDate, input[name=business_date]")?.value || "";
     if (!selectedDate) {
         status.hidden = false;
         status.textContent = "Choose the Business date before downloading the Purchase Report.";
@@ -840,7 +840,7 @@ async function runProviderPurchaseUpdate(button, panel, status) {
     }
 }
 
-async function exportProviderStatistics(button, page, panel, status) {
+async function exportProviderStatistics(button, page, panel, status, standalone = false) {
     const provider = button.dataset.downloadSource;
     const label = provider === "mrobo" ? "MROBO" : "RealROBO";
     const isDataExport = page === "rbdata";
@@ -903,7 +903,9 @@ async function exportProviderStatistics(button, page, panel, status) {
             const filename = serverFilename;
             const file = new File([blob], filename, { type: blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 
-            if (page === "rbdata") {
+            if (standalone) {
+                // Provider workspace downloads do not modify report upload drafts.
+            } else if (page === "rbdata") {
                 sourceType.value = provider === "mrobo" ? "mRobo" : "realRobo";
                 addFiles([file]);
             } else {
@@ -922,7 +924,7 @@ async function exportProviderStatistics(button, page, panel, status) {
             currentDate = new Date(Date.parse(currentDate + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
         }
 
-        status.textContent = page === "rbdata"
+        status.textContent = standalone ? label + " · " + fetchedCount + " report(s) downloaded." : page === "rbdata"
             ? label + " Export Report files from " + formatIsoDateForDisplay(requestStart) + " through " + formatIsoDateForDisplay(requestEnd) + " fetched and attached (" + fetchedCount + " files)."
             : label + " Statistics report for " + formatIsoDateForDisplay(requestStart) + " fetched, downloaded, and attached.";
     } catch (error) {
@@ -946,34 +948,36 @@ function needsProviderFiles(form) {
 
 /* ---------- THEME ---------- */
 
+const themeNames = {light:"Classic Light",dark:"Classic Dark",genz:"Bold Gen Z",cyberpunk:"Cyberpunk",liquid:"Liquid Gloss",gold:"Midnight Gold",pastel:"Pastel Studio"};
+function closeThemes() {
+    themeButtons.forEach(p => {p.querySelector('.theme-gallery').hidden=true; p.querySelector('.theme-more').setAttribute('aria-expanded','false');});
+}
 function updateTheme(theme) {
-    document.body.classList.toggle("dark", theme === "dark");
-    themeButtons.forEach(button => {
-        button.setAttribute("aria-checked", String(theme === "dark"));
+    if (!Object.hasOwn(themeNames,theme)) theme='dark';
+    document.body.classList.remove(...Object.keys(themeNames));
+    document.body.classList.add(theme);
+    themeButtons.forEach(p => {
+        p.querySelector('.theme-switch').dataset.current=theme;
+        p.querySelector('.theme-more').classList.toggle('custom-active', !['light','dark'].includes(theme));
+        p.querySelectorAll('[data-pick-theme]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.pickTheme===theme)));
     });
 }
-
-let savedTheme = "dark";
-try {
-    if (localStorage.getItem("rupeebiz-theme") === "light") savedTheme = "light";
-} catch {
-    // The theme controls still work when browser storage is unavailable.
-}
+let savedTheme='dark';
+try { savedTheme=localStorage.getItem('rupeebiz-theme') || 'dark'; } catch {}
 updateTheme(savedTheme);
-
-themeButtons.forEach(button => {
-    button.addEventListener("click", () => {
-        const theme = document.body.classList.contains("dark") ? "light" : "dark";
-        updateTheme(theme);
-        try {
-            localStorage.setItem("rupeebiz-theme", theme);
-        } catch {
-            // Keep the selected theme for this session.
-        }
-        addAudit("Theme Changed", theme === "dark" ? "Dark mode enabled" : "Light mode enabled");
-    });
+themeButtons.forEach(p=>{
+    const arrow=p.querySelector('.theme-more'), gallery=p.querySelector('.theme-gallery');
+    arrow.addEventListener('click',()=>{const open=gallery.hidden;closeThemes();gallery.hidden=!open;arrow.setAttribute('aria-expanded',String(open));});
+    p.querySelectorAll('[data-pick-theme]').forEach(b=>b.addEventListener('click',()=>{
+        const theme=b.dataset.pickTheme;updateTheme(theme);closeThemes();
+        try {localStorage.setItem('rupeebiz-theme',theme);} catch {}
+        addAudit('Theme Changed',themeNames[theme]);
+        if(b.classList.contains('theme-tile')) arrow.focus();
+    }));
 });
-
+document.addEventListener('click',e=>{if(!e.target.closest('.theme-picker'))closeThemes();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){const p=[...themeButtons].find(p=>!p.querySelector('.theme-gallery').hidden);closeThemes();p?.querySelector('.theme-more').focus();}});
+window.addEventListener('hashchange',closeThemes);
 
 /* ---------- MOBILE SIDEBAR ---------- */
 
@@ -2032,3 +2036,21 @@ hubHelpPanel.addEventListener("keydown", event => {
 });
 
 setupCustomDatePickers(document);
+
+/* Dedicated provider workspaces */
+let providerWorkspaceBusy = false;
+document.querySelectorAll('[data-provider-operation]').forEach(button => {
+    button.addEventListener('click', async () => {
+        if (workspaceRole() !== 'employee' || providerWorkspaceBusy) return;
+        const panel = button.closest('.panel');
+        const status = panel.querySelector('[role="status"]');
+        const operation = button.dataset.providerOperation;
+        if (operation === 'update' && !window.confirm('Run the purchase update for this provider?')) return;
+        providerWorkspaceBusy = true;
+        try {
+            if (operation === 'export' || operation === 'stat') await exportProviderStatistics(button, operation === 'export' ? 'rbdata' : 'stock', panel, status, true);
+            else if (operation === 'purchase') await downloadPurchaseReport(button, panel, status);
+            else await runProviderPurchaseUpdate(button, panel, status);
+        } finally { providerWorkspaceBusy = false; }
+    });
+});
