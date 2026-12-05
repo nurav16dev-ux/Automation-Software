@@ -502,6 +502,17 @@
                             <option value="other">Other Source</option>
                         </select>
 
+                        <div class="date-range-fields">
+                            <div>
+                                <label class="form-label" for="rbDataDateFrom">From date</label>
+                                <input id="rbDataDateFrom" name="date_from" class="form-select" type="date" required>
+                            </div>
+                            <div>
+                                <label class="form-label" for="rbDataDateTo">To date</label>
+                                <input id="rbDataDateTo" name="date_to" class="form-select" type="date" required>
+                            </div>
+                        </div>
+
                         <div class="drop-zone" id="dropZone">
 
                             <div class="upload-symbol">⇧</div>
@@ -620,9 +631,9 @@
                     <input id="stockRealrobo" name="realrobo" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required>
                     <label class="form-label" for="stockPayments">Bank_today Workbook or Raw HDFC Statement</label>
                     <input id="stockPayments" name="payments" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required>
-                    <label class="form-label" for="stockPreviousReport">Previous Day Daily Stock Report (optional)</label>
+                    <label class="form-label" for="stockPreviousReport">Previous Cutoff Daily Stock Report (optional)</label>
                     <input id="stockPreviousReport" name="previous_report" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" data-optional>
-                    <p class="file-hint">Upload the finalized workbook with Main Report and both provider Today tabs to carry forward vendor closing balances.</p>
+                    <p class="file-hint">Upload the last completed report with Main Report and both provider Today tabs. For 6 PM, use the same date's 4 PM report; for 10 AM, use the prior day's last report.</p>
                     <button class="primary-button full-button" type="submit">Generate Main Report</button>
                     <p class="notice" id="stockStatus" role="status" hidden></p>
                     <div id="stockFallback"></div>

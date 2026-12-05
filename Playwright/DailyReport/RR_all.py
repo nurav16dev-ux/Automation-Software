@@ -88,46 +88,33 @@ def validate_pin(pin, variable_name):
         )
 
 
-# Shared PIN for Accounts 01–14.
-PASSKEY = get_required_value("MROBOTICS_PASSKEY")
-validate_pin(PASSKEY, "MROBOTICS_PASSKEY")
-
-# Separate PIN for Account 15.
-ACCOUNT_15_PASSKEY = get_required_value(
-    "ACCOUNT_15_PASSKEY"
-)
-validate_pin(
-    ACCOUNT_15_PASSKEY,
-    "ACCOUNT_15_PASSKEY"
-)
-
-
 # =========================================================
-# 3. LOAD ALL 15 ACCOUNTS
+# 3. LOAD CONFIGURED ACCOUNTS
 # =========================================================
 
 def load_accounts():
-
     accounts = []
+    skipped = []
+    shared_pin = (os.getenv("MROBOTICS_PASSKEY") or "").strip()
+    account_15_pin = (os.getenv("ACCOUNT_15_PASSKEY") or "").strip()
 
     for number in range(1, TOTAL_ACCOUNTS + 1):
-
         account_id = f"{number:02d}"
+        username = (os.getenv(f"ACCOUNT_{account_id}_USERNAME") or "").strip()
+        password = (os.getenv(f"ACCOUNT_{account_id}_PASSWORD") or "").strip()
+        if not username and not password:
+            skipped.append(account_id)
+            continue
+        if not username or not password:
+            print(f"Skipping Account_{account_id}: username or password is missing.")
+            skipped.append(account_id)
+            continue
 
-        username = get_required_value(
-            f"ACCOUNT_{account_id}_USERNAME"
-        )
-
-        password = get_required_value(
-            f"ACCOUNT_{account_id}_PASSWORD"
-        )
-
-        # Account 15 uses its separate PIN.
-        account_passkey = (
-            ACCOUNT_15_PASSKEY
-            if number == 15
-            else PASSKEY
-        )
+        account_passkey = account_15_pin if number == 15 else shared_pin
+        pin_name = "ACCOUNT_15_PASSKEY" if number == 15 else "MROBOTICS_PASSKEY"
+        if not account_passkey:
+            raise RuntimeError(f"Missing {pin_name} for configured Account_{account_id}.")
+        validate_pin(account_passkey, pin_name)
 
         accounts.append({
             "name": f"Account_{account_id}",
@@ -136,6 +123,10 @@ def load_accounts():
             "passkey": account_passkey
         })
 
+    if not accounts:
+        raise RuntimeError("No RealRobo accounts are configured. Keep username and password entries for at least one account in .env.")
+    if skipped:
+        print("Skipped accounts with missing credentials:", ", ".join(skipped))
     return accounts
 
 
@@ -1328,7 +1319,7 @@ def main():
 
         for index, account in enumerate(ACCOUNTS, start=1):
             print(
-                f"\nACCOUNT PROGRESS: {index}/{TOTAL_ACCOUNTS}"
+                f"\nACCOUNT PROGRESS: {index}/{len(ACCOUNTS)}"
             )
 
             try:

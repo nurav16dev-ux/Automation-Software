@@ -43,3 +43,8 @@ Thumbs.db
 # Playwright browser profile and authentication
 /Playwright/existing_chrome/
 /Playwright/.auth/
+
+.env
+.env.*
+**/.env
+**/.env.*

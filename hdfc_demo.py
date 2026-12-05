@@ -36,12 +36,14 @@ def read_statement(path):
 
 def parse_rows(rows, epoch):
     columns = None
-    names = ('date', 'narration', 'chqrefno', 'withdrawalamt', 'depositamt', 'closingbalance')
+    date_names = ('date', 'valuedt', 'valuedate', 'transactiondate')
+    names = ('narration', 'chqrefno', 'withdrawalamt', 'depositamt', 'closingbalance')
     for number, row in enumerate(rows, 1):
         if columns is None:
             headers = [re.sub(r'[^a-z]', '', str(v).lower()) for v in row]
-            if all(name in headers for name in names):
-                columns = [headers.index(name) for name in names]
+            date_header = next((name for name in date_names if name in headers), None)
+            if date_header and all(name in headers for name in names):
+                columns = [headers.index(date_header)] + [headers.index(name) for name in names]
             continue
         day, narration, ref, debit, credit, balance = (row[i] if i < len(row) else None for i in columns)
         if isinstance(day, datetime):

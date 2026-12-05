@@ -42,7 +42,11 @@ def previous_report_figures(content, previous):
             names = ("Main Report", "Mrobotic Today", "Real Robo Today")
             if not all(name in book.sheetnames for name in names):
                 raise ValueError("Upload the original Daily Stock workbook with Main Report and both provider Today tabs.")
-            for name, column in ((names[1], 7), (names[2], 1)):
+            # The new MROBO and RealROBO uploads replace these tabs before
+            # recalculation. The RealROBO tab remains a useful date marker;
+            # the MROBO tab can contain a stale cached date from its formula
+            # cells in an otherwise valid prior-cutoff workbook.
+            for name, column in ((names[2], 1),):
                 days = {parsed for (value,) in book[name].iter_rows(min_row=2, min_col=column, max_col=column,
                         max_row=50000, values_only=True) if (parsed := statement_date(value)) is not None}
                 if days != {previous}:
@@ -101,8 +105,8 @@ def tracker_differences(previous):
             sheets.close()
 
 
-def bf_balances(day, uploads, *, include_tracker=True):
-    previous = day - timedelta(days=1)
+def bf_balances(day, uploads, *, include_tracker=True, previous_report_date=None):
+    previous = previous_report_date or (day - timedelta(days=1))
     figures = previous_report_figures(uploads["previous_report"], previous) if "previous_report" in uploads else {}
     differences = tracker_differences(previous) if include_tracker else {}
     if not figures and not differences:

@@ -85,7 +85,7 @@ def save_input_files(report_run_id: int, uploads: dict, filenames: dict):
         ))
     with connect_db() as conn:
         _extend_file_type_check(conn)
-        conn.executemany(
+        conn.cursor().executemany(
             "INSERT INTO app.report_files "
             "(report_run_id, source_type, original_filename, storage_key, sha256, file_size_bytes, validation_status) "
             "VALUES (%s, %s, %s, %s, %s, %s, 'valid')",
@@ -172,7 +172,7 @@ def save_main_report_rows(report_run_id: int, content: bytes) -> int:
         if not rows_to_save:
             raise ValueError("No party rows were found in the generated Main Report.")
         with connect_db() as conn:
-            conn.executemany(
+            conn.cursor().executemany(
                 "INSERT INTO app.report_rows "
                 "(report_run_id, row_number, party_id, party_name_snapshot, operator_name_snapshot, "
                 "closing_balance, receivable, yesterday_sale, today_sale, sales_ratio, yesterday_diff, "
@@ -183,7 +183,7 @@ def save_main_report_rows(report_run_id: int, content: bytes) -> int:
                 rows_to_save,
             )
             if issues:
-                conn.executemany(
+                conn.cursor().executemany(
                     "INSERT INTO app.report_issues (report_run_id, issue_code, severity, message) "
                     "VALUES (%s, %s, %s, %s)", issues,
                 )
