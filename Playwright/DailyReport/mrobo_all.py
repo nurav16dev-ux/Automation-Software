@@ -638,7 +638,10 @@ def select_requested_date(page, account_name, requested_date):
                 if value and text and option.get_attribute("disabled") is None:
                     available.append({"value": value, "text": text})
                     raw_dates.extend((value, text))
-            slash_order = detect_slash_date_order(raw_dates)
+            # MROBO's Statistics selector uses DD-MM-YYYY (for example,
+            # 04-12-2026). When both first fields are <= 12, infer that known
+            # page format instead of treating the date as ambiguous.
+            slash_order = detect_slash_date_order(raw_dates) or "dmy"
             for item in available:
                 if any(
                     parse_report_date(raw, slash_order) == requested_date
@@ -680,7 +683,7 @@ def select_requested_date(page, account_name, requested_date):
             except Exception:
                 pass
         labels = [option.inner_text().strip() for option in visible_options]
-        slash_order = detect_slash_date_order(labels)
+        slash_order = detect_slash_date_order(labels) or "dmy"
         for option, label in zip(visible_options, labels):
             if label and parse_report_date(label, slash_order) == requested_date:
                 option.click()
@@ -904,42 +907,28 @@ def process_account(context, account):
 # =========================================================
 
 def save_summary(results):
+    global SUMMARY_FILE
 
-    with open(
+    def write_summary(destination):
+        with open(destination, "w", newline="", encoding="utf-8-sig") as file:
+            writer = csv.DictWriter(
+                file,
+                fieldnames=["account", "status", "file_path", "filename", "error"],
+            )
+            writer.writeheader()
+            writer.writerows(results)
 
-        SUMMARY_FILE,
-
-        "w",
-
-        newline="",
-
-        encoding="utf-8-sig"
-
-    ) as file:
-
-        writer = csv.DictWriter(
-
-            file,
-
-            fieldnames=[
-
-                "account",
-
-                "status",
-
-                "file_path",
-
-                "filename",
-
-                "error"
-
-            ]
-
+    try:
+        write_summary(SUMMARY_FILE)
+    except PermissionError:
+        # Excel may keep the standard CSV locked. Continue the account loop
+        # and write progress to a timestamped summary file instead.
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        SUMMARY_FILE = SUMMARY_FILE.with_name(
+            f"{SUMMARY_FILE.stem}_{stamp}{SUMMARY_FILE.suffix}"
         )
-
-        writer.writeheader()
-
-        writer.writerows(results)
+        write_summary(SUMMARY_FILE)
+        print("Standard summary is open or locked; using a timestamped copy.")
 
     print("\nDownload summary saved:", SUMMARY_FILE)
 
@@ -1741,13 +1730,18 @@ def main():
 
             )
 
-            result = process_account(
-
-                context,
-
-                account
-
-            )
+            try:
+                result = process_account(context, account)
+            except Exception as error:
+                # An unexpected error for one account must not stop the rest.
+                print("Unexpected account failure:", account["name"], error)
+                result = {
+                    "account": account["name"],
+                    "status": "FAILED",
+                    "file_path": "",
+                    "filename": "",
+                    "error": str(error),
+                }
 
             results.append(result)
 

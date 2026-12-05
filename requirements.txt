@@ -4,4 +4,6 @@ python-multipart==0.0.34
 openpyxl==3.1.5
 xlrd==2.0.2
 pyxlsb==1.0.10
+psycopg[binary]==3.3.9
+python-dotenv==1.2.4
 

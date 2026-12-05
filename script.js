@@ -456,6 +456,9 @@ function renderReportPage(page) {
             </form>`);
         container.querySelector("#purchaseDailyForm").addEventListener("submit", generatePurchaseDailyReview);
     } else {
+        if (page !== "stock") {
+            reportUpload.querySelector(".date-range-fields").hidden = page !== "rbdata";
+        }
         container.append(page === "stock" ? stockUpload : reportUpload);
         if (page !== "stock") renderSelectedFiles();
     }
@@ -494,8 +497,8 @@ function setupUploadMode(page, container) {
                 </div>
                 ${[["mrobo", "MROBO"], ["realrobo", "RealROBO"]].map(([source, name]) => `
                     <div class="provider-actions" role="group" aria-label="${name} actions">
-                        <button class="secondary-button" type="button" data-purchase-update="${source}">Update Purchase ${name}</button>
-                        <button class="secondary-button" type="button" data-download-source="${source}">Stat ${name}</button>
+                        ${isRbData ? "" : `<button class="secondary-button" type="button" data-purchase-update="${source}">Update Purchase ${name}</button>`}
+                        <button class="secondary-button" type="button" data-download-source="${source}">${isRbData ? "Export" : "Stat"} ${name}</button>
                     </div>`).join("")}
                 <p role="status" data-download-status hidden></p>
             </section>
@@ -503,6 +506,45 @@ function setupUploadMode(page, container) {
     const mode = panel.querySelector(".upload-mode");
     const downloads = mode.querySelector(".report-downloads");
     const status = downloads.querySelector("[data-download-status]");
+    if (page === "stock") {
+        mode.insertAdjacentHTML("beforeend", `
+            <section class="purchase-report-exports panel" aria-label="Purchase Report downloads">
+                <div class="panel-heading">
+                    <h2>Download Purchase Reports</h2>
+                    <p>The range starts from the Main Report business date. RealRobo uses All Parties; MROBO filters and sorts its All export to this range.</p>
+                </div>
+                <div class="purchase-export-date-range">
+                    <label class="form-label" for="purchaseExportFromDate">From date
+                        <input id="purchaseExportFromDate" class="form-select" type="date" required>
+                    </label>
+                    <label class="form-label" for="purchaseExportToDate">To date
+                        <input id="purchaseExportToDate" class="form-select" type="date" required>
+                    </label>
+                </div>
+                <div class="provider-actions" role="group" aria-label="Purchase Report downloads">
+                    <button class="secondary-button" type="button" data-purchase-report-export="realrobo">Purchase RealROBO</button>
+                    <button class="secondary-button" type="button" data-purchase-report-export="mrobo">Purchase MROBO</button>
+                </div>
+                <p role="status" data-purchase-export-status hidden></p>
+            </section>`);
+        const mainDate = panel.querySelector("#stockDate");
+        const fromDate = mode.querySelector("#purchaseExportFromDate");
+        const toDate = mode.querySelector("#purchaseExportToDate");
+        const syncPurchaseDates = () => {
+            if (!mainDate?.value) return;
+            fromDate.value = mainDate.value;
+            toDate.value = mainDate.value;
+        };
+        syncPurchaseDates();
+        mainDate?.addEventListener("change", syncPurchaseDates);
+        const exportStatus = mode.querySelector("[data-purchase-export-status]");
+        mode.querySelectorAll('[data-purchase-report-export]:not(:disabled)').forEach(button => {
+            button.addEventListener("click", async () => {
+                if (workspaceRole() !== "employee") return;
+                await downloadPurchaseReport(button, mode, exportStatus);
+            });
+        });
+    }
     const fields = isRbData ? [] : [...panel.querySelectorAll('input[type="file"]')];
     for (const input of fields) {
         if (input.closest(".upload-file-field")) continue;
@@ -569,11 +611,88 @@ function setupUploadMode(page, container) {
         button.addEventListener("click", async () => {
             if (workspaceRole() !== "employee") return;
             status.hidden = false;
-            await fetchProviderStatistics(button, page, panel, status);
+            await exportProviderStatistics(button, page, panel, status);
         });
     });
     applyMode(uploadModes.get(page) ?? "manual");
 }
+
+function getRbDataDateRange(panel) {
+    const fromInput = panel.querySelector('input[name="date_from"]');
+    const toInput = panel.querySelector('input[name="date_to"]');
+    const fromDate = fromInput?.value ?? "";
+    const toDate = toInput?.value ?? "";
+
+    if (!fromDate || !toDate) {
+        return { fromDate, toDate, error: "Choose both From and To dates." };
+    }
+    if (fromDate > toDate) {
+        return { fromDate, toDate, error: "From date must be on or before To date." };
+    }
+    return { fromDate, toDate, error: "" };
+}
+
+async function downloadPurchaseReport(button, mode, status) {
+    const provider = button.dataset.purchaseReportExport;
+    const label = provider === "realrobo" ? "RealROBO" : "MROBO";
+    const fromDate = mode.querySelector("#purchaseExportFromDate")?.value || "";
+    const toDate = mode.querySelector("#purchaseExportToDate")?.value || "";
+    if (!fromDate || !toDate) {
+        status.hidden = false;
+        status.textContent = "Choose both Purchase Report dates. The range is linked to the Main Report business date by default.";
+        return;
+    }
+    if (fromDate > toDate) {
+        status.hidden = false;
+        status.textContent = "From date must be on or before To date.";
+        return;
+    }
+    if (location.protocol !== "http:" || location.port !== "8770"
+        || !["127.0.0.1", "localhost"].includes(location.hostname)) {
+        status.hidden = false;
+        status.textContent = "Open the RupeeBiz Hub from its local server on port 8770 first.";
+        return;
+    }
+    const buttons = [...mode.querySelectorAll('[data-purchase-report-export]:not(:disabled)')];
+    buttons.forEach(item => item.disabled = true);
+    status.hidden = false;
+    status.textContent = "Downloading " + label + " Purchase Report for " + fromDate + " through " + toDate + ". Keep Chrome open.";
+    try {
+        const response = await fetch("/api/providers/purchase-report-export/" + provider, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ date_from: fromDate, date_to: toDate }),
+            cache: "no-store"
+        });
+        if (!response.ok) {
+            const payload = await response.json().catch(() => ({}));
+            if (response.status === 404) {
+                throw new Error("The portal server is running an older version without the Purchase Report connection. Close the old portal window/terminal, restart this project with run.bat, then refresh this page.");
+            }
+            throw new Error(typeof payload.detail === "string" ? payload.detail : label + " Purchase Report download failed.");
+        }
+        const blob = await response.blob();
+        const disposition = response.headers.get("Content-Disposition") || "";
+        const filenameMatch = disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
+        const filename = filenameMatch ? decodeURIComponent(filenameMatch[1].replace(/"/g, ""))
+            : (provider === "mrobo" ? "MROBO" : "RealRobo") + "_Purchase_Centralized_" + fromDate + "_to_" + toDate + ".xlsx";
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        status.textContent = label + " Purchase Report downloaded: " + filename + ". Per-account results and errors are in its Summary sheet.";
+        addAudit("Purchase Report Download", label + " · " + fromDate + " to " + toDate);
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        buttons.forEach(item => item.disabled = false);
+    }
+}
+
 
 async function runProviderPurchaseUpdate(button, panel, status) {
     const provider = button.dataset.purchaseUpdate;
@@ -627,66 +746,95 @@ async function runProviderPurchaseUpdate(button, panel, status) {
     }
 }
 
-async function fetchProviderStatistics(button, page, panel, status) {
+async function exportProviderStatistics(button, page, panel, status) {
     const provider = button.dataset.downloadSource;
     const label = provider === "mrobo" ? "MROBO" : "RealROBO";
+    const isDataExport = page === "rbdata";
     if (location.protocol !== "http:" || location.port !== "8770"
         || !["127.0.0.1", "localhost"].includes(location.hostname)) {
         status.textContent = "Open the RupeeBiz Hub from its local server on port 8770 first.";
         return;
     }
 
-    const today = new Date();
-    const localToday = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
-    const dateInput = panel.querySelector('input[name="business_date"]');
-    const selectedDate = dateInput?.value || (page === "rbdata" ? localToday : "");
-    if (!selectedDate) {
-        status.textContent = "Choose the Business date before fetching provider statistics.";
-        dateInput?.focus();
-        return;
+    let requestStart;
+    let requestEnd;
+    if (page === "rbdata") {
+        const range = getRbDataDateRange(panel);
+        if (range.error) {
+            status.textContent = range.error;
+            panel.querySelector(!range.fromDate ? 'input[name="date_from"]' : 'input[name="date_to"]')?.focus();
+            return;
+        }
+        requestStart = range.fromDate;
+        requestEnd = range.toDate;
+    } else {
+        const dateInput = panel.querySelector('input[name="business_date"]');
+        requestStart = dateInput?.value ?? "";
+        requestEnd = requestStart;
+        if (!requestStart) {
+            status.textContent = "Choose the Business date before fetching the provider report.";
+            dateInput?.focus();
+            return;
+        }
     }
 
     const statButtons = [...panel.querySelectorAll('.provider-actions [data-download-source]:not([data-operator])')];
     statButtons.forEach(item => item.disabled = true);
-    status.textContent = "Running Playwright for " + label + " for " + selectedDate + ". Keep this page open while it fetches the report.";
+    const totalDates = Math.floor(
+        (Date.parse(requestEnd + "T00:00:00Z") - Date.parse(requestStart + "T00:00:00Z")) / 86400000
+    ) + 1;
+    let fetchedCount = 0;
+    let currentDate = requestStart;
     try {
-        const response = await fetch("/api/providers/stat/" + provider, {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({ business_date: selectedDate })
-        });
-        if (!response.ok) {
-            const result = await response.json().catch(() => ({}));
-            throw new Error(typeof result.detail === "string" ? result.detail : label + " report fetch failed.");
+        while (true) {
+            status.textContent = "Running the " + (isDataExport ? "Export Report" : "Statistics") + " automation for " + label + " (" + (fetchedCount + 1) + "/" + totalDates + ") for " + currentDate + ". Keep this page open while it fetches the report.";
+            const response = await fetch((isDataExport ? "/api/providers/export/" : "/api/providers/stat/") + provider, {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({ business_date: currentDate })
+            });
+            if (!response.ok) {
+                const result = await response.json().catch(() => ({}));
+                throw new Error(typeof result.detail === "string" ? result.detail : label + " report fetch failed for " + currentDate + ".");
+            }
+
+            const blob = await response.blob();
+            const disposition = response.headers.get("Content-Disposition") || "";
+            const filenameMatch = disposition.match(/filename\*?=(?:UTF-8''|\")?([^;\"]+)/i);
+            const serverFilename = filenameMatch
+                ? decodeURIComponent(filenameMatch[1].replace(/\"/g, "").trim())
+                : label + (isDataExport ? "_Export_Centralized.xlsx" : "_Statistics_Centralized.xlsx");
+            // Keep the backend's authoritative date in the filename. Do not
+            // relabel a workbook with the requested date if its rows disagree.
+            const filename = serverFilename;
+            const file = new File([blob], filename, { type: blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+
+            if (page === "rbdata") {
+                sourceType.value = provider === "mrobo" ? "mRobo" : "realRobo";
+                addFiles([file]);
+            } else {
+                const input = panel.querySelector(`input[type="file"][name="${provider}"]`);
+                if (!input) throw new Error("Could not find the " + label + " upload field on this report page.");
+                const transfer = new DataTransfer();
+                transfer.items.add(file);
+                input.files = transfer.files;
+                input.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+
+            downloadReport({ name: file.name, blob: file });
+            addAudit(isDataExport ? "Provider export fetched" : "Provider Statistics fetched", label + " · " + file.name);
+            fetchedCount += 1;
+            if (currentDate === requestEnd) break;
+            currentDate = new Date(Date.parse(currentDate + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
         }
 
-        const blob = await response.blob();
-        const disposition = response.headers.get("Content-Disposition") || "";
-        const filenameMatch = disposition.match(/filename\*?=(?:UTF-8''|\")?([^;\"]+)/i);
-        const serverFilename = filenameMatch
-            ? decodeURIComponent(filenameMatch[1].replace(/\"/g, "").trim())
-            : label + "_Statistics_Centralized.xlsx";
-        const extension = serverFilename.match(/\.[^.]+$/)?.[0] || ".xlsx";
-        const filename = label + "_Statistics_" + selectedDate + "_Centralized" + extension;
-        const file = new File([blob], filename, { type: blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-
-        if (page === "rbdata") {
-            sourceType.value = provider === "mrobo" ? "mRobo" : "realRobo";
-            addFiles([file]);
-        } else {
-            const input = panel.querySelector(`input[type="file"][name="${provider}"]`);
-            if (!input) throw new Error("Could not find the " + label + " upload field on this report page.");
-            const transfer = new DataTransfer();
-            transfer.items.add(file);
-            input.files = transfer.files;
-            input.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-
-        downloadReport({ name: file.name, blob: file });
-        addAudit("Provider Statistics fetched", label + " · " + file.name);
-        status.textContent = label + " report for " + selectedDate + " fetched, downloaded, and attached: " + file.name;
+        status.textContent = page === "rbdata"
+            ? label + " Export Report files from " + requestStart + " through " + requestEnd + " fetched and attached (" + fetchedCount + " files)."
+            : label + " Statistics report for " + requestStart + " fetched, downloaded, and attached.";
     } catch (error) {
-        status.textContent = error.message;
+        status.textContent = page === "rbdata" && fetchedCount
+            ? "Fetched " + fetchedCount + " of " + totalDates + " reports before stopping. " + error.message
+            : error.message;
     } finally {
         statButtons.forEach(item => item.disabled = false);
     }
@@ -989,22 +1137,29 @@ stockUpload.addEventListener("submit", async event => {
             throw new Error(typeof result.detail === "string" ? result.detail : "Check the business date and all three Excel uploads.");
         }
         const day = form.get("business_date");
+        const cutoff = form.get("cutoff_time");
         const scope = response.headers.get("X-Report-Scope");
+        const runId = response.headers.get("X-Report-Run-Id");
+        const issueCount = Number(response.headers.get("X-Report-Issues") || 0);
         const partial = scope === "partial-bank-preview";
         const preview = partial || scope === "bank-preview";
         const bankMessage = partial
             ? "The preview includes mapped payments. Fields that need prior closing balances or billing are blank."
             : "The preview includes mapped payments. Other amounts come from the reference workbook.";
-        const name = "Main Report " + day + (partial ? " - partial bank preview" : preview ? " - bank preview" : "") + ".xlsx";
+        const name = "Main Report " + day + " " + cutoff.replace(":", "")
+            + (partial ? " - partial bank preview" : preview ? " - bank preview" : "") + ".xlsx";
         const file = new File([await response.blob()], name, { type: response.headers.get("Content-Type") });
-        const label = partial ? "Daily Stock Report · Partial bank preview" : preview ? "Daily Stock Report · Bank preview" : "Daily Stock Report";
-        run.forEach(item => item.status = preview ? "Bank preview" : "Completed");
+        const label = "Daily Stock Report · " + cutoff
+            + (partial ? " · Partial bank preview" : preview ? " · Bank preview" : "");
+        run.forEach(item => item.status = issueCount ? "Needs review" : preview ? "Bank preview" : "Completed");
         processingCount += run.length;
         document.getElementById("statFiles").textContent = processingCount.toLocaleString();
-        addAudit("Main Report generated", day + " · " + label);
+        addAudit("Main Report generated", day + " · " + cutoff + " · " + label + (runId ? " · Run " + runId : ""));
         try {
             await saveReports([file], label);
-            message.textContent = preview
+            message.textContent = issueCount
+                ? "Main Report saved, but " + issueCount + " formula issue(s) were recorded for review. Run " + runId + "."
+                : preview
                 ? "Bank preview saved to Generated Reports. " + bankMessage
                 : "Main Report saved to Generated Reports.";
         } catch {
@@ -1038,6 +1193,16 @@ function simulateProcessing() {
     const source = sourceType.value;
     const reportKey = activeReport;
     const reportName = reportDetails[reportKey].title;
+    let dateRange = "";
+    if (reportKey === "rbdata") {
+        const range = getRbDataDateRange(reportUpload.querySelector(".panel"));
+        if (range.error) {
+            showToast(range.error);
+            reportUpload.querySelector(!range.fromDate ? 'input[name="date_from"]' : 'input[name="date_to"]')?.focus();
+            return;
+        }
+        dateRange = range.fromDate + " to " + range.toDate;
+    }
 
     const filesToProcess = [...selectedFiles];
 
@@ -1077,12 +1242,12 @@ function simulateProcessing() {
 
         addAudit(
             "Simulated Processing",
-            filesToProcess.length + " file(s) · " + reportName
+            filesToProcess.length + " file(s) · " + reportName + (dateRange ? " · " + dateRange : "")
         );
 
         processingReports.delete(reportKey);
         renderSelectedFiles();
-        saveProcessingSummary(filesToProcess, source, reportName);
+        saveProcessingSummary(filesToProcess, source, reportName, dateRange);
 
     }, 1200);
 
@@ -1374,14 +1539,14 @@ async function saveReports(files, report) {
     renderReportLibrary();
 }
 
-async function saveProcessingSummary(files, source, reportName) {
+async function saveProcessingSummary(files, source, reportName, dateRange = "") {
     const csvCell = value => {
         let text = String(value);
         if (/^[\s]*[=+\-@]/.test(text)) text = "'" + text;
         return '"' + text.replaceAll('"', '""') + '"';
     };
-    const rows = [["Input file", "Source", "Requested report", "Status"],
-        ...files.map(file => [file.name, source, reportName, "Simulation only"])];
+    const rows = [["Input file", "Source", "Requested report", "Date range", "Status"],
+        ...files.map(file => [file.name, source, reportName, dateRange, "Simulation only"])];
     const contents = rows.map(row => row.map(csvCell).join(",")).join("\r\n");
     const name = "Processing summary " + new Date().toISOString().replace(/[:.]/g, "-") + ".csv";
     try {
@@ -1720,7 +1885,7 @@ const hubHelpTopics = [
     ["How do I upload source files?", 
         "Open the report you want to run. On Daily Stock, Purchase Tracker, and RB Data, choose Manual Upload to select the files yourself. Daily Stock needs MROBO, RealROBO, and the raw HDFC statement. Purchase Tracker needs the two provider exports and four bank statements."],
     ["How does Playwright Upload work?", 
-        "Choose the Business date first, then select Playwright Upload and click Stat MROBO or Stat RealROBO. Each button runs the matching local Playwright script for that date, downloads its Statistics workbook, and attaches the file to the report page. Chrome must be running with remote debugging on port 9222."],
+        "On RB Data, choose a From and To date, then select Playwright Upload and click Export MROBO or Export RealROBO to run each provider's Export Report automation for every date in the range. On Daily Stock and Purchase Tracker, choose the Business date first and click the matching Stat button. Chrome must be running with remote debugging on port 9222."],
     ["How do I update the Purchase Tracker?", 
         "Select a business date in Purchase Tracker and upload MROBO, RealROBO, ICICI, ICICI (2), HDFC, and IDFC. Generate Monthly Tracker updates that date in the monthly workbook and recalculates the existing formulas. Generate Daily Input Review checks source coverage and flags possible overlaps or missing allocations."],
     ["Where can I download my report?", 
