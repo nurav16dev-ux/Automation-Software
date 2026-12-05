@@ -10,6 +10,8 @@ import io
 
 import zipfile
 
+import argparse
+
 from pathlib import Path
 
 from datetime import datetime
@@ -887,42 +889,27 @@ def process_account(context, account):
 # =========================================================
 
 def save_summary(results):
+    fields = ["account", "status", "operators_completed", "error"]
+    summary_path = SUMMARY_FILE
 
-    with open(
-
-        SUMMARY_FILE,
-
-        "w",
-
-        newline="",
-
-        encoding="utf-8-sig"
-
-    ) as file:
-
-        writer = csv.DictWriter(
-
-            file,
-
-            fieldnames=[
-
-                "account",
-
-                "status",
-
-                "operators_completed",
-
-                "error"
-
-            ]
-
+    try:
+        with summary_path.open("w", newline="", encoding="utf-8-sig") as file:
+            writer = csv.DictWriter(file, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(results)
+    except PermissionError:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        summary_path = SUMMARY_FILE.with_name(
+            f"{SUMMARY_FILE.stem}_{stamp}{SUMMARY_FILE.suffix}"
         )
+        with summary_path.open("w", newline="", encoding="utf-8-sig") as file:
+            writer = csv.DictWriter(file, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(results)
+        print("Standard summary is locked; saved a timestamped copy instead.")
 
-        writer.writeheader()
-
-        writer.writerows(results)
-
-    print("\nPurchase update summary saved:", SUMMARY_FILE)
+    print("\nPurchase update summary saved:", summary_path)
+    return summary_path
 
 # =========================================================
 
@@ -1652,12 +1639,25 @@ def consolidate_reports(results):
 # =========================================================
 
 def main():
+    parser = argparse.ArgumentParser(description="Update MROBO purchase data for configured accounts.")
+    parser.add_argument(
+        "--start-account",
+        type=int,
+        default=1,
+        help="Resume from this account number (1-4), for example --start-account 2.",
+    )
+    args = parser.parse_args()
+    if not 1 <= args.start_account <= len(ACCOUNTS):
+        raise SystemExit(f"--start-account must be between 1 and {len(ACCOUNTS)}.")
+
     print("\n" + "=" * 65)
     print("M-ROBOTICS PURCHASE UPDATE - FOUR ACCOUNTS")
     print("=" * 65)
     print("Website:", BASE_URL)
     print("Total accounts:", len(ACCOUNTS))
     print("Operators per account:", ", ".join(PURCHASE_OPERATORS))
+    if args.start_account > 1:
+        print(f"Resuming from Account_{args.start_account:02d}; earlier accounts will not be repeated.")
     print("Summary:", SUMMARY_FILE)
     results = []
     with sync_playwright() as playwright:
@@ -1672,15 +1672,15 @@ def main():
         context = contexts[0]
         print("Reusing existing Chrome browser context.")
         configure_location(context, "Shared Chrome session")
-        for index, account in enumerate(ACCOUNTS, start=1):
+        for index, account in enumerate(ACCOUNTS[args.start_account - 1:], start=args.start_account):
             print(f"\nACCOUNT PROGRESS: {index}/{TOTAL_ACCOUNTS}")
             result = process_account(context, account)
             results.append(result)
-            save_summary(results)
+            summary_path = save_summary(results)
         successful = sum(item["status"] == "CLICKED" for item in results)
         print("\n" + "=" * 65)
-        print(f"PURCHASE CLICKS FINISHED: {successful}/{len(results)} accounts completed both click steps.")
-        print("Summary:", SUMMARY_FILE)
+        print(f"PURCHASE CLICKS FINISHED: {successful}/{len(results)} attempted accounts completed both click steps.")
+        print("Summary:", summary_path if results else SUMMARY_FILE)
         print("Chrome session remains open.")
         print("=" * 65)
 
