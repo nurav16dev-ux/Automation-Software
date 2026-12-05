@@ -496,10 +496,12 @@ def open_export_report(page, account_name):
         save_debug(page, account_name, "reports_not_found")
         raise RuntimeError("Reports menu not found.")
     reports.first.click()
-    page.wait_for_timeout(700)
+    page.wait_for_timeout(500)
 
     option = page.get_by_text("Export Report", exact=True)
-    if not is_visible(option):
+    try:
+        option.first.wait_for(state="visible", timeout=15000)
+    except PlaywrightTimeoutError:
         save_debug(page, account_name, "export_report_option_not_found")
         raise RuntimeError("Export Report option was not visible in Reports.")
     option.first.click()
@@ -514,8 +516,10 @@ def open_export_report(page, account_name):
 
 def select_export_date(page, account_name, requested_date):
     print("Selecting export date:", requested_date.isoformat())
-    date_input = page.locator('input[type="date"]:visible').first
-    if page.locator('input[type="date"]:visible').count() == 0:
+    date_input = page.locator("#exportdate:visible").first
+    if page.locator("#exportdate:visible").count() == 0:
+        date_input = page.locator('input[type="date"]:visible').first
+    if page.locator("#exportdate:visible").count() == 0 and page.locator('input[type="date"]:visible').count() == 0:
         # The page may render the date field as a text input in some browsers.
         labeled = page.get_by_label("Date", exact=True)
         if is_visible(labeled):
@@ -531,30 +535,70 @@ def select_export_date(page, account_name, requested_date):
         input_type = (date_input.get_attribute("type") or "").lower()
         value = requested_date.isoformat() if input_type == "date" else requested_date.strftime("%m/%d/%Y")
         date_input.fill(value)
+        date_input.dispatch_event("input")
         date_input.dispatch_event("change")
         date_input.dispatch_event("blur")
         page.wait_for_timeout(300)
 
-        # M-Robotics uses a date-range-picker overlay that can remain open
-        # after the field is filled and intercept clicks on the Export button.
+        # Filling the visible text can leave the calendar widget's internal
+        # date at today, so set its month/year and click the requested day.
+        if input_type != "date":
+            date_input.click()
+            calendars = page.locator(".daterangepicker:visible")
+            if calendars.count():
+                picker = calendars.first
+                visible_month_panels = picker.locator(".drp-calendar:visible")
+                panel = visible_month_panels.first if visible_month_panels.count() else picker
+                month_select = panel.locator("select.monthselect")
+                year_select = panel.locator("select.yearselect")
+                if month_select.count() and year_select.count():
+                    month_select.select_option(str(requested_date.month - 1))
+                    year_select.select_option(str(requested_date.year))
+                    page.wait_for_timeout(150)
+                else:
+                    raise RuntimeError("The MROBO calendar month/year controls were not found.")
+
+                day_cells = panel.locator("td.available:not(.off)")
+                target_cell = None
+                for cell_index in range(day_cells.count()):
+                    cell = day_cells.nth(cell_index)
+                    if cell.inner_text().strip() == str(requested_date.day):
+                        target_cell = cell
+                        break
+                if target_cell is None:
+                    raise RuntimeError("Requested day was not available in the displayed calendar.")
+                target_cell.click()
+                page.wait_for_timeout(250)
+
+        observed_value = date_input.input_value()
+        observed_date = (
+            requested_date
+            if input_type == "date" and observed_value == requested_date.isoformat()
+            else parse_report_date(observed_value, slash_order="mdy")
+        )
+        if observed_date != requested_date:
+            raise RuntimeError(f"Date field shows {observed_value!r}, not {requested_date.isoformat()}.")
+
+        # Close the widget after its selected date has been confirmed.
         calendar = page.locator(".daterangepicker:visible")
         if calendar.count():
-            date_input.press("Escape")
-            try:
-                calendar.first.wait_for(state="hidden", timeout=2500)
-            except PlaywrightTimeoutError:
-                page.get_by_text("Export Recharge Data", exact=True).click()
-                calendar.first.wait_for(state="hidden", timeout=5000)
+            apply_button = calendar.get_by_role("button", name=re.compile(r"^apply$", re.I))
+            if apply_button.count() and apply_button.first.is_visible():
+                apply_button.first.click()
+            else:
+                page.keyboard.press("Escape")
 
         # Do not continue until the overlay is gone; otherwise it can steal
         # the next click and the export will time out.
         if page.locator(".daterangepicker:visible").count():
             save_debug(page, account_name, "export_date_picker_still_open")
             raise RuntimeError("The date picker stayed open after selecting the date.")
-        print("Export date entered:", value)
+        print("Requested export date confirmed:", requested_date.isoformat())
     except Exception as error:
         save_debug(page, account_name, "export_date_selection_failed")
-        raise RuntimeError(f"Could not enter requested export date {requested_date.isoformat()}.") from error
+        raise RuntimeError(
+            f"Could not enter requested export date {requested_date.isoformat()}: {error}"
+        ) from error
 
 def parse_report_date(value, slash_order=None):
     """Parse a date shown in a MROBO date option without guessing ambiguously."""
@@ -708,6 +752,7 @@ def export_report(page, account_name):
     download.save_as(str(destination))
     if not destination.exists() or destination.stat().st_size == 0:
         raise RuntimeError("Downloaded export is missing or empty.")
+    verify_downloaded_report_date(destination, REPORT_DATE)
     print("Export downloaded:", destination)
     return destination
 
@@ -827,42 +872,27 @@ def process_account(context, account):
 # =========================================================
 
 def save_summary(results):
+    global SUMMARY_FILE
 
-    with open(
+    def write_to(path):
+        with open(path, "w", newline="", encoding="utf-8-sig") as file:
+            writer = csv.DictWriter(
+                file,
+                fieldnames=["account", "status", "file_path", "filename", "error"],
+            )
+            writer.writeheader()
+            writer.writerows(results)
 
-        SUMMARY_FILE,
-
-        "w",
-
-        newline="",
-
-        encoding="utf-8-sig"
-
-    ) as file:
-
-        writer = csv.DictWriter(
-
-            file,
-
-            fieldnames=[
-
-                "account",
-
-                "status",
-
-                "file_path",
-
-                "filename",
-
-                "error"
-
-            ]
-
+    try:
+        write_to(SUMMARY_FILE)
+    except PermissionError:
+        # Excel or another process may have the standard summary open.
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        SUMMARY_FILE = SUMMARY_FILE.with_name(
+            f"{SUMMARY_FILE.stem}_{stamp}{SUMMARY_FILE.suffix}"
         )
-
-        writer.writeheader()
-
-        writer.writerows(results)
+        write_to(SUMMARY_FILE)
+        print("Standard summary is locked; saved a timestamped copy instead.")
 
     print("\nDownload summary saved:", SUMMARY_FILE)
 
@@ -1186,6 +1216,51 @@ def read_report(file_path):
 
         ) from error
 
+
+class ReportDateMismatchError(ValueError):
+    pass
+
+
+def verify_report_rows_date(rows, requested_date):
+    if not rows:
+        raise ReportDateMismatchError("Downloaded export contains no rows to date-check.")
+    headers = [str(value or "").strip().casefold() for value in rows[0]]
+    date_column = next(
+        (index for index, header in enumerate(headers) if header in {"recharge_date", "rechargedate"}),
+        None,
+    )
+    if date_column is None:
+        raise ReportDateMismatchError("Downloaded export has no recharge_date column; requested date cannot be verified.")
+
+    observed_dates = set()
+    unreadable = 0
+    for row in rows[1:]:
+        if not any(str(value or "").strip() for value in row):
+            continue
+        raw_date = row[date_column] if date_column < len(row) else None
+        if isinstance(raw_date, datetime):
+            parsed_date = raw_date.date()
+        elif hasattr(raw_date, "year") and hasattr(raw_date, "month") and hasattr(raw_date, "day"):
+            parsed_date = raw_date
+        else:
+            parsed_date = parse_report_date(raw_date, slash_order="ymd")
+        if parsed_date is None:
+            unreadable += 1
+        else:
+            observed_dates.add(parsed_date)
+
+    if unreadable or observed_dates != {requested_date}:
+        dates_text = ", ".join(sorted(value.isoformat() for value in observed_dates)) or "none"
+        raise ReportDateMismatchError(
+            f"Downloaded rows contain date(s) {dates_text} (unreadable rows: {unreadable}); "
+            f"expected only {requested_date.isoformat()}."
+        )
+
+
+def verify_downloaded_report_date(file_path, requested_date):
+    verify_report_rows_date(read_report(file_path), requested_date)
+    print("Downloaded data date verified:", requested_date.isoformat())
+
 # =========================================================
 
 # 14. CENTRALIZE ALL REPORTS
@@ -1193,26 +1268,58 @@ def read_report(file_path):
 # =========================================================
 
 def convert_numeric_text_and_verify(workbook_path):
-    """Convert numeric-looking text cells and verify the saved workbook."""
-    pattern = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$")
+    """Convert numeric and currency-formatted text values to Excel numbers."""
+    numeric_pattern = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$")
+
+    def parse_number(value):
+        text = str(value or "").strip()
+        if not text:
+            return None
+
+        negative = text.startswith("(") and text.endswith(")")
+        if negative:
+            text = text[1:-1].strip()
+
+        text = re.sub(r"(?i)\b(?:INR|RS\.?)\b", "", text)
+        text = text.replace("₹", "").replace("\u00a0", "").replace(" ", "")
+        text = text.replace(",", "")
+
+        if not numeric_pattern.fullmatch(text):
+            return None
+
+        try:
+            result = float(text) if any(ch in text.lower() for ch in (".", "e")) else int(text)
+            return -result if negative else result
+        except (ValueError, OverflowError):
+            return None
+
     converted = 0
     skipped_precision = 0
+    identifier_columns_by_sheet = {}
 
     workbook = load_workbook(workbook_path)
     for sheet in workbook.worksheets:
         identifier_columns = set()
         for cell in sheet[1]:
             heading = str(cell.value or "").strip().lower()
-            if re.search(r"\b(id|lapu|mobile|phone|number|txid|reference|account)\b", heading):
+            # Keep actual phone numbers and transaction references as text,
+            # while allowing the ordinary row id and Lapu number columns to
+            # convert to numeric Excel cells (the user needs these sortable).
+            if re.search(
+                r"\b(mobile|phone|number|txid|txn.?id|transaction.?id|order.?id|reference|account)\b",
+                heading,
+            ):
                 identifier_columns.add(cell.column)
+        identifier_columns_by_sheet[sheet.title] = identifier_columns
         for row in sheet.iter_rows():
-            for cell in row:
-                if cell.column in identifier_columns:
+            for column_index, cell in enumerate(row, start=1):
+                if cell.value is None or column_index in identifier_columns:
                     continue
                 if not isinstance(cell.value, str):
                     continue
                 value = cell.value.strip()
-                if not pattern.fullmatch(value):
+                number = parse_number(value)
+                if number is None:
                     continue
 
                 digits = re.sub(r"\D", "", value)
@@ -1221,13 +1328,8 @@ def convert_numeric_text_and_verify(workbook_path):
                     skipped_precision += 1
                     continue
 
-                try:
-                    number = float(value) if any(ch in value.lower() for ch in (".", "e")) else int(value)
-                except (ValueError, OverflowError):
-                    continue
-
                 cell.value = number
-                cell.number_format = "General"
+                cell.number_format = "#,##0.00" if isinstance(number, float) else "#,##0"
                 converted += 1
 
     workbook.save(workbook_path)
@@ -1237,9 +1339,14 @@ def convert_numeric_text_and_verify(workbook_path):
     check_workbook = load_workbook(workbook_path, read_only=True, data_only=False)
     remaining = []
     for sheet in check_workbook.worksheets:
+        identifier_columns = identifier_columns_by_sheet.get(sheet.title, set())
         for row in sheet.iter_rows():
-            for cell in row:
-                if isinstance(cell.value, str) and pattern.fullmatch(cell.value.strip()):
+            for column_index, cell in enumerate(row, start=1):
+                if (
+                    column_index not in identifier_columns
+                    and isinstance(cell.value, str)
+                    and parse_number(cell.value) is not None
+                ):
                     remaining.append(f"{sheet.title}!{cell.coordinate}")
     check_workbook.close()
 
@@ -1248,7 +1355,7 @@ def convert_numeric_text_and_verify(workbook_path):
         print("Verification warning: numeric-looking text remains in", len(remaining), "cell(s).")
         print("First remaining cells:", ", ".join(remaining[:20]))
     else:
-        print("Verification passed: no numeric-looking text remains in the workbook.")
+        print("Verification passed: eligible numeric text values are stored as numbers.")
     if skipped_precision:
         print(
             "Left as text to avoid Excel precision loss (more than 15 significant digits):",
@@ -1271,6 +1378,8 @@ def consolidate_reports(results):
     all_rows = []
 
     account_summary = []
+
+    date_mismatch_accounts = []
 
     for result in results:
 
@@ -1321,6 +1430,8 @@ def consolidate_reports(results):
                     "No data found in report."
 
                 )
+
+            verify_report_rows_date(rows, REPORT_DATE)
 
             headers = [
 
@@ -1450,6 +1561,20 @@ def consolidate_reports(results):
 
             })
 
+            if isinstance(error, ReportDateMismatchError):
+
+                date_mismatch_accounts.append(account_name)
+
+    if date_mismatch_accounts:
+
+        print(
+            "Refusing to create a centralized workbook because downloaded data "
+            "did not match the requested date for:",
+            ", ".join(date_mismatch_accounts),
+        )
+
+        return None
+
     if not all_headers:
 
         print("\nNo valid report data found.")
@@ -1468,12 +1593,15 @@ def consolidate_reports(results):
 
     sheet.title = "Export Data"
 
-   # Keep original report headers unchanged.
-
-    sheet.append(["Account"] + all_headers)
+    # Replace the account label with the login username in the first column.
+    # All original report columns remain unchanged after it.
+    username_by_account = {
+        account["name"]: account["username"] for account in ACCOUNTS
+    }
+    sheet.append(["ID Name"] + all_headers)
 
     for account_name, row_data in all_rows:
-        sheet.append([account_name] + [
+        sheet.append([username_by_account.get(account_name, account_name)] + [
             row_data.get(header, "")
             for header in all_headers
         ])

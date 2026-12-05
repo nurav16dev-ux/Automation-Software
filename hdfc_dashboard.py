@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, time as datetime_time, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from subprocess import run, TimeoutExpired
@@ -32,22 +32,51 @@ def reference_for_day(day):
     return REFERENCE
 
 
-def generate_main_report(day, uploads, *, raw_bank_only=False):
+def generate_main_report(day, uploads, *, raw_bank_only=False, cutoff_time=None):
     if raw_bank_only and day == date(2026, 12, 1) and 'previous_report' not in uploads and REFERENCE_30.is_file():
         uploads = {**uploads, 'previous_report': REFERENCE_30.read_bytes()}
     bf_updates = None
     if raw_bank_only or 'previous_report' in uploads:
         from bf_balance import bf_balances
-        bf_updates = bf_balances(day, uploads, include_tracker=not raw_bank_only)
+        # The 10 AM report carries forward the prior calendar day's closing
+        # report. Later cutoffs carry forward the previous report for this
+        # same business date (for example, 4 PM into 6 PM).
+        previous_report_date = (
+            day - timedelta(days=1)
+            if cutoff_time in (None, datetime_time(10, 0))
+            else day
+        )
+        bf_updates = bf_balances(
+            day, uploads, include_tracker=not raw_bank_only,
+            previous_report_date=previous_report_date,
+        )
     reference = reference_for_day(day)
     if raw_bank_only and reference == REFERENCE and day != date(2026, 11, 16) and REFERENCE_25.is_file():
         reference = REFERENCE_25
-    if not reference.is_file():
-        raise ValueError('The Daily Stock Report reference workbook is unavailable.')
     if not EXCEL_JOB.acquire(blocking=False):
         raise ValueError('Excel is already generating a Main Report. Try again when it finishes.')
     try:
         with TemporaryDirectory(prefix='rupeebiz-main-') as folder:
+            # Prefer the uploaded previous-cutoff workbook as the template.
+            # This keeps the report tied to the user's actual 4 PM/previous
+            # report and avoids depending on an old machine-specific path.
+            if 'previous_report' in uploads:
+                reference_bytes = uploads['previous_report']
+                extension = '.xlsx'
+                try:
+                    with ZipFile(BytesIO(reference_bytes)) as archive:
+                        content_types = archive.read('[Content_Types].xml')
+                    if b'macroEnabled' in content_types:
+                        extension = '.xlsm'
+                except (BadZipFile, KeyError):
+                    raise ValueError('The previous report is not a readable Excel workbook.') from None
+                reference = Path(folder) / ('previous_report' + extension)
+                reference.write_bytes(reference_bytes)
+            if not reference.is_file():
+                raise ValueError(
+                    'The Daily Stock Report reference workbook is unavailable. '
+                    'Upload the last completed report for this cutoff.'
+                )
             paths = {}
             for slot, data in uploads.items():
                 if slot == 'previous_report':
@@ -121,7 +150,11 @@ def generate_main_report(day, uploads, *, raw_bank_only=False):
                 validation = next((line.removeprefix('REPORT_INPUT: ')
                                    for line in result.stdout.splitlines()
                                    if line.startswith('REPORT_INPUT: ')), None)
-                raise ValueError(validation or 'Excel could not generate the Main Report. Check that desktop Excel is available and the reference workbook is closed.')
+                if validation:
+                    raise ValueError(validation)
+                detail = (result.stderr or result.stdout or '').strip()
+                detail = detail[-3000:] if detail else 'No details were returned by Excel.'
+                raise ValueError(f'Excel could not generate the Main Report. {detail}')
             provider_only = 'MAIN_REPORT_PROVIDER_ONLY' in result.stdout.splitlines()
             partial = 'MAIN_REPORT_PARTIAL_BANK' in result.stdout.splitlines()
             with ZipFile(output) as archive:

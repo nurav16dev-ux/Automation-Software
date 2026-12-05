@@ -1068,6 +1068,23 @@ td {
     border-color: var(--accent);
 }
 
+.date-range-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.date-range-fields[hidden] {
+    display: none;
+}
+
+@media (max-width: 600px) {
+    .date-range-fields {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+}
+
 .drop-zone {
     border: 2px dashed var(--border);
     border-radius: 13px;
