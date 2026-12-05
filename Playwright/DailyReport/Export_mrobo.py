@@ -25,6 +25,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+from provider_progress import save_provider_progress
 
 # =========================================================
 
@@ -1810,6 +1811,7 @@ def main():
             results.append(result)
 
             save_summary(results)
+            save_provider_progress(results)
 
         # Consolidate reports after all accounts.
 

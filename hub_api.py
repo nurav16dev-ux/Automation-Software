@@ -1,5 +1,6 @@
 from datetime import date, time as datetime_time
 from pathlib import Path
+import csv
 import shutil
 import subprocess
 import threading
@@ -97,7 +98,23 @@ PROVIDER_EXPORT_JOBS = {
         "prefix": "RealRobo_Export_Centralized_",
     },
 }
+PROVIDER_PURCHASE_REPORT_JOBS = {
+    "mrobo": {
+        "label": "MROBO",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "Download_Purchase_MROBO.py",
+        "folder": Path.home() / "Desktop" / "MRobotics_Reports",
+        "prefix": "MROBO_Purchase_Centralized_",
+    },
+    "realrobo": {
+        "label": "RealROBO",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "Download_Purchase_RealRobo.py",
+        "folder": Path.home() / "Desktop" / "RealRobo_Reports",
+        "prefix": "RealRobo_Purchase_Centralized_",
+    },
+}
 _provider_stat_lock = threading.Lock()
+_provider_download_jobs_lock = threading.Lock()
+_provider_download_jobs = {}
 PURCHASE_UPDATE_JOBS = {
     "mrobo": {
         "label": "MROBO",
@@ -487,6 +504,248 @@ def export_purchase_report(provider: str, date_from: date = Form(...), date_to: 
         _provider_stat_lock.release()
 
 
+def _provider_download_config(provider: str, operation: str):
+    configs = {
+        "stat": PROVIDER_STAT_JOBS,
+        "export": PROVIDER_EXPORT_JOBS,
+        "purchase": PROVIDER_PURCHASE_REPORT_JOBS,
+    }
+    if operation not in configs:
+        raise HTTPException(404, "Unknown provider download operation.")
+    job = configs[operation].get(provider)
+    if job is None:
+        raise HTTPException(404, "Unknown provider.")
+    return job
+
+
+def _find_provider_download_report(job, operation, started_ns, business_date=None, date_from=None, date_to=None):
+    if operation == "stat":
+        standard_report = job["report"]
+        candidates = [standard_report]
+        candidates.extend(
+            standard_report.parent.glob(
+                f"{standard_report.stem}_*{standard_report.suffix}"
+            )
+        )
+    elif operation == "export":
+        candidates = list(
+            job["folder"].glob(
+                f"{job['prefix']}{business_date.isoformat()}*.xlsx"
+            )
+        )
+    else:
+        output_name = (
+            f"{job['prefix']}{date_from.isoformat()}_to_{date_to.isoformat()}"
+        )
+        candidates = list(job["folder"].glob(output_name + "*.xlsx"))
+
+    new_reports = [
+        path
+        for path in candidates
+        if path.is_file() and path.stat().st_mtime_ns > started_ns
+    ]
+    return max(new_reports, key=lambda path: path.stat().st_mtime_ns) if new_reports else None
+
+
+def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file):
+    timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60}[operation]
+    started_ns = time.time_ns()
+    script_env = os.environ.copy()
+    script_env["RUPEEBIZ_PROGRESS_FILE"] = str(progress_file)
+    if operation == "purchase":
+        script_env["RUPEEBIZ_REPORT_DATE_FROM"] = date_from.isoformat()
+        script_env["RUPEEBIZ_REPORT_DATE_TO"] = date_to.isoformat()
+    else:
+        script_env["RUPEEBIZ_REPORT_DATE"] = business_date.isoformat()
+
+    try:
+        result = subprocess.run(
+            [str(PLAYWRIGHT_PYTHON), str(job["script"])],
+            cwd=str(job["script"].parent),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=script_env,
+            timeout=timeout,
+            check=False,
+        )
+        if result.returncode != 0:
+            detail = (
+                result.stderr
+                or result.stdout
+                or "The provider script exited with an error."
+            ).strip()[-1800:]
+            raise RuntimeError(f"{job['label']} {operation} failed. {detail}")
+
+        report = _find_provider_download_report(
+            job,
+            operation,
+            started_ns,
+            business_date=business_date,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        if report is None:
+            raise RuntimeError(
+                f"{job['label']} did not create a new {operation} workbook. "
+                "Check its account results and browser connection."
+            )
+        with _provider_download_jobs_lock:
+            _provider_download_jobs[job_id].update(
+                {"status": "completed", "report": report, "detail": ""}
+            )
+    except subprocess.TimeoutExpired:
+        with _provider_download_jobs_lock:
+            _provider_download_jobs[job_id].update(
+                {
+                    "status": "failed",
+                    "detail": (
+                        f"{job['label']} {operation} exceeded "
+                        f"{timeout // 60} minutes and was stopped."
+                    ),
+                }
+            )
+    except Exception as exc:
+        with _provider_download_jobs_lock:
+            _provider_download_jobs[job_id].update(
+                {"status": "failed", "detail": str(exc)}
+            )
+    finally:
+        _provider_stat_lock.release()
+
+
+@app.post("/api/providers/downloads/{provider}/{operation}")
+def start_provider_download(
+    provider: str,
+    operation: str,
+    business_date: date | None = Form(None),
+    date_from: date | None = Form(None),
+    date_to: date | None = Form(None),
+):
+    job = _provider_download_config(provider, operation)
+    if not PLAYWRIGHT_PYTHON.is_file():
+        raise HTTPException(
+            503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}."
+        )
+    if not job["script"].is_file():
+        raise HTTPException(
+            503, f"The {job['label']} {operation} script was not found at {job['script']}."
+        )
+
+    if operation == "purchase":
+        if date_from is None or date_to is None:
+            raise HTTPException(422, "Choose both Purchase Report dates.")
+        if date_from > date_to:
+            raise HTTPException(400, "From date must be on or before To date.")
+    elif business_date is None:
+        raise HTTPException(422, "Choose a Business date.")
+
+    if not _provider_stat_lock.acquire(blocking=False):
+        raise HTTPException(
+            409, "Another provider automation is already running. Wait for it to finish."
+        )
+
+    job_id = uuid.uuid4().hex
+    progress_file = BASE / ".runtime" / "provider-progress" / f"{job_id}.csv"
+    try:
+        progress_file.parent.mkdir(parents=True, exist_ok=True)
+        with progress_file.open("w", newline="", encoding="utf-8-sig") as file:
+            csv.writer(file).writerow(
+                ["account", "status", "rows", "filename", "error"]
+            )
+        with _provider_download_jobs_lock:
+            _provider_download_jobs[job_id] = {
+                "provider": provider,
+                "operation": operation,
+                "label": job["label"],
+                "status": "running",
+                "progress_file": progress_file,
+                "report": None,
+                "detail": "",
+            }
+        worker = threading.Thread(
+            target=_run_provider_download_job,
+            args=(
+                job_id,
+                job,
+                operation,
+                business_date,
+                date_from,
+                date_to,
+                progress_file,
+            ),
+            daemon=True,
+        )
+        worker.start()
+    except Exception as exc:
+        with _provider_download_jobs_lock:
+            _provider_download_jobs.pop(job_id, None)
+        _provider_stat_lock.release()
+        raise HTTPException(
+            500, f"Could not start the {job['label']} {operation} job: {exc}"
+        ) from exc
+
+    return {"job_id": job_id, "status": "running", "label": job["label"]}
+
+
+@app.get("/api/providers/downloads/jobs/{job_id}")
+def provider_download_status(job_id: str):
+    with _provider_download_jobs_lock:
+        job = _provider_download_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Provider download job was not found.")
+        job_status = dict(job)
+
+    try:
+        with job_status["progress_file"].open(
+            "r", newline="", encoding="utf-8-sig"
+        ) as file:
+            reader = csv.DictReader(file)
+            accounts = [
+                {
+                    field: row.get(field, "")
+                    for field in ("account", "status", "rows", "filename", "error")
+                }
+                for row in reader
+            ]
+    except OSError as exc:
+        raise HTTPException(500, f"Could not read live account results: {exc}") from exc
+    except csv.Error as exc:
+        raise HTTPException(500, f"Live account results are invalid: {exc}") from exc
+
+    return {
+        "job_id": job_id,
+        "label": job_status["label"],
+        "operation": job_status["operation"],
+        "status": job_status["status"],
+        "detail": job_status["detail"],
+        "accounts": accounts,
+        "completed_accounts": len(accounts),
+    }
+
+
+@app.get("/api/providers/downloads/jobs/{job_id}/file")
+def provider_download_file(job_id: str):
+    with _provider_download_jobs_lock:
+        job = _provider_download_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Provider download job was not found.")
+        job_status = dict(job)
+    if job_status["status"] != "completed" or not job_status["report"]:
+        raise HTTPException(409, "The provider workbook is not ready to download.")
+    report = job_status["report"]
+    if not report.is_file():
+        raise HTTPException(404, "The completed provider workbook is no longer available.")
+    return FileResponse(
+        report,
+        filename=report.name,
+        media_type=XLSX,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def _run_purchase_update_job(job_id: str, job: dict):
     script_env = os.environ.copy()
     try:
@@ -682,7 +941,14 @@ def index():
 
 @app.get("/{asset}")
 def frontend_asset(asset: str):
-    if asset not in {"index.html", "script.js", "style.css", "rupeebiz-mark.png"}:
+    if asset not in {
+        "index.html",
+        "script.js",
+        "style.css",
+        "rupeebiz-mark.png",
+        "mrobo-logo.png",
+        "realrobo-logo.png",
+    }:
         raise HTTPException(404)
     return FileResponse(FRONTEND / asset, headers={"Cache-Control": "no-store"})
 

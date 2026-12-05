@@ -13,6 +13,7 @@ from playwright.sync_api import (
     sync_playwright,
     TimeoutError as PlaywrightTimeoutError
 )
+from provider_progress import save_provider_progress
 
 # =========================================================
 # 1. CONFIGURATION
@@ -1340,6 +1341,7 @@ def main():
 
             # Save progress after each account.
             save_summary(results)
+            save_provider_progress(results)
 
         # Consolidate only after all 15 account attempts are complete.
         consolidated_file = consolidate_reports(results)

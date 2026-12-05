@@ -25,6 +25,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+from provider_progress import save_provider_progress
 
 # =========================================================
 
@@ -183,6 +184,14 @@ def account_download_folder(account_name):
     folder.mkdir(parents=True, exist_ok=True)
 
     return folder
+
+
+def is_total_row(row):
+
+    return any(
+        str(value or "").strip().casefold() in {"total", "grand total"}
+        for value in row
+    )
 
 # =========================================================
 
@@ -1425,6 +1434,10 @@ def consolidate_reports(results):
 
             for row in rows[1:]:
 
+                if is_total_row(row):
+
+                    continue
+
                 row_data = {}
 
                 for index, header in zip(valid_indexes, headers):
@@ -1746,6 +1759,7 @@ def main():
             results.append(result)
 
             save_summary(results)
+            save_provider_progress(results)
 
         # Consolidate reports after all accounts.
 

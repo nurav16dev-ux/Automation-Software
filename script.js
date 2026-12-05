@@ -585,6 +585,22 @@ function renderReportPage(page) {
 
 const uploadModes = new Map();
 
+async function runProviderAction(operation, button, panel, status, standalone = false) {
+    if (operation === "export" || operation === "stat") {
+        await exportProviderStatistics(
+            button,
+            operation === "export" ? "rbdata" : "stock",
+            panel,
+            status,
+            standalone
+        );
+    } else if (operation === "purchase") {
+        await downloadPurchaseReport(button, panel, status);
+    } else if (operation === "update") {
+        await runProviderPurchaseUpdate(button, panel, status);
+    }
+}
+
 function setupUploadMode(page, container) {
     const isRbData = page === "rbdata";
     const panel = container.querySelector(isRbData ? "#reportUpload > .panel" : "form");
@@ -639,7 +655,7 @@ function setupUploadMode(page, container) {
         mode.querySelectorAll('[data-purchase-report-export]:not(:disabled)').forEach(button => {
             button.addEventListener("click", async () => {
                 if (workspaceRole() !== "employee") return;
-                await downloadPurchaseReport(button, mode, exportStatus);
+                await runProviderAction("purchase", button, mode, exportStatus);
             });
         });
     }
@@ -702,14 +718,14 @@ function setupUploadMode(page, container) {
         button.addEventListener("click", async () => {
             if (workspaceRole() !== "employee") return;
             status.hidden = false;
-            await runProviderPurchaseUpdate(button, panel, status);
+            await runProviderAction("update", button, panel, status);
         });
     });
     downloads.querySelectorAll("[data-download-source]").forEach(button => {
         button.addEventListener("click", async () => {
             if (workspaceRole() !== "employee") return;
             status.hidden = false;
-            await exportProviderStatistics(button, page, panel, status);
+            await runProviderAction(page === "rbdata" ? "export" : "stat", button, panel, status);
         });
     });
     applyMode(uploadModes.get(page) ?? "manual");
@@ -728,6 +744,173 @@ function getRbDataDateRange(panel) {
         return { fromDate, toDate, error: "From date must be on or before To date." };
     }
     return { fromDate, toDate, error: "" };
+}
+
+const providerAccountResultsByPanel = new WeakMap();
+
+function getProviderAccountResultsTarget(panel) {
+    return panel.closest(".provider-operations") || panel;
+}
+
+function clearProviderAccountResults(panel) {
+    const resultsTarget = getProviderAccountResultsTarget(panel);
+    providerAccountResultsByPanel.delete(resultsTarget);
+    resultsTarget.querySelector("[data-provider-account-results]")?.remove();
+}
+
+function renderProviderAccountResults(panel, accounts, jobId = null, title = "Account results") {
+    const resultsTarget = getProviderAccountResultsTarget(panel);
+    const operationsGrid = panel.closest(".provider-operations");
+    let accountResults = providerAccountResultsByPanel.get(resultsTarget);
+    if (!accountResults) {
+        accountResults = new Map();
+        providerAccountResultsByPanel.set(resultsTarget, accountResults);
+    }
+
+    if (jobId) {
+        accounts.forEach((account, index) => {
+            const key = jobId + ":" + (account.account || index);
+            accountResults.set(key, account);
+        });
+    }
+
+    let container = resultsTarget.querySelector("[data-provider-account-results]");
+    if (!container) {
+        container = document.createElement("section");
+        container.className = "provider-account-results";
+        if (operationsGrid) container.classList.add("provider-account-results-wide");
+        container.dataset.providerAccountResults = "";
+        container.setAttribute("aria-live", "polite");
+        resultsTarget.append(container);
+    }
+
+    container.hidden = false;
+    container.replaceChildren();
+    const savedAccounts = [...accountResults.values()];
+
+    const heading = document.createElement("div");
+    heading.className = "provider-account-results-heading";
+    const headingTitle = document.createElement("h3");
+    headingTitle.textContent = title;
+    const actions = document.createElement("div");
+    actions.className = "provider-account-results-actions";
+    const count = document.createElement("span");
+    count.textContent = savedAccounts.length
+        ? savedAccounts.length + (savedAccounts.length === 1 ? " result" : " results")
+        : "Waiting for account results…";
+    actions.append(count);
+    if (savedAccounts.length) {
+        const clearButton = document.createElement("button");
+        clearButton.type = "button";
+        clearButton.className = "secondary-button provider-account-results-clear";
+        clearButton.textContent = "Clear results";
+        clearButton.addEventListener("click", () => {
+            clearProviderAccountResults(panel);
+        });
+        actions.append(clearButton);
+    }
+    heading.append(headingTitle, actions);
+    container.append(heading);
+
+    const tableWrap = document.createElement("div");
+    tableWrap.className = "provider-account-results-table-wrap";
+    const table = document.createElement("table");
+    table.className = "provider-account-results-table";
+    const header = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+    for (const label of ["Account", "Status", "Rows", "File", "Error"]) {
+        const cell = document.createElement("th");
+        cell.scope = "col";
+        cell.textContent = label;
+        headerRow.append(cell);
+    }
+    header.append(headerRow);
+    const body = document.createElement("tbody");
+    for (const account of savedAccounts) {
+        const row = document.createElement("tr");
+        for (const field of ["account", "status", "rows", "filename", "error"]) {
+            const cell = document.createElement("td");
+            const value = account[field];
+            cell.textContent = value === undefined || value === null || value === ""
+                ? "—"
+                : String(value);
+            row.append(cell);
+        }
+        body.append(row);
+    }
+    table.append(header, body);
+    if (savedAccounts.length) {
+        tableWrap.append(table);
+        container.append(tableWrap);
+    } else {
+        const waiting = document.createElement("p");
+        waiting.className = "provider-account-results-empty";
+        waiting.textContent = "Account summaries will appear here as each account finishes.";
+        container.append(waiting);
+    }
+}
+
+async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
+    const providerName = provider === "realrobo" ? "RealROBO" : "MROBO";
+    const reportName = {
+        stat: "Statistics Report",
+        purchase: "Purchase Report",
+        export: "Export Report"
+    }[operation] || "Provider Report";
+    const resultTitle = providerName + " " + reportName;
+    if (clearPrevious) clearProviderAccountResults(panel);
+    renderProviderAccountResults(panel, [], null, resultTitle);
+    const startResponse = await fetch("/api/providers/downloads/" + provider + "/" + operation, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(payload),
+        cache: "no-store"
+    });
+    const started = await startResponse.json().catch(() => ({}));
+    if (!startResponse.ok) {
+        throw new Error(typeof started.detail === "string" ? started.detail : "Could not start the " + operation + " download.");
+    }
+    if (!started.job_id) throw new Error("The server did not return a download job ID.");
+
+    const jobUrl = "/api/providers/downloads/jobs/" + encodeURIComponent(started.job_id);
+    while (true) {
+        await new Promise(resolve => setTimeout(resolve, 900));
+        const response = await fetch(jobUrl, { cache: "no-store" });
+        const job = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(typeof job.detail === "string" ? job.detail : "Could not read live account results.");
+        }
+        renderProviderAccountResults(
+            panel,
+            Array.isArray(job.accounts) ? job.accounts : [],
+            started.job_id,
+            resultTitle
+        );
+        status.textContent = resultTitle + " in progress. "
+            + (job.completed_accounts || 0) + " account result(s) received.";
+        if (job.status === "failed") {
+            throw new Error(job.detail || "The provider download failed.");
+        }
+        if (job.status === "completed") break;
+        if (job.status !== "running") {
+            throw new Error("The provider download returned an unknown job status.");
+        }
+    }
+
+    const fileResponse = await fetch(jobUrl + "/file", { cache: "no-store" });
+    if (!fileResponse.ok) {
+        const result = await fileResponse.json().catch(() => ({}));
+        throw new Error(typeof result.detail === "string" ? result.detail : "The completed workbook could not be downloaded.");
+    }
+    const blob = await fileResponse.blob();
+    const disposition = fileResponse.headers.get("Content-Disposition") || "";
+    const filenameMatch = disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
+    const filename = filenameMatch
+        ? decodeURIComponent(filenameMatch[1].replace(/"/g, ""))
+        : provider + "_" + operation + ".xlsx";
+    return new File([blob], filename, {
+        type: blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
 }
 
 async function downloadPurchaseReport(button, mode, status) {
@@ -750,36 +933,18 @@ async function downloadPurchaseReport(button, mode, status) {
     const buttons = [...mode.querySelectorAll('[data-purchase-report-export]:not(:disabled)')];
     buttons.forEach(item => item.disabled = true);
     status.hidden = false;
-    status.textContent = "Downloading " + label + " Purchase Report for " + formatIsoDateForDisplay(fromDate) + " through " + formatIsoDateForDisplay(toDate) + ". Keep Chrome open.";
+    status.textContent = "Starting " + label + " Purchase Report for " + formatIsoDateForDisplay(fromDate) + ".";
     try {
-        const response = await fetch("/api/providers/purchase-report-export/" + provider, {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({ date_from: fromDate, date_to: toDate }),
-            cache: "no-store"
-        });
-        if (!response.ok) {
-            const payload = await response.json().catch(() => ({}));
-            if (response.status === 404) {
-                throw new Error("The portal server is running an older version without the Purchase Report connection. Close the old portal window/terminal, restart this project with run.bat, then refresh this page.");
-            }
-            throw new Error(typeof payload.detail === "string" ? payload.detail : label + " Purchase Report download failed.");
-        }
-        const blob = await response.blob();
-        const disposition = response.headers.get("Content-Disposition") || "";
-        const filenameMatch = disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
-        const filename = filenameMatch ? decodeURIComponent(filenameMatch[1].replace(/"/g, ""))
-            : (provider === "mrobo" ? "MROBO" : "RealRobo") + "_Purchase_Centralized_" + fromDate + "_to_" + toDate + ".xlsx";
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        anchor.download = filename;
-        document.body.append(anchor);
-        anchor.click();
-        anchor.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        status.textContent = label + " Purchase Report downloaded: " + filename + ". Per-account results and errors are in its Summary sheet.";
-        addAudit("Purchase Report Download", label + " · " + formatIsoDateForDisplay(fromDate) + " to " + formatIsoDateForDisplay(toDate));
+        const file = await runProviderDownloadJob(
+            provider,
+            "purchase",
+            { date_from: fromDate, date_to: toDate },
+            mode,
+            status
+        );
+        downloadReport({ name: file.name, blob: file });
+        status.textContent = label + " Purchase Report downloaded: " + file.name + ". Per-account results are shown below.";
+        addAudit("Purchase Report Download", label + " · " + formatIsoDateForDisplay(fromDate));
     } catch (error) {
         status.textContent = error.message;
     } finally {
@@ -852,7 +1017,7 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
 
     let requestStart;
     let requestEnd;
-    if (page === "rbdata") {
+    if (page === "rbdata" && !standalone) {
         const range = getRbDataDateRange(panel);
         if (range.error) {
             status.textContent = range.error;
@@ -881,27 +1046,17 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
     let currentDate = requestStart;
     try {
         while (true) {
-            status.textContent = "Running the " + (isDataExport ? "Export Report" : "Statistics") + " automation for " + label + " (" + (fetchedCount + 1) + "/" + totalDates + ") for " + formatIsoDateForDisplay(currentDate) + ". Keep this page open while it fetches the report.";
-            const response = await fetch((isDataExport ? "/api/providers/export/" : "/api/providers/stat/") + provider, {
-                method: "POST",
-                headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                body: new URLSearchParams({ business_date: currentDate })
-            });
-            if (!response.ok) {
-                const result = await response.json().catch(() => ({}));
-                throw new Error(typeof result.detail === "string" ? result.detail : label + " report fetch failed for " + formatIsoDateForDisplay(currentDate) + ".");
-            }
-
-            const blob = await response.blob();
-            const disposition = response.headers.get("Content-Disposition") || "";
-            const filenameMatch = disposition.match(/filename\*?=(?:UTF-8''|\")?([^;\"]+)/i);
-            const serverFilename = filenameMatch
-                ? decodeURIComponent(filenameMatch[1].replace(/\"/g, "").trim())
-                : label + (isDataExport ? "_Export_Centralized.xlsx" : "_Statistics_Centralized.xlsx");
-            // Keep the backend's authoritative date in the filename. Do not
-            // relabel a workbook with the requested date if its rows disagree.
-            const filename = serverFilename;
-            const file = new File([blob], filename, { type: blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+            status.textContent = "Starting " + (isDataExport ? "Export Report" : "Statistics") + " for "
+                + label + " (" + (fetchedCount + 1) + "/" + totalDates + ") on "
+                + formatIsoDateForDisplay(currentDate) + ".";
+            const file = await runProviderDownloadJob(
+                provider,
+                isDataExport ? "export" : "stat",
+                { business_date: currentDate },
+                panel,
+                status,
+                fetchedCount === 0
+            );
 
             if (standalone) {
                 // Provider workspace downloads do not modify report upload drafts.
@@ -2042,15 +2197,13 @@ let providerWorkspaceBusy = false;
 document.querySelectorAll('[data-provider-operation]').forEach(button => {
     button.addEventListener('click', async () => {
         if (workspaceRole() !== 'employee' || providerWorkspaceBusy) return;
-        const panel = button.closest('.panel');
+        const panel = button.closest('.provider-update-actions, .panel');
         const status = panel.querySelector('[role="status"]');
         const operation = button.dataset.providerOperation;
         if (operation === 'update' && !window.confirm('Run the purchase update for this provider?')) return;
         providerWorkspaceBusy = true;
         try {
-            if (operation === 'export' || operation === 'stat') await exportProviderStatistics(button, operation === 'export' ? 'rbdata' : 'stock', panel, status, true);
-            else if (operation === 'purchase') await downloadPurchaseReport(button, panel, status);
-            else await runProviderPurchaseUpdate(button, panel, status);
+            await runProviderAction(operation, button, panel, status, true);
         } finally { providerWorkspaceBusy = false; }
     });
 });

@@ -11,6 +11,7 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+from provider_progress import save_provider_progress
 
 
 # =========================================================
@@ -795,6 +796,7 @@ def main():
             result = process_account(browser, account)
             results.append(result)
             save_summary(results)
+            save_provider_progress(results)
 
         output = consolidate(results)
         succeeded = sum(row["status"] == "SUCCESS" for row in results)

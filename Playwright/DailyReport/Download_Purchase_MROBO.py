@@ -9,6 +9,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from playwright.sync_api import sync_playwright
+from provider_progress import save_provider_progress
 
 # Capture the portal range before the existing MROBO module loads its .env.
 PORTAL_FROM = os.getenv("RUPEEBIZ_REPORT_DATE_FROM", "").strip()
@@ -211,6 +212,7 @@ def main() -> None:
             for index, account in enumerate(ACCOUNTS, start=1):
                 print(f"ACCOUNT {index}/{len(ACCOUNTS)}: {account['name']}")
                 results.append(save_export(browser, account, temp_dir))
+                save_provider_progress(results)
             output = OUTPUT_DIR / f"MROBO_Purchase_Centralized_{DATE_FROM.isoformat()}_to_{DATE_TO.isoformat()}.xlsx"
             output = centralize(results, output)
     successes = sum(item["status"] == "SUCCESS" for item in results)

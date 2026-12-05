@@ -13,6 +13,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from playwright.sync_api import sync_playwright
+from provider_progress import save_provider_progress
 
 BASE_URL = "https://control.realrobo.in"
 LOGIN_URL = f"{BASE_URL}/auth/login"
@@ -573,6 +574,7 @@ def main() -> None:
             for index, account in enumerate(ACCOUNTS, start=1):
                 print(f"ACCOUNT {index}/{len(ACCOUNTS)}: {account['name']}")
                 results.append(process_account(browser, account, temp_dir))
+                save_provider_progress(results)
             output = OUTPUT_DIR / f"RealRobo_Purchase_Centralized_{DATE_FROM.isoformat()}_to_{DATE_TO.isoformat()}.xlsx"
             output = consolidate(results, output)
     summary_file = save_summary_csv(results)
