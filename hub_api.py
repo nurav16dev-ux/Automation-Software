@@ -1,5 +1,6 @@
 from datetime import date, time as datetime_time
 from pathlib import Path
+import hmac
 import csv
 import shutil
 import subprocess
@@ -18,12 +19,18 @@ from dotenv import load_dotenv
 
 load_dotenv(BASE / ".env")
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.background import BackgroundTask
 
 from hdfc_dashboard import BANK_TODAY_MAX_BYTES, MAX_BYTES, generate_main_report
+from provider_credentials import (
+    delete_provider_account,
+    read_provider_credentials,
+    save_provider_credentials,
+)
 from report_database import (
     create_report_run,
     fail_report_run,
@@ -42,6 +49,7 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="RupeeBiz Central Data Hub", docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+PROVIDER_PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error", "details")
 BANK_LIMIT = 75 * 1024 * 1024
 PURCHASE_REVIEW = "/api/reports/purchase-tracker/daily-review"
 PURCHASE_MONTH = "/api/reports/purchase-tracker/monthly"
@@ -57,6 +65,11 @@ DEFAULT_PLAYWRIGHT_HOME = (
 )
 PLAYWRIGHT_HOME = Path(
     os.environ.get("RUPEEBIZ_PLAYWRIGHT_HOME", str(DEFAULT_PLAYWRIGHT_HOME))
+)
+PROVIDER_ENV_FILE = PLAYWRIGHT_HOME / "DailyReport" / ".env"
+# Keep the admin passcode out of provider subprocess environments.
+PROVIDER_CREDENTIALS_ACCESS_PASSWORD = os.environ.pop(
+    "RUPEEBIZ_PROVIDER_CREDENTIALS_PASSWORD", ""
 )
 DEFAULT_PLAYWRIGHT_PYTHON = (
     PLAYWRIGHT_HOME / "venv" / "Scripts" / "python.exe"
@@ -136,6 +149,20 @@ DEFAULT_FRONTEND = (
 FRONTEND = Path(os.environ.get("RUPEEBIZ_FRONTEND", DEFAULT_FRONTEND))
 
 
+class ProviderCredentialAccountUpdate(BaseModel):
+    account_id: str
+    username: str = ""
+    password: str = ""
+
+
+class ProviderCredentialUpdateRequest(BaseModel):
+    accounts: list[ProviderCredentialAccountUpdate]
+
+
+class ProviderCredentialUnlockRequest(BaseModel):
+    password: str
+
+
 @app.middleware("http")
 async def local_upload_guard(request: Request, call_next):
     if request.method == "POST":
@@ -172,6 +199,102 @@ async def local_upload_guard(request: Request, call_next):
                 detail = "Choose provider files up to 25 MB and bank and previous-day workbooks up to 75 MB each."
             return JSONResponse({"detail": detail}, status_code=413)
     return await call_next(request)
+
+
+def require_provider_credentials_access(password: str | None) -> None:
+    if not PROVIDER_CREDENTIALS_ACCESS_PASSWORD:
+        raise HTTPException(
+            503, "Provider credentials access password is not configured."
+        )
+    if not password or not hmac.compare_digest(
+        password.encode("utf-8"),
+        PROVIDER_CREDENTIALS_ACCESS_PASSWORD.encode("utf-8"),
+    ):
+        raise HTTPException(401, "The provider credentials password is incorrect.")
+
+
+@app.post("/api/settings/provider-credentials/unlock")
+def unlock_provider_credentials(payload: ProviderCredentialUnlockRequest):
+    require_provider_credentials_access(payload.password)
+    return JSONResponse({"unlocked": True}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/settings/provider-credentials")
+def get_provider_credentials(
+    password: str | None = Header(
+        default=None, alias="X-Provider-Credentials-Password"
+    ),
+):
+    require_provider_credentials_access(password)
+    try:
+        credentials = read_provider_credentials(PROVIDER_ENV_FILE)
+    except FileNotFoundError:
+        raise HTTPException(
+            503, "Provider credentials are unavailable. Check the provider .env file."
+        ) from None
+    return JSONResponse(credentials, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/settings/provider-credentials/{provider}")
+def update_provider_credentials(
+    provider: str,
+    payload: ProviderCredentialUpdateRequest,
+    password: str | None = Header(
+        default=None, alias="X-Provider-Credentials-Password"
+    ),
+):
+    require_provider_credentials_access(password)
+    try:
+        save_provider_credentials(
+            PROVIDER_ENV_FILE,
+            provider,
+            [account.model_dump() for account in payload.accounts],
+        )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except FileNotFoundError:
+        raise HTTPException(
+            503, "Provider credentials are unavailable. Check the provider .env file."
+        ) from None
+    except OSError:
+        logger.exception("Could not save provider credentials.")
+        raise HTTPException(
+            500, "Could not save credentials to the provider .env file."
+        ) from None
+
+    return JSONResponse(
+        {"detail": "Credentials saved. Changes apply to the next provider run."},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.delete("/api/settings/provider-credentials/{provider}/{account_id}")
+def remove_provider_account(
+    provider: str,
+    account_id: str,
+    password: str | None = Header(
+        default=None, alias="X-Provider-Credentials-Password"
+    ),
+):
+    require_provider_credentials_access(password)
+    try:
+        delete_provider_account(PROVIDER_ENV_FILE, provider, account_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except FileNotFoundError:
+        raise HTTPException(
+            503, "Provider credentials are unavailable. Check the provider .env file."
+        ) from None
+    except OSError:
+        logger.exception("Could not delete provider account credentials.")
+        raise HTTPException(
+            500, "Could not delete credentials from the provider .env file."
+        ) from None
+
+    return JSONResponse(
+        {"detail": "Account deleted. Changes apply to the next provider run."},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.post("/api/reports/daily-stock")
@@ -652,9 +775,7 @@ def start_provider_download(
     try:
         progress_file.parent.mkdir(parents=True, exist_ok=True)
         with progress_file.open("w", newline="", encoding="utf-8-sig") as file:
-            csv.writer(file).writerow(
-                ["account", "status", "rows", "filename", "error"]
-            )
+            csv.writer(file).writerow(PROVIDER_PROGRESS_FIELDS)
         with _provider_download_jobs_lock:
             _provider_download_jobs[job_id] = {
                 "provider": provider,
@@ -746,8 +867,9 @@ def provider_download_file(job_id: str):
     )
 
 
-def _run_purchase_update_job(job_id: str, job: dict):
+def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
     script_env = os.environ.copy()
+    script_env["RUPEEBIZ_PROGRESS_FILE"] = str(progress_file)
     try:
         result = subprocess.run(
             [str(PLAYWRIGHT_PYTHON), str(job["script"])],
@@ -818,20 +940,33 @@ def start_purchase_update(provider: str):
         )
 
     job_id = uuid.uuid4().hex
-    with _purchase_update_jobs_lock:
-        _purchase_update_jobs[job_id] = {
-            "provider": provider,
-            "label": job["label"],
-            "status": "running",
-            "summary": str(job["summary"]),
-            "output": "",
-            "detail": "",
-        }
-    threading.Thread(
-        target=_run_purchase_update_job,
-        args=(job_id, job),
-        daemon=True,
-    ).start()
+    progress_file = BASE / ".runtime" / "provider-progress" / f"{job_id}.csv"
+    try:
+        progress_file.parent.mkdir(parents=True, exist_ok=True)
+        with progress_file.open("w", newline="", encoding="utf-8-sig") as file:
+            csv.writer(file).writerow(PROVIDER_PROGRESS_FIELDS)
+        with _purchase_update_jobs_lock:
+            _purchase_update_jobs[job_id] = {
+                "provider": provider,
+                "label": job["label"],
+                "status": "running",
+                "summary": str(job["summary"]),
+                "progress_file": progress_file,
+                "output": "",
+                "detail": "",
+            }
+        threading.Thread(
+            target=_run_purchase_update_job,
+            args=(job_id, job, progress_file),
+            daemon=True,
+        ).start()
+    except Exception as exc:
+        with _purchase_update_jobs_lock:
+            _purchase_update_jobs.pop(job_id, None)
+        _purchase_update_lock.release()
+        raise HTTPException(
+            500, f"Could not start the {job['label']} purchase updater: {exc}"
+        ) from exc
     return {"job_id": job_id, "status": "running", "label": job["label"]}
 
 
@@ -841,7 +976,31 @@ def purchase_update_status(job_id: str):
         job = _purchase_update_jobs.get(job_id)
         if job is None:
             raise HTTPException(404, "Purchase update job was not found.")
-        return dict(job)
+        job_status = dict(job)
+
+    progress_file = job_status.pop("progress_file")
+    try:
+        with progress_file.open("r", newline="", encoding="utf-8-sig") as file:
+            reader = csv.DictReader(file)
+            accounts = [
+                {
+                    field: row.get(field, "")
+                    for field in ("account", "status", "details", "error")
+                }
+                for row in reader
+            ]
+    except OSError as exc:
+        raise HTTPException(
+            500, f"Could not read live purchase update results: {exc}"
+        ) from exc
+    except csv.Error as exc:
+        raise HTTPException(
+            500, f"Live purchase update results are invalid: {exc}"
+        ) from exc
+
+    job_status["accounts"] = accounts
+    job_status["completed_accounts"] = len(accounts)
+    return job_status
 
 
 @app.post(PURCHASE_REVIEW)

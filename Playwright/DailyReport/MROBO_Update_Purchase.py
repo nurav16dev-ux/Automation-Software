@@ -27,6 +27,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+from provider_progress import save_provider_progress
 
 # =========================================================
 
@@ -43,7 +44,7 @@ LATITUDE = 19.1579
 LONGITUDE = 72.9935
 LOCATION_ACCURACY = 50
 
-TOTAL_ACCOUNTS = 4
+MAX_ACCOUNT_SLOTS = 30
 
 BASE_FOLDER = Path.home() / "Desktop"
 
@@ -84,27 +85,29 @@ def load_accounts():
 
     accounts = []
 
-    for number in range(1, TOTAL_ACCOUNTS + 1):
+    for number in range(1, MAX_ACCOUNT_SLOTS + 1):
 
         account_id = f"{number:02d}"
 
-        username = os.getenv(
+        username = (os.getenv(
 
             f"MROBOTICS_{account_id}_USERNAME"
 
-        )
+        ) or "").strip()
 
-        password = os.getenv(
+        password = (os.getenv(
 
             f"MROBOTICS_{account_id}_PASSWORD"
 
-        )
+        ) or "").strip()
 
+        if not username and not password:
+            continue
         if not username or not password:
 
             raise RuntimeError(
 
-                f"Missing credentials for Account_{account_id}. "
+                f"Account_{account_id} needs both a username and password. "
 
                 "Check your .env file."
 
@@ -114,12 +117,14 @@ def load_accounts():
 
             "name": f"Account_{account_id}",
 
-            "username": username.strip(),
+            "username": username,
 
-            "password": password.strip()
+            "password": password
 
         })
 
+    if not accounts:
+        raise RuntimeError("No MROBO accounts are configured in the .env file.")
     return accounts
 
 ACCOUNTS = load_accounts()
@@ -1644,14 +1649,24 @@ def main():
         "--start-account",
         type=int,
         default=1,
-        help="Resume from this account number (1-4), for example --start-account 2.",
+        help="Resume from this account number (1-30), for example --start-account 2.",
     )
     args = parser.parse_args()
-    if not 1 <= args.start_account <= len(ACCOUNTS):
-        raise SystemExit(f"--start-account must be between 1 and {len(ACCOUNTS)}.")
+    if not 1 <= args.start_account <= MAX_ACCOUNT_SLOTS:
+        raise SystemExit(
+            f"--start-account must be between 1 and {MAX_ACCOUNT_SLOTS}."
+        )
+    accounts_to_process = [
+        account for account in ACCOUNTS
+        if int(account["name"].rsplit("_", 1)[1]) >= args.start_account
+    ]
+    if not accounts_to_process:
+        raise SystemExit(
+            f"No configured MROBO accounts are at or after Account_{args.start_account:02d}."
+        )
 
     print("\n" + "=" * 65)
-    print("M-ROBOTICS PURCHASE UPDATE - FOUR ACCOUNTS")
+    print("M-ROBOTICS PURCHASE UPDATE")
     print("=" * 65)
     print("Website:", BASE_URL)
     print("Total accounts:", len(ACCOUNTS))
@@ -1672,10 +1687,11 @@ def main():
         context = contexts[0]
         print("Reusing existing Chrome browser context.")
         configure_location(context, "Shared Chrome session")
-        for index, account in enumerate(ACCOUNTS[args.start_account - 1:], start=args.start_account):
-            print(f"\nACCOUNT PROGRESS: {index}/{TOTAL_ACCOUNTS}")
+        for index, account in enumerate(accounts_to_process, start=1):
+            print(f"\nACCOUNT PROGRESS: {index}/{len(accounts_to_process)} - {account['name']}")
             result = process_account(context, account)
             results.append(result)
+            save_provider_progress(results)
             summary_path = save_summary(results)
         successful = sum(item["status"] == "CLICKED" for item in results)
         print("\n" + "=" * 65)

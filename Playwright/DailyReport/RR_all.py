@@ -28,7 +28,7 @@ LATITUDE = 19.1579
 LONGITUDE = 72.9935
 LOCATION_ACCURACY = 50
 
-TOTAL_ACCOUNTS = 15
+MAX_ACCOUNT_SLOTS = 30
 REPORT_NAME = "Statistics"
 
 BASE_FOLDER = Path.home() / "Desktop" / "RealRobo_Reports"
@@ -99,7 +99,7 @@ def load_accounts():
     shared_pin = (os.getenv("MROBOTICS_PASSKEY") or "").strip()
     account_15_pin = (os.getenv("ACCOUNT_15_PASSKEY") or "").strip()
 
-    for number in range(1, TOTAL_ACCOUNTS + 1):
+    for number in range(1, MAX_ACCOUNT_SLOTS + 1):
         account_id = f"{number:02d}"
         username = (os.getenv(f"ACCOUNT_{account_id}_USERNAME") or "").strip()
         password = (os.getenv(f"ACCOUNT_{account_id}_PASSWORD") or "").strip()
@@ -107,9 +107,9 @@ def load_accounts():
             skipped.append(account_id)
             continue
         if not username or not password:
-            print(f"Skipping Account_{account_id}: username or password is missing.")
-            skipped.append(account_id)
-            continue
+            raise RuntimeError(
+                f"Account_{account_id} needs both a username and password."
+            )
 
         account_passkey = account_15_pin if number == 15 else shared_pin
         pin_name = "ACCOUNT_15_PASSKEY" if number == 15 else "MROBOTICS_PASSKEY"
@@ -134,7 +134,7 @@ def load_accounts():
 ACCOUNTS = load_accounts()
 
 print("Total accounts loaded:", len(ACCOUNTS))
-print("PIN configuration: Accounts 01–14 shared, Account 15 separate.")
+print("PIN configuration: Account 15 separate; all other accounts share the PIN.")
 
 
 # =========================================================
@@ -1287,7 +1287,7 @@ def main():
 
     print("\n")
     print("=" * 65)
-    print("REALROBO STATISTICS AUTOMATION - 15 ACCOUNTS")
+    print("REALROBO STATISTICS AUTOMATION")
     print("=" * 65)
 
     print("Report:", REPORT_NAME)
@@ -1296,7 +1296,7 @@ def main():
     print("Download folder:", BASE_FOLDER)
 
     print("PIN allocation:")
-    print("Accounts 01–14: Shared PIN")
+    print("All configured accounts except Account 15 use the shared PIN.")
     print("Account 15: Separate PIN")
 
     results = []

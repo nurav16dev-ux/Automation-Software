@@ -13,6 +13,7 @@ from playwright.sync_api import (
     sync_playwright,
     TimeoutError as PlaywrightTimeoutError
 )
+from provider_progress import save_provider_progress
 
 # =========================================================
 # 1. CONFIGURATION
@@ -27,7 +28,7 @@ LATITUDE = 19.1579
 LONGITUDE = 72.9935
 LOCATION_ACCURACY = 50
 
-TOTAL_ACCOUNTS = 15
+MAX_ACCOUNT_SLOTS = 30
 REPORT_NAME = "Statistics"
 
 BASE_FOLDER = Path.home() / "Desktop"
@@ -96,7 +97,7 @@ def load_accounts():
     shared_pin = (os.getenv("MROBOTICS_PASSKEY") or "").strip()
     account_15_pin = (os.getenv("ACCOUNT_15_PASSKEY") or "").strip()
 
-    for number in range(1, TOTAL_ACCOUNTS + 1):
+    for number in range(1, MAX_ACCOUNT_SLOTS + 1):
         account_id = f"{number:02d}"
         username = (os.getenv(f"ACCOUNT_{account_id}_USERNAME") or "").strip()
         password = (os.getenv(f"ACCOUNT_{account_id}_PASSWORD") or "").strip()
@@ -104,9 +105,9 @@ def load_accounts():
             skipped.append(account_id)
             continue
         if not username or not password:
-            print(f"Skipping Account_{account_id}: username or password is missing.")
-            skipped.append(account_id)
-            continue
+            raise RuntimeError(
+                f"Account_{account_id} needs both a username and password."
+            )
 
         account_passkey = account_15_pin if number == 15 else shared_pin
         pin_name = "ACCOUNT_15_PASSKEY" if number == 15 else "MROBOTICS_PASSKEY"
@@ -131,7 +132,7 @@ def load_accounts():
 ACCOUNTS = load_accounts()
 
 print("Total accounts loaded:", len(ACCOUNTS))
-print("PIN configuration: Accounts 01–14 shared, Account 15 separate.")
+print("PIN configuration: Account 15 separate; all other accounts share the PIN.")
 
 
 # =========================================================
@@ -1327,11 +1328,11 @@ def consolidate_reports(results):
 
 def main():
     print("\n" + "=" * 65)
-    print("REALROBO PURCHASE UPDATE - 15 ACCOUNTS")
+    print("REALROBO PURCHASE UPDATE")
     print("=" * 65)
     print("Total accounts:", len(ACCOUNTS))
     print("Operator order: click Airtel, then Vodafone Idea for each account.")
-    print("PIN allocation: Accounts 01–14 shared PIN; Account 15 separate PIN.")
+    print("PIN allocation: Account 15 separate; all other accounts share the PIN.")
     print("Summary:", SUMMARY_FILE)
 
     results=[]
@@ -1357,6 +1358,7 @@ def main():
                     "error": str(error),
                 }
             results.append(result)
+            save_provider_progress(results)
             save_summary(results)
 
         succeeded=sum(item["status"] == "CLICKED" for item in results)

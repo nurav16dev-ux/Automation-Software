@@ -19,7 +19,7 @@ BASE_URL = "https://control.realrobo.in"
 LOGIN_URL = f"{BASE_URL}/auth/login"
 CHROME_CDP = "http://127.0.0.1:9222"
 LATITUDE, LONGITUDE, LOCATION_ACCURACY = 19.1579, 72.9935, 50
-TOTAL_ACCOUNT_SLOTS = 15
+MAX_ACCOUNT_SLOTS = 30
 DESKTOP = Path.home() / "Desktop"
 OUTPUT_DIR = DESKTOP / "RealRobo_Reports"
 ENV_FILE = Path(__file__).resolve().parent / ".env"
@@ -52,7 +52,7 @@ def load_accounts() -> list[dict[str, str]]:
     skipped = []
     shared_pin = env_value("MROBOTICS_PASSKEY")
     separate_pin = env_value("ACCOUNT_15_PASSKEY")
-    for number in range(1, TOTAL_ACCOUNT_SLOTS + 1):
+    for number in range(1, MAX_ACCOUNT_SLOTS + 1):
         suffix = f"{number:02d}"
         username = env_value(f"ACCOUNT_{suffix}_USERNAME")
         password = env_value(f"ACCOUNT_{suffix}_PASSWORD")

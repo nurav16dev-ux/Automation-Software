@@ -8,6 +8,7 @@
 
 const pages = {
     overview: "Overview",
+    "admin-dashboard": "Admin Dashboard",
     "provider-mrobo": "MROBO",
     "provider-realrobo": "RealROBO",
     history: "Processing History",
@@ -17,10 +18,12 @@ const pages = {
     stock: "Daily Stock Report",
     purchase: "Purchase Tracker",
     sales: "Daily Sales Report",
+    credentials: "Provider Credentials",
     exceptions: "Exception Management",
     approvals: "Approvals",
     audit: "Audit History"
 };
+let providerCredentialsAccessPassword = "";
 
 
 /* ---------- REPORT CONFIGURATION ---------- */
@@ -405,6 +408,14 @@ function navigateTo(page) {
         return;
     }
 
+    if (page !== "credentials") {
+        providerCredentialsAccessPassword = "";
+        const credentialsContainer = document.getElementById("providerCredentialsForms");
+        if (credentialsContainer?.querySelector("[data-provider-credential-form]")) {
+            renderProviderCredentialsUnlockForm();
+        }
+    }
+
     document.querySelectorAll(".page").forEach(section => {
         section.classList.remove("active");
     });
@@ -437,7 +448,14 @@ function navigateTo(page) {
         renderReportPage(page);
     }
 
-    if (page === "files") renderReportLibrary();
+    if (page === "files" || page === "admin-dashboard") renderReportLibrary();
+    if (page === "credentials") {
+        if (providerCredentialsAccessPassword) {
+            loadProviderCredentials();
+        } else {
+            renderProviderCredentialsUnlockForm();
+        }
+    }
 
     window.scrollTo({
         top: 0,
@@ -445,6 +463,403 @@ function navigateTo(page) {
     });
 
     addAudit("Navigation", "Opened " + pages[page]);
+}
+
+
+function setProviderCredentialsStatus(message, state) {
+    const status = document.getElementById("providerCredentialsStatus");
+    status.textContent = message;
+    status.dataset.state = state || "";
+    status.hidden = !message;
+}
+
+
+function renderProviderCredentialsUnlockForm() {
+    const container = document.getElementById("providerCredentialsForms");
+    container.innerHTML = `
+        <form class="panel credential-access-panel" id="providerCredentialsUnlockForm">
+            <div class="credential-access-heading">
+                <span class="credential-access-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                        <rect x="4" y="10" width="16" height="11" rx="2" stroke="currentColor" stroke-width="1.8"></rect>
+                        <path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path>
+                        <circle cx="12" cy="15.5" r="1" fill="currentColor"></circle>
+                    </svg>
+                </span>
+                <div>
+                    <h2>Unlock Provider Credentials</h2>
+                    <p>Enter the page password to manage provider account logins.</p>
+                </div>
+            </div>
+            <label class="form-label" for="providerCredentialsPassword">Page password</label>
+            <input class="form-select" id="providerCredentialsPassword" type="password" autocomplete="off" required>
+            <button class="primary-button full-button" type="submit">Continue</button>
+        </form>
+    `;
+    setProviderCredentialsStatus("", "");
+    container.querySelector("form").addEventListener("submit", event => {
+        event.preventDefault();
+        unlockProviderCredentials(event.currentTarget);
+    });
+}
+
+
+function confirmProviderCredentialDeletion(providerLabel, accountId) {
+    const dialog = document.getElementById("providerCredentialConfirmDialog");
+    dialog.querySelector("[data-credential-confirm-message]").textContent =
+        `Delete ${providerLabel} Account ${accountId}? Its username and password will be cleared. Other account numbers will not change.`;
+
+    return new Promise(resolve => {
+        dialog.addEventListener(
+            "close",
+            () => resolve(dialog.returnValue === "delete"),
+            { once: true }
+        );
+        dialog.querySelector("[data-credential-confirm-cancel]").onclick = () => {
+            dialog.close("cancel");
+        };
+        dialog.querySelector("[data-credential-confirm-delete]").onclick = () => {
+            dialog.close("delete");
+        };
+        dialog.addEventListener(
+            "click",
+            event => {
+                if (event.target === dialog) {
+                    dialog.close("cancel");
+                }
+            },
+            { once: true }
+        );
+        dialog.showModal();
+    });
+}
+
+
+async function unlockProviderCredentials(form) {
+    const passwordInput = form.querySelector("#providerCredentialsPassword");
+    const button = form.querySelector('button[type="submit"]');
+    const password = passwordInput.value;
+    button.disabled = true;
+    setProviderCredentialsStatus("Checking password…", "pending");
+
+    try {
+        const response = await fetch("/api/settings/provider-credentials/unlock", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password })
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            if (response.status === 401) {
+                passwordInput.value = "";
+            }
+            throw new Error(payload.detail || "Could not unlock provider credentials.");
+        }
+
+        providerCredentialsAccessPassword = password;
+        const loaded = await loadProviderCredentials();
+        if (!loaded) {
+            providerCredentialsAccessPassword = "";
+            renderProviderCredentialsUnlockForm();
+            setProviderCredentialsStatus(
+                "The password was accepted, but provider settings could not be loaded.",
+                "error"
+            );
+            return;
+        }
+        setProviderCredentialsStatus("Provider credentials unlocked.", "success");
+    } catch (error) {
+        setProviderCredentialsStatus(
+            error.message || "Could not unlock provider credentials.",
+            "error"
+        );
+    } finally {
+        button.disabled = false;
+    }
+}
+
+
+function renderProviderCredentialRow(provider, account, isSaved) {
+    const accountId = escapeHTML(account.account_id);
+    const isConfigured = Boolean(account.username && account.password_configured);
+    const status = isConfigured ? "Configured" : isSaved ? "Incomplete" : "Not saved";
+    return `
+        <tr data-credential-account="${accountId}" data-credential-saved="${isSaved}">
+            <th scope="row">Account ${accountId}</th>
+            <td><input class="form-select credential-input" type="text" data-credential-username value="${escapeHTML(account.username || "")}" autocomplete="username" aria-label="${escapeHTML(provider.label)} Account ${accountId} username"></td>
+            <td><input class="form-select credential-input" type="password" data-credential-password autocomplete="new-password" placeholder="${account.password_configured ? "Leave blank to keep saved password" : "Enter password"}" aria-label="${escapeHTML(provider.label)} Account ${accountId} new password"></td>
+            <td><span class="credential-state">${status}</span></td>
+            <td><button class="action-button danger credential-delete-button" type="button" data-delete-account="${accountId}" aria-label="Delete ${escapeHTML(provider.label)} Account ${accountId}">Delete</button></td>
+        </tr>
+    `;
+}
+
+
+function updateProviderCredentialCapacity(form) {
+    const accountLimit = Number(form.dataset.accountLimit);
+    const visibleAccounts = form.querySelectorAll("[data-credential-account]").length;
+    const count = form.querySelector("[data-account-count]");
+    const addButton = form.querySelector("[data-add-account]");
+    count.textContent = `${visibleAccounts} / ${accountLimit} account slots`;
+    addButton.disabled = visibleAccounts >= accountLimit;
+}
+
+
+function addProviderCredentialAccount(form) {
+    const accountLimit = Number(form.dataset.accountLimit);
+    const usedIds = new Set(
+        Array.from(form.querySelectorAll("[data-credential-account]"))
+            .map(row => row.dataset.credentialAccount)
+    );
+    let accountId = "";
+    for (let number = 1; number <= accountLimit; number += 1) {
+        const candidate = String(number).padStart(2, "0");
+        if (!usedIds.has(candidate)) {
+            accountId = candidate;
+            break;
+        }
+    }
+
+    if (!accountId) {
+        setProviderCredentialsStatus(
+            `This provider already has the maximum of ${accountLimit} account slots.`,
+            "error"
+        );
+        return;
+    }
+
+    const provider = {
+        label: form.dataset.providerLabel,
+    };
+    const account = {
+        account_id: accountId,
+        username: "",
+        password_configured: false,
+    };
+    const tbody = form.querySelector("tbody");
+    const nextRow = Array.from(tbody.querySelectorAll("[data-credential-account]"))
+        .find(row => Number(row.dataset.credentialAccount) > Number(accountId));
+    if (nextRow) {
+        nextRow.insertAdjacentHTML(
+            "beforebegin",
+            renderProviderCredentialRow(provider, account, false)
+        );
+    } else {
+        tbody.insertAdjacentHTML(
+            "beforeend",
+            renderProviderCredentialRow(provider, account, false)
+        );
+    }
+    updateProviderCredentialCapacity(form);
+    form.querySelector(
+        `[data-credential-account="${accountId}"] [data-credential-username]`
+    ).focus();
+}
+
+
+async function deleteProviderCredentialAccount(form, row, button) {
+    const accountId = row.dataset.credentialAccount;
+    if (row.dataset.credentialSaved !== "true") {
+        row.remove();
+        updateProviderCredentialCapacity(form);
+        return;
+    }
+
+    const provider = form.dataset.providerCredentialForm;
+    const providerLabel = form.dataset.providerLabel;
+    if (!await confirmProviderCredentialDeletion(providerLabel, accountId)) {
+        return;
+    }
+
+    button.disabled = true;
+    setProviderCredentialsStatus(`Deleting ${providerLabel} Account ${accountId}…`, "pending");
+    try {
+        const response = await fetch(
+            `/api/settings/provider-credentials/${encodeURIComponent(provider)}/${encodeURIComponent(accountId)}`,
+            {
+                method: "DELETE",
+                headers: {
+                    "X-Provider-Credentials-Password": providerCredentialsAccessPassword,
+                },
+            }
+        );
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            if (response.status === 401) {
+                providerCredentialsAccessPassword = "";
+                renderProviderCredentialsUnlockForm();
+            }
+            throw new Error(payload.detail || "Could not delete provider account.");
+        }
+
+        row.remove();
+        updateProviderCredentialCapacity(form);
+        setProviderCredentialsStatus(
+            payload.detail || "Account deleted. Changes apply to the next provider run.",
+            "success"
+        );
+    } catch (error) {
+        setProviderCredentialsStatus(
+            error.message || "Could not delete provider account.",
+            "error"
+        );
+    } finally {
+        button.disabled = false;
+    }
+}
+
+
+function renderProviderCredentialForms(providers) {
+    const container = document.getElementById("providerCredentialsForms");
+    container.innerHTML = providers.map(provider => `
+        <form class="panel provider-credential-form" data-provider-credential-form="${escapeHTML(provider.id)}" data-provider-label="${escapeHTML(provider.label)}" data-account-limit="${provider.accounts.length}">
+            <div class="panel-heading">
+                <div>
+                    <h2>${escapeHTML(provider.label)}</h2>
+                    <p>Delete clears only that account’s login details. Account numbers are not shifted.</p>
+                </div>
+            </div>
+            <div class="credential-account-actions">
+                <button class="secondary-button" type="button" data-add-account>Add account</button>
+                <span class="credential-state" data-account-count></span>
+            </div>
+            <div class="table-responsive">
+                <table>
+                    <thead>
+                        <tr><th>ACCOUNT</th><th>USERNAME</th><th>PASSWORD</th><th>STATUS</th><th>ACTION</th></tr>
+                    </thead>
+                    <tbody>
+                        ${provider.accounts
+                            .filter(account => account.username || account.password_configured)
+                            .map(account => renderProviderCredentialRow(provider, account, true))
+                            .join("")}
+                    </tbody>
+                </table>
+            </div>
+            <button class="primary-button full-button" type="submit">Save ${escapeHTML(provider.label)} credentials</button>
+        </form>
+    `).join("");
+
+    container.querySelectorAll("[data-provider-credential-form]").forEach(form => {
+        updateProviderCredentialCapacity(form);
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+            saveProviderCredentialForm(form);
+        });
+        form.addEventListener("click", event => {
+            const target = event.target instanceof Element ? event.target : null;
+            const addButton = target?.closest("[data-add-account]");
+            if (addButton) {
+                addProviderCredentialAccount(form);
+                return;
+            }
+
+            const deleteButton = target?.closest("[data-delete-account]");
+            if (deleteButton) {
+                const row = deleteButton.closest("[data-credential-account]");
+                deleteProviderCredentialAccount(form, row, deleteButton);
+            }
+        });
+    });
+}
+
+
+async function loadProviderCredentials() {
+    const container = document.getElementById("providerCredentialsForms");
+    if (!providerCredentialsAccessPassword) {
+        renderProviderCredentialsUnlockForm();
+        return false;
+    }
+    setProviderCredentialsStatus("", "");
+    container.innerHTML = '<div class="panel">Loading provider settings…</div>';
+
+    try {
+        const response = await fetch("/api/settings/provider-credentials", {
+            cache: "no-store",
+            headers: {
+                "X-Provider-Credentials-Password": providerCredentialsAccessPassword
+            }
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            if (response.status === 401) {
+                providerCredentialsAccessPassword = "";
+                renderProviderCredentialsUnlockForm();
+            }
+            throw new Error(payload.detail || "Could not load provider credentials.");
+        }
+        if (!Array.isArray(payload.providers) || !payload.providers.length) {
+            throw new Error("The Hub returned no provider credential settings.");
+        }
+        renderProviderCredentialForms(payload.providers);
+        return true;
+    } catch (error) {
+        container.innerHTML = "";
+        setProviderCredentialsStatus(
+            location.protocol === "file:"
+                ? "Open the Hub at http://127.0.0.1:8770 to load provider settings."
+                : error.message || "Could not load provider credentials.",
+            "error"
+        );
+        return false;
+    }
+}
+
+
+async function saveProviderCredentialForm(form) {
+    const provider = form.dataset.providerCredentialForm;
+    const button = form.querySelector('button[type="submit"]');
+    const accounts = Array.from(form.querySelectorAll("[data-credential-account]"))
+        .map(row => ({
+            account_id: row.dataset.credentialAccount,
+            username: row.querySelector("[data-credential-username]").value,
+            password: row.querySelector("[data-credential-password]").value
+        }))
+        .filter(account => account.username.trim() || account.password);
+
+    if (!accounts.length) {
+        setProviderCredentialsStatus("Enter a username or password change before saving.", "error");
+        return;
+    }
+
+    button.disabled = true;
+    setProviderCredentialsStatus("Saving provider credentials…", "pending");
+    try {
+        const response = await fetch(
+            "/api/settings/provider-credentials/" + encodeURIComponent(provider),
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-Provider-Credentials-Password": providerCredentialsAccessPassword
+                },
+                body: JSON.stringify({ accounts })
+            }
+        );
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            if (response.status === 401) {
+                providerCredentialsAccessPassword = "";
+                renderProviderCredentialsUnlockForm();
+            }
+            throw new Error(payload.detail || "Could not save provider credentials.");
+        }
+
+        const refreshed = await loadProviderCredentials();
+        setProviderCredentialsStatus(
+            refreshed
+                ? "Credentials saved. Changes apply to the next provider run."
+                : "Credentials were saved, but the settings could not be reloaded.",
+            refreshed ? "success" : "error"
+        );
+    } catch (error) {
+        setProviderCredentialsStatus(
+            error.message || "Could not save provider credentials.",
+            "error"
+        );
+    } finally {
+        button.disabled = false;
+    }
 }
 
 
@@ -748,8 +1163,26 @@ function getRbDataDateRange(panel) {
 
 const providerAccountResultsByPanel = new WeakMap();
 
+const providerDownloadResultColumns = [
+    { label: "Account", field: "account" },
+    { label: "Status", field: "status" },
+    { label: "Rows", field: "rows" },
+    { label: "File", field: "filename" },
+    { label: "Error", field: "error" }
+];
+
+const providerUpdateResultColumns = [
+    { label: "Account", field: "account" },
+    { label: "Status", field: "status" },
+    { label: "Operators", field: "details" },
+    { label: "Error", field: "error" }
+];
+
 function getProviderAccountResultsTarget(panel) {
-    return panel.closest(".provider-operations") || panel;
+    const providerPage = panel.closest(".provider-page");
+    return providerPage?.querySelector(".provider-operations")
+        || panel.closest(".provider-operations")
+        || panel;
 }
 
 function clearProviderAccountResults(panel) {
@@ -758,9 +1191,15 @@ function clearProviderAccountResults(panel) {
     resultsTarget.querySelector("[data-provider-account-results]")?.remove();
 }
 
-function renderProviderAccountResults(panel, accounts, jobId = null, title = "Account results") {
+function renderProviderAccountResults(
+    panel,
+    accounts,
+    jobId = null,
+    title = "Account results",
+    columns = providerDownloadResultColumns
+) {
     const resultsTarget = getProviderAccountResultsTarget(panel);
-    const operationsGrid = panel.closest(".provider-operations");
+    const isWideResultsTarget = resultsTarget !== panel;
     let accountResults = providerAccountResultsByPanel.get(resultsTarget);
     if (!accountResults) {
         accountResults = new Map();
@@ -778,7 +1217,7 @@ function renderProviderAccountResults(panel, accounts, jobId = null, title = "Ac
     if (!container) {
         container = document.createElement("section");
         container.className = "provider-account-results";
-        if (operationsGrid) container.classList.add("provider-account-results-wide");
+        if (isWideResultsTarget) container.classList.add("provider-account-results-wide");
         container.dataset.providerAccountResults = "";
         container.setAttribute("aria-live", "polite");
         resultsTarget.append(container);
@@ -816,21 +1255,22 @@ function renderProviderAccountResults(panel, accounts, jobId = null, title = "Ac
     tableWrap.className = "provider-account-results-table-wrap";
     const table = document.createElement("table");
     table.className = "provider-account-results-table";
+    table.dataset.columnCount = String(columns.length);
     const header = document.createElement("thead");
     const headerRow = document.createElement("tr");
-    for (const label of ["Account", "Status", "Rows", "File", "Error"]) {
+    for (const column of columns) {
         const cell = document.createElement("th");
         cell.scope = "col";
-        cell.textContent = label;
+        cell.textContent = column.label;
         headerRow.append(cell);
     }
     header.append(headerRow);
     const body = document.createElement("tbody");
     for (const account of savedAccounts) {
         const row = document.createElement("tr");
-        for (const field of ["account", "status", "rows", "filename", "error"]) {
+        for (const column of columns) {
             const cell = document.createElement("td");
-            const value = account[field];
+            const value = account[column.field];
             cell.textContent = value === undefined || value === null || value === ""
                 ? "—"
                 : String(value);
@@ -964,7 +1404,16 @@ async function runProviderPurchaseUpdate(button, panel, status) {
 
     const actionButtons = [...panel.querySelectorAll(".provider-actions button")];
     actionButtons.forEach(item => item.disabled = true);
-    status.textContent = "Starting " + label + " purchase update. The script will click Airtel and Vodafone for each account; keep Chrome open and visible.";
+    const resultTitle = label + " Purchase Update";
+    clearProviderAccountResults(panel);
+    renderProviderAccountResults(
+        panel,
+        [],
+        null,
+        resultTitle,
+        providerUpdateResultColumns
+    );
+    status.textContent = "Starting " + resultTitle + ". Keep Chrome open and visible.";
     try {
         const startResponse = await fetch("/api/providers/purchase-update/" + provider, {
             method: "POST",
@@ -987,12 +1436,22 @@ async function runProviderPurchaseUpdate(button, panel, status) {
             if (!pollResponse.ok) {
                 throw new Error(typeof job.detail === "string" ? job.detail : "Could not read the purchase update status.");
             }
+            renderProviderAccountResults(
+                panel,
+                Array.isArray(job.accounts) ? job.accounts : [],
+                jobId,
+                resultTitle,
+                providerUpdateResultColumns
+            );
             if (job.status === "running") {
-                status.textContent = label + " purchase updater is working through the accounts. Keep this page and Chrome open.";
+                const completedAccounts = job.completed_accounts || 0;
+                const summaryLabel = completedAccounts === 1 ? "account summary" : "account summaries";
+                status.textContent = resultTitle + " is working through the accounts. "
+                    + completedAccounts + " " + summaryLabel + " received.";
                 continue;
             }
             if (job.status === "completed") {
-                status.textContent = label + " updater finished. Summary report: " + job.summary + ". Review its account and click errors there.";
+                status.textContent = resultTitle + " finished. Per-account results are shown below.";
                 addAudit("Provider Purchase Update", label + " · summary: " + job.summary);
                 break;
             }
@@ -1754,8 +2213,8 @@ function showWorkspace(restoreFocus = true) {
         navigateTo("overview");
         employeeWorkspace.querySelector(".nav-item.active")?.focus();
     } else if (role === "admin") {
-        adminWorkspace.querySelector("h1").focus();
-        renderReportLibrary();
+        navigateTo("admin-dashboard");
+        adminWorkspace.querySelector("#page-admin-dashboard h1").focus();
     } else if (restoreFocus) {
         accessLanding.querySelector(".access-choice").focus();
     }

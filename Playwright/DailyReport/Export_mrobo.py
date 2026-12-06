@@ -42,7 +42,7 @@ LATITUDE = 19.1579
 LONGITUDE = 72.9935
 LOCATION_ACCURACY = 50
 
-TOTAL_ACCOUNTS = 4
+MAX_ACCOUNT_SLOTS = 30
 
 BASE_FOLDER = Path.home() / "Desktop" / "MRobotics_Reports"
 
@@ -81,27 +81,29 @@ def load_accounts():
 
     accounts = []
 
-    for number in range(1, TOTAL_ACCOUNTS + 1):
+    for number in range(1, MAX_ACCOUNT_SLOTS + 1):
 
         account_id = f"{number:02d}"
 
-        username = os.getenv(
+        username = (os.getenv(
 
             f"MROBOTICS_{account_id}_USERNAME"
 
-        )
+        ) or "").strip()
 
-        password = os.getenv(
+        password = (os.getenv(
 
             f"MROBOTICS_{account_id}_PASSWORD"
 
-        )
+        ) or "").strip()
 
+        if not username and not password:
+            continue
         if not username or not password:
 
             raise RuntimeError(
 
-                f"Missing credentials for Account_{account_id}. "
+                f"Account_{account_id} needs both a username and password. "
 
                 "Check your .env file."
 
@@ -111,12 +113,14 @@ def load_accounts():
 
             "name": f"Account_{account_id}",
 
-            "username": username.strip(),
+            "username": username,
 
-            "password": password.strip()
+            "password": password
 
         })
 
+    if not accounts:
+        raise RuntimeError("No MROBO accounts are configured in the .env file.")
     return accounts
 
 ACCOUNTS = load_accounts()
@@ -1796,7 +1800,7 @@ def main():
 
                 f"\nACCOUNT PROGRESS: "
 
-                f"{index}/{TOTAL_ACCOUNTS}"
+                f"{index}/{len(ACCOUNTS)}"
 
             )
 

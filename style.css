@@ -2415,6 +2415,198 @@ td {
 }
 
 
+.provider-credentials-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
+    gap: 18px;
+    align-items: start;
+}
+
+.provider-credential-form {
+    min-width: 0;
+}
+
+.credential-access-panel {
+    grid-column: 1 / -1;
+    width: min(100%, 460px);
+    margin-inline: auto;
+}
+
+.credential-access-heading {
+    display: flex;
+    align-items: flex-start;
+    gap: 13px;
+    margin-bottom: 20px;
+}
+
+.credential-access-icon {
+    display: grid;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    border-radius: 12px;
+    background: var(--accent-light);
+    color: var(--accent);
+}
+
+.credential-access-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+.credential-access-panel h2 {
+    font-size: 18px;
+    margin: 0 0 5px;
+}
+
+.credential-access-panel p {
+    color: var(--muted);
+    margin: 0;
+}
+
+.credential-confirm-dialog {
+    width: min(92vw, 440px);
+    margin: auto;
+    padding: 26px;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 24px 70px #0005;
+}
+
+.credential-confirm-dialog::backdrop {
+    background: #070d18b8;
+    backdrop-filter: blur(3px);
+}
+
+.credential-confirm-icon {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    margin-bottom: 16px;
+    place-items: center;
+    border-radius: 14px;
+    background: var(--red-light);
+    color: var(--red);
+    font-size: 23px;
+    font-weight: 800;
+}
+
+.credential-confirm-dialog h2 {
+    margin: 0 0 8px;
+    font-size: 19px;
+}
+
+.credential-confirm-dialog p {
+    margin: 0;
+    color: var(--muted);
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+}
+
+.credential-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 24px;
+}
+
+.credential-confirm-actions button {
+    min-width: 104px;
+    cursor: pointer;
+}
+
+.credential-confirm-delete {
+    padding: 10px 16px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: var(--red-light);
+    color: var(--red);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.credential-confirm-delete:hover {
+    filter: brightness(.94);
+}
+
+.credential-confirm-dialog button:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 3px;
+}
+
+.provider-credential-form .panel-heading {
+    margin-bottom: 14px;
+}
+
+.provider-credential-form .panel-heading h2 {
+    font-size: 17px;
+}
+
+.provider-credential-form .table-responsive {
+    overflow-x: auto;
+}
+
+.credential-account-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.provider-credential-form table {
+    min-width: 720px;
+}
+
+.credential-input {
+    min-width: 150px;
+    padding: 9px;
+}
+
+.credential-delete-button {
+    padding: 8px 10px;
+    white-space: nowrap;
+}
+
+.credential-state {
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.credential-settings-note,
+.credential-settings-status {
+    padding: 13px 15px;
+    border-radius: 9px;
+    margin-bottom: 18px;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.credential-settings-note {
+    color: var(--muted);
+    background: var(--surface2);
+}
+
+.credential-settings-status[data-state="success"] {
+    color: var(--green);
+    background: var(--green-light);
+}
+
+.credential-settings-status[data-state="error"] {
+    color: var(--red);
+    background: var(--red-light);
+}
+
+.credential-settings-status[data-state="pending"] {
+    color: var(--muted);
+    background: var(--surface2);
+}
+
+
 
 
 
@@ -3999,6 +4191,10 @@ body.cyberpunk .stat-card {border-top:2px solid #00e5ff;} body.cyberpunk .stat-c
 .provider-account-results-table th:nth-child(3) {width:8%;}
 .provider-account-results-table th:nth-child(4) {width:28%;}
 .provider-account-results-table th:nth-child(5) {width:33%;}
+.provider-account-results-table[data-column-count="4"] th:nth-child(1) {width:18%;}
+.provider-account-results-table[data-column-count="4"] th:nth-child(2) {width:15%;}
+.provider-account-results-table[data-column-count="4"] th:nth-child(3) {width:37%;}
+.provider-account-results-table[data-column-count="4"] th:nth-child(4) {width:30%;}
 .provider-account-results-table tbody tr:last-child td {border-bottom:0;}
 @media(max-width:900px){.provider-operations{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:600px){.provider-grid{grid-template-columns:1fr;}.provider-card{min-height:160px;}}

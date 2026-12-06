@@ -49,9 +49,34 @@
         <button type="button" class="workspace-switch" data-role-route="">Switch workspace</button>
     </header>
     <div class="admin-content">
-        <h1 tabindex="-1">Admin report library</h1>
-        <p>View and download reports published by employees.</p>
-        <div class="report-library" id="adminLibrary" aria-live="polite"></div>
+        <section class="page active" id="page-admin-dashboard">
+            <div class="page-heading">
+                <div>
+                    <h1 tabindex="-1">Admin report library</h1>
+                    <p>View and download reports published by employees.</p>
+                </div>
+                <button type="button" class="primary-button" data-page="credentials">Provider Credentials</button>
+            </div>
+            <div class="report-library" id="adminLibrary" aria-live="polite"></div>
+        </section>
+        <section class="page" id="page-credentials">
+            <div class="page-heading">
+                <div>
+                    <h1>Provider Credentials</h1>
+                    <p>Edit the usernames and passwords used for MROBO and RealROBO reports.</p>
+                </div>
+                <button type="button" class="secondary-button" data-page="admin-dashboard">← Admin Dashboard</button>
+            </div>
+            <p class="credential-settings-note">
+                Changes are saved to the local provider .env file and apply to the next provider run.
+                Passwords are never displayed here; leave a password blank to keep it unchanged.
+                Add up to 30 accounts per provider. Deleting an account clears its username and password without renumbering other accounts. Provider PIN/passkey settings are not changed here.
+            </p>
+            <p class="credential-settings-status" id="providerCredentialsStatus" role="status" aria-live="polite" hidden></p>
+            <div class="provider-credentials-grid" id="providerCredentialsForms">
+                <div class="panel">Enter the page password to access provider settings.</div>
+            </div>
+        </section>
     </div>
 </main>
 
@@ -85,7 +110,6 @@
                 <span class="nav-icon" aria-hidden="true">▤</span>
                 <span>Generated Reports</span>
             </button>
-
         </nav>
 
         <div class="sidebar-label">REPORTS</div>
@@ -612,6 +636,15 @@
 
 <!-- TOAST -->
 <div class="toast" id="toast"></div>
+<dialog class="credential-confirm-dialog" id="providerCredentialConfirmDialog" aria-labelledby="providerCredentialConfirmTitle" aria-describedby="providerCredentialConfirmMessage">
+    <div class="credential-confirm-icon" aria-hidden="true">!</div>
+    <h2 id="providerCredentialConfirmTitle">Delete this account?</h2>
+    <p id="providerCredentialConfirmMessage" data-credential-confirm-message></p>
+    <div class="credential-confirm-actions">
+        <button class="secondary-button" type="button" data-credential-confirm-cancel autofocus>Cancel</button>
+        <button class="credential-confirm-delete" type="button" data-credential-confirm-delete>Delete account</button>
+    </div>
+</dialog>
 <dialog class="report-dialog" id="reportPreview" aria-labelledby="previewName">
     <div class="report-dialog-header">
         <h2 id="previewName"></h2>

@@ -17,7 +17,7 @@ OUTPUT_FILE = (
     BASE_FOLDER / "RealRobo_Statistics_Centralized.xlsx"
 )
 
-TOTAL_ACCOUNTS = 15
+MAX_ACCOUNT_SLOTS = 30
 
 
 # =========================================================
@@ -34,7 +34,7 @@ def consolidate_reports():
     all_rows = []
     account_counts = []
 
-    for number in range(1, TOTAL_ACCOUNTS + 1):
+    for number in range(1, MAX_ACCOUNT_SLOTS + 1):
 
         account_name = f"Account_{number:02d}"
 
@@ -227,7 +227,7 @@ def consolidate_reports():
             f"{account_name} => {status} | Rows: {count}"
         )
 
-    print("\nTotal accounts:", TOTAL_ACCOUNTS)
+    print("\nAccount slots checked:", MAX_ACCOUNT_SLOTS)
     print("Total consolidated records:", len(all_rows))
     print("Excel file:", OUTPUT_FILE)
 

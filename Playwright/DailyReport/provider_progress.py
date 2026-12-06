@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 
 
-PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error")
+PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error", "details")
 
 
 def save_provider_progress(results):
@@ -22,12 +22,21 @@ def save_provider_progress(results):
             or result.get("downloaded_file")
             or (Path(file_path).name if file_path else "")
         )
+        if "operators_completed" in result:
+            details = "Completed: " + (result.get("operators_completed") or "None")
+        elif "operators_attempted" in result or "operators_clicked" in result:
+            attempted = result.get("operators_attempted") or "None"
+            clicked = result.get("operators_clicked") or "None"
+            details = f"Attempted: {attempted}; Clicked: {clicked}"
+        else:
+            details = result.get("details", "")
         records.append({
             "account": result.get("account", ""),
             "status": result.get("status", ""),
             "rows": result.get("rows", ""),
             "filename": filename,
             "error": result.get("error", ""),
+            "details": details,
         })
 
     temporary_path = None
