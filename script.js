@@ -865,6 +865,13 @@ async function saveProviderCredentialForm(form) {
 
 /* ---------- NAVIGATION BUTTONS ---------- */
 
+document.querySelectorAll("[data-refresh-page]").forEach(control => {
+    control.addEventListener("click", event => {
+        event.preventDefault();
+        window.location.reload();
+    });
+});
+
 document.querySelectorAll("[data-page]").forEach(button => {
 
     button.addEventListener("click", () => {

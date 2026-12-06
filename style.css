@@ -3580,6 +3580,24 @@ body.dark .access-landing {
 
 .access-header .theme-switch { margin-left: auto; }
 
+.access-brand {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.access-brand:focus-visible {
+    outline: 2px solid #60a5fa;
+    outline-offset: 5px;
+    border-radius: 6px;
+}
 
 
 .access-landing .access-header {
