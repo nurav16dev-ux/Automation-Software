@@ -2516,6 +2516,7 @@ td {
 .credential-confirm-actions button {
     min-width: 104px;
     cursor: pointer;
+
 }
 
 .credential-confirm-delete {
@@ -2605,6 +2606,9 @@ td {
     color: var(--muted);
     background: var(--surface2);
 }
+
+
+
 
 
 
