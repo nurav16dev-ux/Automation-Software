@@ -38,6 +38,14 @@ try:
 except ImportError:  # pragma: no cover - allows importing from tests
     def save_provider_progress(results):
         return None
+try:
+    from chrome_window import minimize_window, show_window
+except ImportError:  # pragma: no cover - allows importing from tests
+    def minimize_window(page):
+        return None
+
+    def show_window(page):
+        return None
 
 
 # =========================================================
@@ -57,6 +65,24 @@ PORTALS = {
         "env_prefix": "A2Z",
         "folder": "A2Z_Reports",
         "output_prefix": "A2Z_Transaction_History_",
+    },
+    "friends": {
+        # friendsrechrage.in (spelt that way): same portal software as Kohinoor
+        # (Mobile Number + Password, Transaction History Details, date, Search, Export).
+        "label": "Friends Recharge",
+        "base_url": "https://www.friendsrechrage.in",
+        "env_prefix": "FRIENDS",
+        "folder": "FriendsRecharge_Reports",
+        "output_prefix": "FriendsRecharge_Transaction_History_",
+    },
+    "ytcpay": {
+        # ytcpay.co.in: same portal software as Kohinoor (Mobile Number + Password,
+        # Transaction History Details at /Common/ActivePurchasesLedger_old, Search, Export).
+        "label": "YTCPay",
+        "base_url": "https://www.ytcpay.co.in",
+        "env_prefix": "YTCPAY",
+        "folder": "YTCPay_Reports",
+        "output_prefix": "YTCPay_Transaction_History_",
     },
     "digitalbiz": {
         # Same portal software as Kohinoor: Transaction History Details, date, Search, Export.
@@ -102,6 +128,36 @@ PORTALS = {
         "kind": "rpee",
         "max_slots": 2,
     },
+    "yepe": {
+        # Same portal software as rechargepee.co.in (Live Recharge Report).
+        "label": "YePe",
+        "base_url": "https://www.ye-pe.in",
+        "env_prefix": "YEPE",
+        "folder": "YePe_Reports",
+        "output_prefix": "YePe_Recharge_Report_",
+        "kind": "rpee",
+        "max_slots": 1,
+    },
+    "goyalpay": {
+        # Same portal software as rechargepee.co.in (Live Recharge Report).
+        "label": "GoyalPay",
+        "base_url": "https://www.goyalpay.com",
+        "env_prefix": "GOYALPAY",
+        "folder": "GoyalPay_Reports",
+        "output_prefix": "GoyalPay_Recharge_Report_",
+        "kind": "rpee",
+        "max_slots": 1,
+    },
+    "allinone": {
+        # Same portal software as rechargepee.co.in (Live Recharge Report).
+        "label": "All In One Payment",
+        "base_url": "https://www.allinonepaymentsolution.com",
+        "env_prefix": "ALLINONE",
+        "folder": "AllInOne_Reports",
+        "output_prefix": "AllInOne_Recharge_Report_",
+        "kind": "rpee",
+        "max_slots": 1,
+    },
     "allbills": {
         "label": "AllBills",
         "base_url": "https://allbills.in",
@@ -142,6 +198,30 @@ PORTALS = {
         "env_prefix": "MRECHARGE",
         "folder": "MRecharge_Reports",
         "output_prefix": "MRecharge_Recharge_Report_",
+        "kind": "rr_report",
+        "max_slots": 1,
+        "shared_session": True,
+    },
+    "ambika": {
+        # Same portal software as rrrecharge.org / Marvalpay; advert pop-up on the
+        # login page and Security warning after login are closed with X only.
+        "label": "Ambika",
+        "base_url": "https://ambikamultiservices.com",
+        "env_prefix": "AMBIKA",
+        "folder": "Ambika_Reports",
+        "output_prefix": "Ambika_Recharge_Report_",
+        "kind": "rr_report",
+        "max_slots": 1,
+        "shared_session": True,
+    },
+    "brother": {
+        # brothersgroup.live: same portal software as rrrecharge.org / Marvalpay
+        # (ApplicationUser login, User Report > Recharge Report, Top, dates, Search, Excel).
+        "label": "Brother Group",
+        "base_url": "https://brothersgroup.live",
+        "env_prefix": "BROTHER",
+        "folder": "BrotherGroup_Reports",
+        "output_prefix": "BrotherGroup_Recharge_Report_",
         "kind": "rr_report",
         "max_slots": 1,
         "shared_session": True,
@@ -887,6 +967,9 @@ def login_rr(page, account):
         page.wait_for_timeout(1500)
         dismiss_popups(page)
         return
+    # Some portals (e.g. Ambika) show an advert pop-up over the login form: close it (X only).
+    page.wait_for_timeout(1000)
+    dismiss_popups(page)
     login_type = page.locator("#ddlLType")
     if login_type.count():
         login_type.select_option(label="ApplicationUser")
@@ -1101,6 +1184,7 @@ def login_rex(page, account):
             break
         if page.locator("#txtOTP:visible").count():
             if not told:
+                show_window(page)  # the OTP must be typed by you, so bring Chrome up
                 print(f"{LABEL} sent a login OTP for {account['name']} to that ID's email. Type it in the Chrome window and "
                       f"click Verify; the bot waits up to {REX_OTP_WAIT_SECONDS // 60} minutes.")
                 told = True
@@ -1121,9 +1205,34 @@ def login_rex(page, account):
     dismiss_popups(page)
 
 
+def chrome_extension_names(page):
+    """Names of the extensions running in the bot's Chrome (for 'blocked by client')."""
+    names = set()
+    try:
+        session = page.context.browser.new_browser_cdp_session()
+        for target in session.send("Target.getTargets").get("targetInfos", []):
+            url = target.get("url") or ""
+            if url.startswith("chrome-extension://"):
+                names.add((target.get("title") or url.split("/")[2]).strip())
+        session.detach()
+    except Exception as error:
+        names.add(f"(could not list extensions: {error})")
+    return sorted(names)
+
+
 def login_rpay(page, account):
     """rechargepayapi.in: Username / Password, SIGNIN."""
-    page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+    try:
+        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+    except Exception as error:
+        if "ERR_BLOCKED_BY_CLIENT" not in str(error):
+            raise
+        extensions = chrome_extension_names(page)
+        print("Extensions running in the bot's Chrome:", ", ".join(extensions) or "none found")
+        raise RuntimeError(
+            f"The bot's Chrome window (opened by run.bat) blocked {LABEL}. This is usually an extension "
+            "or a Chrome policy in that window, not the site. Extensions seen: "
+            + (", ".join(extensions) or "none") + ". Allow rechargepayapi.in there (or turn the blocker off) and run again.")
     page.wait_for_timeout(2000)
     if page.locator("#txtUsername").count() == 0 and re.search(r"Report", body_text(page)):
         print(f"Already signed in to {LABEL}; reusing the session.")
@@ -2290,6 +2399,54 @@ def open_report_and_search(page, account_name, date_from, date_to):
         raise RuntimeError(f"Portal shows {shown[0]} to {shown[1]} after Search, not {from_text} to {to_text}.")
 
 
+# The Download button submits the filter form (chkExport=Yes) and the server
+# answers with the file. Sending that same form from inside the page keeps the
+# tab open (letting the tab itself navigate to the file closed it).
+RPEE_FORM_FETCH_JS = r"""
+async () => {
+  const button = document.querySelector('.btnDownloadSearchTransactions');
+  const form = (button && button.closest('form')) || document.querySelector('#frmRechargeReport');
+  if (!form) return {error: 'form not found'};
+  const data = new URLSearchParams(new FormData(form));
+  if (!data.has('chkExport')) data.set('chkExport', 'Yes');
+  const r = await fetch(form.action, {method: 'POST', body: data, credentials: 'include'});
+  const buf = new Uint8Array(await r.arrayBuffer());
+  let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return {status: r.status, url: r.url, type: r.headers.get('content-type') || '',
+          disposition: r.headers.get('content-disposition') || '', b64: btoa(bin),
+          from: data.get('txtFromDate'), to: data.get('txtToDate')};
+}
+"""
+
+
+def rpee_export(page, account_name, folder):
+    import base64
+    result = page.evaluate(RPEE_FORM_FETCH_JS)
+    if result.get("error"):
+        save_debug(page, account_name, "download_form_not_found")
+        raise RuntimeError("The Download form was not found on Recharge Report.")
+    print(f"Downloading (same form as the Download button, dates {result.get('from')} to {result.get('to')}).")
+    body = base64.b64decode(result["b64"])
+    snippet = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body[:6000].decode("utf-8", "ignore"))).strip()[:200]
+    if on_login_page(page) or "/login" in result["url"].lower():
+        raise RuntimeError(f"{LABEL} session expired before the download.")
+    if result["status"] != 200 or not body:
+        save_debug(page, account_name, "download_failed")
+        raise RuntimeError(f"{LABEL} download failed (HTTP {result['status']}): {snippet}")
+    kind = result["type"].lower()
+    if ("html" in kind or "json" in kind) and not result["disposition"] and b"<table" not in body[:200000].lower():
+        save_debug(page, account_name, "download_failed")
+        raise RuntimeError(f"{LABEL} download returned a page, not a file: {snippet}")
+    found = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)', result["disposition"], re.I)
+    suffix = Path(found.group(1)).suffix.lower() if found else ""
+    if suffix not in {".xls", ".xlsx", ".csv"}:
+        suffix = ".xlsx" if body[:2] == b"PK" else (".xls" if body.lstrip()[:1] == b"<" else ".csv")
+    destination = folder / f"{OUTPUT_PREFIX}{datetime.now():%Y%m%d_%H%M%S}{suffix}"
+    destination.write_bytes(body)
+    print("Portal file saved:", destination)
+    return destination
+
+
 def export_report(page, account_name):
     folder = BASE_FOLDER / account_name
     folder.mkdir(parents=True, exist_ok=True)
@@ -2320,14 +2477,7 @@ def export_report(page, account_name):
         print("Clicking Download Excel (the site prepares the file first).")
         return save_download(catch_download(page, button, timeout_seconds=600), folder)
     if KIND == "rpee":
-        button = _first_visible(page.locator("button, a, input[type=button]").filter(
-            has_text=re.compile(r"^\s*Download\s*$", re.I)))
-        if button is None:
-            button = _first_visible(page.locator("input[type=button][value='Download' i], .btnDownload, [class*='download' i]"))
-        if button is None:
-            save_debug(page, account_name, "download_button_not_found")
-            raise RuntimeError("The Download button was not found on Recharge Report.")
-        return save_download(catch_download(page, button), folder)
+        return rpee_export(page, account_name, folder)
     if KIND == "rr_report":
         trigger = rr_buttons(page)[1]
     elif KIND == "recharge_search":
@@ -2531,6 +2681,7 @@ def process_account(browser, account, date_from, date_to):
     page.on("dialog", lambda dialog: (print(f"Browser alert closed: {dialog.message[:120]}"), dialog.accept()))
     try:
         page.bring_to_front()
+        minimize_window(page)  # headed Chrome, kept minimized
         login(page, account)
         open_report_and_search(page, name, date_from, date_to)
         raw_file = export_report(page, name)

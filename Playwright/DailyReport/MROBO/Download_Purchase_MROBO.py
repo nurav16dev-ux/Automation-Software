@@ -13,6 +13,14 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+try:
+    from chrome_window import minimize_window, show_window
+except ImportError:  # pragma: no cover - allows importing from tests
+    def minimize_window(page):
+        return None
+
+    def show_window(page):
+        return None
 
 # Capture the portal range before the existing MROBO module loads its .env.
 PORTAL_FROM = os.getenv("RUPEEBIZ_REPORT_DATE_FROM", "").strip()
@@ -95,6 +103,7 @@ def save_export(browser, account: dict[str, Any], temp_dir: Path) -> dict[str, A
         context.set_default_navigation_timeout(60000)
         configure_location(context, account["name"])
         page = context.new_page()
+        minimize_window(page)  # headed Chrome, kept minimized
         login(page, account)
         open_purchase_report(page, account["name"])
         export = page.get_by_role("button", name=re.compile(r"^\s*Export\s*$", re.I))

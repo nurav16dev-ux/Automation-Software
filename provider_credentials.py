@@ -11,7 +11,7 @@ from dotenv import dotenv_values, set_key
 _PROVIDERS = {
     "mrobo": ("MROBO", 30, "MROBOTICS"),
     "realrobo": ("RealROBO", 30, "ACCOUNT"),
-    "apis": ("APIS", 22, "APIS"),
+    "apis": ("APIS", 29, "APIS"),
 }
 # One APIS block in Settings; each row is one API portal login.
 # Row number -> (portal name shown in Settings, .env key prefix).
@@ -38,6 +38,13 @@ _API_PORTAL_SLOTS = {
     "20": ("Recharge Exchange 2", "REX_02"),
     "21": ("Recharge Exchange 3", "REX_03"),
     "22": ("RechargePayAPI", "RPAY_01"),
+    "23": ("YePe", "YEPE_01"),
+    "24": ("All In One Payment", "ALLINONE_01"),
+    "25": ("Ambika", "AMBIKA_01"),
+    "26": ("Friends Recharge", "FRIENDS_01"),
+    "27": ("Brother Group", "BROTHER_01"),
+    "28": ("GoyalPay", "GOYALPAY_01"),
+    "29": ("YTCPay", "YTCPAY_01"),
 }
 _credentials_lock = threading.RLock()
 

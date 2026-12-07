@@ -31,6 +31,13 @@ Shared files stay in this folder:
 | `APIs/` | `Download_RDP_Transactions.py` | rdprecharge.com New-Recharge Report (Show/Hide, dates, Search, Export) | APIs > RDP Recharge |
 | `APIs/` | `Download_RechargeExchange_Transactions.py` | rechargeexchange.com Downloads CSV > Purchase Report, one file per date, 3 IDs combined (you type each ID's email OTP) | APIs > Recharge Exchange |
 | `APIs/` | `Download_RechargePayAPI_Transactions.py` | rechargepayapi.in Recharge Report (Days = Custom, dates, Search, Excel) | APIs > RechargePayAPI |
+| `APIs/` | `Download_YePe_Transactions.py` | ye-pe.in Live Recharge Report (same software as RechargePee) | APIs > YePe |
+| `APIs/` | `Download_AllInOne_Transactions.py` | allinonepaymentsolution.com Live Recharge Report (same software as RechargePee) | APIs > All In One Payment |
+| `APIs/` | `Download_Ambika_Transactions.py` | ambikamultiservices.com Recharge Report (same software as RR Recharge; uses your Chrome session) | APIs > Ambika |
+| `APIs/` | `Download_FriendsRecharge_Transactions.py` | friendsrechrage.in Transaction History Details (same software as Kohinoor) | APIs > Friends Recharge |
+| `APIs/` | `Download_BrotherGroup_Transactions.py` | brothersgroup.live Recharge Report (same software as RR Recharge; uses your Chrome session) | APIs > Brother Group |
+| `APIs/` | `Download_GoyalPay_Transactions.py` | goyalpay.com Live Recharge Report (same software as RechargePee) | APIs > GoyalPay |
+| `APIs/` | `Download_YTCPay_Transactions.py` | ytcpay.co.in Transaction History Details (same software as Kohinoor) | APIs > YTCPay |
 | `APIs/` | `api_transactions.py` | Shared logic for all API portals (not run directly) | — |
 
 Run a script by hand from its folder, for example:

@@ -222,6 +222,48 @@ PROVIDER_TRANSACTION_JOBS = {
         "folder": Path.home() / "Desktop" / "RechargePayAPI_Reports",
         "prefix": "RechargePayAPI_Recharge_Report_",
     },
+    "yepe": {
+        "label": "YePe",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_YePe_Transactions.py",
+        "folder": Path.home() / "Desktop" / "YePe_Reports",
+        "prefix": "YePe_Recharge_Report_",
+    },
+    "allinone": {
+        "label": "All In One Payment",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_AllInOne_Transactions.py",
+        "folder": Path.home() / "Desktop" / "AllInOne_Reports",
+        "prefix": "AllInOne_Recharge_Report_",
+    },
+    "ambika": {
+        "label": "Ambika",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_Ambika_Transactions.py",
+        "folder": Path.home() / "Desktop" / "Ambika_Reports",
+        "prefix": "Ambika_Recharge_Report_",
+    },
+    "friends": {
+        "label": "Friends Recharge",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_FriendsRecharge_Transactions.py",
+        "folder": Path.home() / "Desktop" / "FriendsRecharge_Reports",
+        "prefix": "FriendsRecharge_Transaction_History_",
+    },
+    "brother": {
+        "label": "Brother Group",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_BrotherGroup_Transactions.py",
+        "folder": Path.home() / "Desktop" / "BrotherGroup_Reports",
+        "prefix": "BrotherGroup_Recharge_Report_",
+    },
+    "goyalpay": {
+        "label": "GoyalPay",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_GoyalPay_Transactions.py",
+        "folder": Path.home() / "Desktop" / "GoyalPay_Reports",
+        "prefix": "GoyalPay_Recharge_Report_",
+    },
+    "ytcpay": {
+        "label": "YTCPay",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_YTCPay_Transactions.py",
+        "folder": Path.home() / "Desktop" / "YTCPay_Reports",
+        "prefix": "YTCPay_Transaction_History_",
+    },
 }
 _provider_stat_lock = threading.Lock()
 _provider_download_jobs_lock = threading.Lock()

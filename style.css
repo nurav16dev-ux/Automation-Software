@@ -4222,3 +4222,4 @@ body.cyberpunk .stat-card {border-top:2px solid #00e5ff;} body.cyberpunk .stat-c
 @media(max-width:900px){.provider-operations{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media(max-width:600px){.provider-grid{grid-template-columns:1fr;}.provider-card{min-height:160px;}}
 @media(prefers-reduced-motion:reduce){.provider-card{transition:none;}.provider-card:hover{transform:none;}}
+.apis-shared-dates {grid-column:1 / -1;}

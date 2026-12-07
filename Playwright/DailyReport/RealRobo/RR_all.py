@@ -17,6 +17,14 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+try:
+    from chrome_window import minimize_window, show_window
+except ImportError:  # pragma: no cover - allows importing from tests
+    def minimize_window(page):
+        return None
+
+    def show_window(page):
+        return None
 
 # =========================================================
 # 1. CONFIGURATION
@@ -860,6 +868,7 @@ def process_account(browser, account):
         configure_location(context)
         page = context.new_page()
         page.bring_to_front()
+        minimize_window(page)  # headed Chrome, kept minimized
 
         login_realrobo(page, account, debug_folder)
         open_statistics_page(page, debug_folder)

@@ -1028,12 +1028,13 @@ async function runProviderAction(operation, button, panel, status, standalone = 
 
 async function downloadProviderTransactions(button, panel, status) {
     const provider = button.dataset.transactionsProvider;
-    const label = { kohinoor: "Kohinoor API", a2z: "A2Z Payments", instant: "InstantRecharge24", rr: "RR Recharge", nexora: "Nexora Digitel", rpee: "RechargePee", allbills: "AllBills", newbansal: "New Bansal Recharge", digitalbiz: "DigitalBiz", kai: "KaiRecharge", marvalpay: "Marvalpay", mrecharge: "MRecharge", o2pay: "O2Pay", rdp: "RDP Recharge", rex: "Recharge Exchange", rpay: "RechargePayAPI" }[provider] || provider;
-    const fromDate = panel.querySelector("input[name=date_from]")?.value || "";
-    const toDate = panel.querySelector("input[name=date_to]")?.value || fromDate;
+    const label = { kohinoor: "Kohinoor API", a2z: "A2Z Payments", instant: "InstantRecharge24", rr: "RR Recharge", nexora: "Nexora Digitel", rpee: "RechargePee", allbills: "AllBills", newbansal: "New Bansal Recharge", digitalbiz: "DigitalBiz", kai: "KaiRecharge", marvalpay: "Marvalpay", mrecharge: "MRecharge", o2pay: "O2Pay", rdp: "RDP Recharge", rex: "Recharge Exchange", rpay: "RechargePayAPI", yepe: "YePe", allinone: "All In One Payment", ambika: "Ambika", friends: "Friends Recharge", brother: "Brother Group", goyalpay: "GoyalPay", ytcpay: "YTCPay" }[provider] || provider;
+    // The APIs page has one shared date for every portal (To date = From date).
+    const fromDate = (panel.querySelector("input[name=date_from]") || document.getElementById("apis-from"))?.value || "";
+    const toDate = (panel.querySelector("input[name=date_to]") || document.getElementById("apis-to"))?.value || fromDate;
     status.hidden = false;
     if (!fromDate) {
-        status.textContent = "Choose the From date before downloading Transaction History.";
+        status.textContent = "Choose the date in Report date at the top of this page first.";
         return;
     }
     if (toDate < fromDate) {
@@ -1369,7 +1370,7 @@ async function saveProviderPurchaseSummary(label, accounts) {
 }
 
 async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
-    const providerName = { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "Kohinoor API", a2z: "A2Z Payments", instant: "InstantRecharge24", rr: "RR Recharge", nexora: "Nexora Digitel", rpee: "RechargePee", allbills: "AllBills", newbansal: "New Bansal Recharge", digitalbiz: "DigitalBiz", kai: "KaiRecharge", marvalpay: "Marvalpay", mrecharge: "MRecharge", o2pay: "O2Pay", rdp: "RDP Recharge", rex: "Recharge Exchange", rpay: "RechargePayAPI" }[provider] || provider;
+    const providerName = { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "Kohinoor API", a2z: "A2Z Payments", instant: "InstantRecharge24", rr: "RR Recharge", nexora: "Nexora Digitel", rpee: "RechargePee", allbills: "AllBills", newbansal: "New Bansal Recharge", digitalbiz: "DigitalBiz", kai: "KaiRecharge", marvalpay: "Marvalpay", mrecharge: "MRecharge", o2pay: "O2Pay", rdp: "RDP Recharge", rex: "Recharge Exchange", rpay: "RechargePayAPI", yepe: "YePe", allinone: "All In One Payment", ambika: "Ambika", friends: "Friends Recharge", brother: "Brother Group", goyalpay: "GoyalPay", ytcpay: "YTCPay" }[provider] || provider;
     const reportName = {
         stat: "Statistics Report",
         purchase: "Purchase Report",
@@ -1492,7 +1493,7 @@ async function runProviderPurchaseUpdate(button, panel, status) {
         resultTitle,
         providerUpdateResultColumns
     );
-    status.textContent = "Starting " + resultTitle + ". Keep Chrome open and visible.";
+    status.textContent = "";
     try {
         const startResponse = await fetch("/api/providers/purchase-update/" + provider, {
             method: "POST",
@@ -1523,25 +1524,17 @@ async function runProviderPurchaseUpdate(button, panel, status) {
                 providerUpdateResultColumns
             );
             if (job.status === "running") {
-                const completedAccounts = job.completed_accounts || 0;
-                const summaryLabel = completedAccounts === 1 ? "account summary" : "account summaries";
-                status.textContent = resultTitle + " is working through the accounts. "
-                    + completedAccounts + " " + summaryLabel + " received.";
+                // No running progress line under the button; the results table shows progress.
+                status.textContent = "";
                 continue;
             }
-            const summaryName = Array.isArray(job.accounts) && job.accounts.length
-                ? await saveProviderPurchaseSummary(label, job.accounts)
-                : "";
+            // No status line and no summary file: the results table above is the only output.
             if (job.status === "completed") {
-                status.textContent = resultTitle + " finished. Summary saved to Generated Reports"
-                    + (summaryName ? ": " + summaryName : "") + ".";
-                addAudit("Provider Purchase Update", label + " · summary: " + (summaryName || job.summary));
+                status.textContent = "";
+                addAudit("Provider Purchase Update", label + " · finished");
                 break;
             }
-            throw new Error(
-                (job.detail || (label + " purchase updater failed. Check the Desktop summary report."))
-                + (summaryName ? " Account summary saved to Generated Reports: " + summaryName + "." : "")
-            );
+            throw new Error(job.detail || (label + " purchase updater failed."));
         }
     } catch (error) {
         status.textContent = error.message;

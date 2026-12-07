@@ -31,6 +31,14 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+try:
+    from chrome_window import minimize_window, show_window
+except ImportError:  # pragma: no cover - allows importing from tests
+    def minimize_window(page):
+        return None
+
+    def show_window(page):
+        return None
 
 # =========================================================
 
@@ -847,6 +855,7 @@ def process_account(context, account):
         context.set_default_navigation_timeout(60000)
         configure_location(context, account_name)
         page = context.new_page()
+        minimize_window(page)  # headed Chrome, kept minimized
 
         # Keep the existing location, login, and dashboard flow unchanged.
         login(page, account)

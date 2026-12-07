@@ -519,6 +519,86 @@ class RechargePayAPITests(unittest.TestCase):
         self.assertIn("rpay", hub_api.PROVIDER_TRANSACTION_JOBS)
 
 
+class YePeTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_rechargepee(self):
+        kohinoor.use_portal("yepe")
+        self.assertEqual(kohinoor.KIND, "rpee")
+        self.assertEqual(kohinoor.REPORT_URL, "https://www.ye-pe.in/reports/recharge_report")
+        self.assertIn("yepe", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class AllInOneTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_rechargepee(self):
+        kohinoor.use_portal("allinone")
+        self.assertEqual(kohinoor.KIND, "rpee")
+        self.assertEqual(kohinoor.LOGIN_URL, "https://www.allinonepaymentsolution.com/login")
+        self.assertIn("allinone", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class AmbikaTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_rr(self):
+        kohinoor.use_portal("ambika")
+        self.assertEqual(kohinoor.KIND, "rr_report")
+        self.assertTrue(kohinoor.SHARED_SESSION)
+        self.assertEqual(kohinoor.REPORT_URL, "https://ambikamultiservices.com/RechargeReport")
+        self.assertIn("ambika", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class FriendsRechargeTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_kohinoor(self):
+        kohinoor.use_portal("friends")
+        self.assertEqual(kohinoor.KIND, "ledger")
+        self.assertEqual(kohinoor.LOGIN_URL, "https://www.friendsrechrage.in/Login")
+        self.assertEqual(kohinoor.REPORT_URL, "https://www.friendsrechrage.in/Common/ActivePurchasesLedger_old")
+        self.assertIn("friends", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class BrotherGroupTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_rr(self):
+        kohinoor.use_portal("brother")
+        self.assertEqual(kohinoor.KIND, "rr_report")
+        self.assertTrue(kohinoor.SHARED_SESSION)
+        self.assertEqual(kohinoor.REPORT_URL, "https://brothersgroup.live/RechargeReport")
+        self.assertIn("brother", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class GoyalPayTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_rechargepee(self):
+        kohinoor.use_portal("goyalpay")
+        self.assertEqual(kohinoor.KIND, "rpee")
+        self.assertEqual(kohinoor.LOGIN_URL, "https://www.goyalpay.com/login")
+        self.assertIn("goyalpay", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class YTCPayTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_kohinoor(self):
+        kohinoor.use_portal("ytcpay")
+        self.assertEqual(kohinoor.KIND, "ledger")
+        self.assertEqual(kohinoor.REPORT_URL, "https://www.ytcpay.co.in/Common/ActivePurchasesLedger_old")
+        self.assertIn("ytcpay", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
 class ProgressUsernameTests(unittest.TestCase):
     def test_progress_shows_username_not_slot(self):
         import provider_progress
