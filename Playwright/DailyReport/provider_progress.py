@@ -1,10 +1,35 @@
 import csv
 import os
+import re
+import sys
 import tempfile
 from pathlib import Path
 
 
 PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error", "details")
+
+
+# .env username prefix for each bot folder (Account_NN -> <PREFIX>_NN_USERNAME).
+ACCOUNT_ENV_PREFIXES = {"mrobo": "MROBOTICS", "realrobo": "ACCOUNT"}
+
+
+def account_label(result):
+    """Show the account's username instead of the slot name (Account_01).
+    Falls back to the slot name when no username is known."""
+    for field in ("username", "id_name"):
+        value = str(result.get(field) or "").strip()
+        if value:
+            return value
+    name = str(result.get("account") or "")
+    match = re.fullmatch(r"Account_(\d+)", name)
+    if match:
+        prefix = os.environ.get("RUPEEBIZ_ACCOUNT_ENV_PREFIX") or ACCOUNT_ENV_PREFIXES.get(
+            Path(sys.argv[0] or "").resolve().parent.name.lower(), "")
+        if prefix:
+            username = (os.environ.get(f"{prefix}_{match.group(1)}_USERNAME") or "").strip()
+            if username:
+                return username
+    return name
 
 
 def save_provider_progress(results):
@@ -31,7 +56,7 @@ def save_provider_progress(results):
         else:
             details = result.get("details", "")
         records.append({
-            "account": result.get("account", ""),
+            "account": account_label(result),
             "status": result.get("status", ""),
             "rows": result.get("rows", ""),
             "filename": filename,

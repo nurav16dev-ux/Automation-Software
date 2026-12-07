@@ -82,7 +82,7 @@ PLAYWRIGHT_PYTHON = Path(
 PROVIDER_STAT_JOBS = {
     "mrobo": {
         "label": "MROBO",
-        "script": PLAYWRIGHT_HOME / "DailyReport" / "mrobo_all.py",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO" / "mrobo_all.py",
         "report": Path.home()
         / "Desktop"
         / "MRobotics_Reports"
@@ -90,7 +90,7 @@ PROVIDER_STAT_JOBS = {
     },
     "realrobo": {
         "label": "RealROBO",
-        "script": PLAYWRIGHT_HOME / "DailyReport" / "RR_all.py",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo" / "RR_all.py",
         "report": Path.home()
         / "Desktop"
         / "RealRobo_Reports"
@@ -100,13 +100,13 @@ PROVIDER_STAT_JOBS = {
 PROVIDER_EXPORT_JOBS = {
     "mrobo": {
         "label": "MROBO",
-        "script": PLAYWRIGHT_HOME / "DailyReport" / "Export_mrobo.py",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO" / "Export_mrobo.py",
         "folder": Path.home() / "Desktop" / "MRobotics_Reports",
         "prefix": "MRobotics_Export_Centralized_",
     },
     "realrobo": {
         "label": "RealROBO",
-        "script": PLAYWRIGHT_HOME / "DailyReport" / "Export_realrobo.py",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo" / "Export_realrobo.py",
         "folder": Path.home() / "Desktop" / "RealRobo_Reports",
         "prefix": "RealRobo_Export_Centralized_",
     },
@@ -114,15 +114,113 @@ PROVIDER_EXPORT_JOBS = {
 PROVIDER_PURCHASE_REPORT_JOBS = {
     "mrobo": {
         "label": "MROBO",
-        "script": PLAYWRIGHT_HOME / "DailyReport" / "Download_Purchase_MROBO.py",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO" / "Download_Purchase_MROBO.py",
         "folder": Path.home() / "Desktop" / "MRobotics_Reports",
         "prefix": "MROBO_Purchase_Centralized_",
     },
     "realrobo": {
         "label": "RealROBO",
-        "script": PLAYWRIGHT_HOME / "DailyReport" / "Download_Purchase_RealRobo.py",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo" / "Download_Purchase_RealRobo.py",
         "folder": Path.home() / "Desktop" / "RealRobo_Reports",
         "prefix": "RealRobo_Purchase_Centralized_",
+    },
+}
+PROVIDER_TRANSACTION_JOBS = {
+    "kohinoor": {
+        "label": "Kohinoor API",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_Kohinoor_Transactions.py",
+        "folder": Path.home() / "Desktop" / "Kohinoor_Reports",
+        "prefix": "Kohinoor_Transaction_History_",
+    },
+    "a2z": {
+        "label": "A2Z Payments",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_A2Z_Transactions.py",
+        "folder": Path.home() / "Desktop" / "A2Z_Reports",
+        "prefix": "A2Z_Transaction_History_",
+    },
+    "instant": {
+        "label": "InstantRecharge24",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_InstantRecharge24_Transactions.py",
+        "folder": Path.home() / "Desktop" / "InstantRecharge24_Reports",
+        "prefix": "InstantRecharge24_Recharge_Report_",
+    },
+    "rr": {
+        "label": "RR Recharge",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RRRecharge_Transactions.py",
+        "folder": Path.home() / "Desktop" / "RRRecharge_Reports",
+        "prefix": "RRRecharge_Recharge_Report_",
+    },
+    "nexora": {
+        "label": "Nexora Digitel",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_Nexora_Transactions.py",
+        "folder": Path.home() / "Desktop" / "Nexora_Reports",
+        "prefix": "Nexora_Transaction_History_",
+    },
+    "rpee": {
+        "label": "RechargePee",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RechargePee_Transactions.py",
+        "folder": Path.home() / "Desktop" / "RechargePee_Reports",
+        "prefix": "RechargePee_Recharge_Report_",
+    },
+    "allbills": {
+        "label": "AllBills",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_AllBills_Transactions.py",
+        "folder": Path.home() / "Desktop" / "AllBills_Reports",
+        "prefix": "AllBills_Orders_",
+    },
+    "newbansal": {
+        "label": "New Bansal Recharge",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_NewBansal_Transactions.py",
+        "folder": Path.home() / "Desktop" / "NewBansal_Reports",
+        "prefix": "NewBansal_Recharge_Report_",
+    },
+    "digitalbiz": {
+        "label": "DigitalBiz",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_DigitalBiz_Transactions.py",
+        "folder": Path.home() / "Desktop" / "DigitalBiz_Reports",
+        "prefix": "DigitalBiz_Transaction_History_",
+    },
+    "kai": {
+        "label": "KaiRecharge",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_KaiRecharge_Transactions.py",
+        "folder": Path.home() / "Desktop" / "KaiRecharge_Reports",
+        "prefix": "KaiRecharge_Recharge_Report_",
+    },
+    "marvalpay": {
+        "label": "Marvalpay",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_Marvalpay_Transactions.py",
+        "folder": Path.home() / "Desktop" / "Marvalpay_Reports",
+        "prefix": "Marvalpay_Recharge_Report_",
+    },
+    "mrecharge": {
+        "label": "MRecharge",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_MRecharge_Transactions.py",
+        "folder": Path.home() / "Desktop" / "MRecharge_Reports",
+        "prefix": "MRecharge_Recharge_Report_",
+    },
+    "o2pay": {
+        "label": "O2Pay",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_O2Pay_Transactions.py",
+        "folder": Path.home() / "Desktop" / "O2Pay_Reports",
+        "prefix": "O2Pay_Transaction_Report_",
+    },
+    "rdp": {
+        "label": "RDP Recharge",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RDP_Transactions.py",
+        "folder": Path.home() / "Desktop" / "RDP_Reports",
+        "prefix": "RDP_Recharge_Report_",
+    },
+    "rex": {
+        "label": "Recharge Exchange",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RechargeExchange_Transactions.py",
+        "folder": Path.home() / "Desktop" / "RechargeExchange_Reports",
+        "prefix": "RechargeExchange_Purchase_Report_",
+    },
+    "rpay": {
+        "label": "RechargePayAPI",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RechargePayAPI_Transactions.py",
+        "folder": Path.home() / "Desktop" / "RechargePayAPI_Reports",
+        "prefix": "RechargePayAPI_Recharge_Report_",
     },
 }
 _provider_stat_lock = threading.Lock()
@@ -131,12 +229,12 @@ _provider_download_jobs = {}
 PURCHASE_UPDATE_JOBS = {
     "mrobo": {
         "label": "MROBO",
-        "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO_Update_Purchase.py",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO" / "MROBO_Update_Purchase.py",
         "summary": Path.home() / "Desktop" / "MROBO_Purchase_Update_Summary.csv",
     },
     "realrobo": {
         "label": "RealROBO",
-        "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo_Update_Purchase.py",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo" / "RealRobo_Update_Purchase.py",
         "summary": Path.home() / "Desktop" / "RealRobo_Purchase_Update_Summary.csv",
     },
 }
@@ -576,11 +674,11 @@ def export_purchase_report(provider: str, date_from: date = Form(...), date_to: 
         raise HTTPException(400, "From date must be on or before To date.")
     if provider == "realrobo":
         label = "RealRobo"
-        script_name = "Download_Purchase_RealRobo.py"
+        script_name = "RealRobo/Download_Purchase_RealRobo.py"
         output_folder = Path.home() / "Desktop" / "RealRobo_Reports"
     elif provider == "mrobo":
         label = "MROBO"
-        script_name = "Download_Purchase_MROBO.py"
+        script_name = "MROBO/Download_Purchase_MROBO.py"
         output_folder = Path.home() / "Desktop" / "MRobotics_Reports"
     else:
         raise HTTPException(404, "Unknown provider.")
@@ -632,6 +730,7 @@ def _provider_download_config(provider: str, operation: str):
         "stat": PROVIDER_STAT_JOBS,
         "export": PROVIDER_EXPORT_JOBS,
         "purchase": PROVIDER_PURCHASE_REPORT_JOBS,
+        "transactions": PROVIDER_TRANSACTION_JOBS,
     }
     if operation not in configs:
         raise HTTPException(404, "Unknown provider download operation.")
@@ -656,6 +755,10 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
                 f"{job['prefix']}{business_date.isoformat()}*.xlsx"
             )
         )
+    elif operation == "transactions":
+        # Named after the dates found in the returned data, which can differ
+        # from the requested range, so match any new file with this prefix.
+        candidates = list(job["folder"].glob(f"{job['prefix']}*.xlsx"))
     else:
         output_name = (
             f"{job['prefix']}{date_from.isoformat()}_to_{date_to.isoformat()}"
@@ -671,11 +774,11 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
 
 
 def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file):
-    timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60}[operation]
+    timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60}[operation]
     started_ns = time.time_ns()
     script_env = os.environ.copy()
     script_env["RUPEEBIZ_PROGRESS_FILE"] = str(progress_file)
-    if operation == "purchase":
+    if operation in ("purchase", "transactions"):
         script_env["RUPEEBIZ_REPORT_DATE_FROM"] = date_from.isoformat()
         script_env["RUPEEBIZ_REPORT_DATE_TO"] = date_to.isoformat()
     else:
@@ -757,9 +860,9 @@ def start_provider_download(
             503, f"The {job['label']} {operation} script was not found at {job['script']}."
         )
 
-    if operation == "purchase":
+    if operation in ("purchase", "transactions"):
         if date_from is None or date_to is None:
-            raise HTTPException(422, "Choose both Purchase Report dates.")
+            raise HTTPException(422, "Choose both From and To dates.")
         if date_from > date_to:
             raise HTTPException(400, "From date must be on or before To date.")
     elif business_date is None:

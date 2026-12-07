@@ -13,6 +13,9 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from playwright.sync_api import sync_playwright
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
 
 BASE_URL = "https://control.realrobo.in"
@@ -22,7 +25,7 @@ LATITUDE, LONGITUDE, LOCATION_ACCURACY = 19.1579, 72.9935, 50
 MAX_ACCOUNT_SLOTS = 30
 DESKTOP = Path.home() / "Desktop"
 OUTPUT_DIR = DESKTOP / "RealRobo_Reports"
-ENV_FILE = Path(__file__).resolve().parent / ".env"
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 # Capture dates before dotenv so the portal's requested range wins over any .env value.
 PORTAL_FROM = os.getenv("RUPEEBIZ_REPORT_DATE_FROM", "").strip()

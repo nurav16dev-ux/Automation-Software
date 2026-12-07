@@ -11,6 +11,7 @@ const pages = {
     "admin-dashboard": "Admin Dashboard",
     "provider-mrobo": "MROBO",
     "provider-realrobo": "RealROBO",
+    "provider-apis": "APIs",
     history: "Processing History",
     files: "Generated Reports",
     rbdata: "RB Data Report",
@@ -585,7 +586,7 @@ function renderProviderCredentialRow(provider, account, isSaved) {
     const status = isConfigured ? "Configured" : isSaved ? "Incomplete" : "Not saved";
     return `
         <tr data-credential-account="${accountId}" data-credential-saved="${isSaved}">
-            <th scope="row">Account ${accountId}</th>
+            <th scope="row">${account.name ? escapeHTML(account.name) : "Account " + accountId}</th>
             <td><input class="form-select credential-input" type="text" data-credential-username value="${escapeHTML(account.username || "")}" autocomplete="username" aria-label="${escapeHTML(provider.label)} Account ${accountId} username"></td>
             <td><input class="form-select credential-input" type="password" data-credential-password autocomplete="new-password" placeholder="${account.password_configured ? "Leave blank to keep saved password" : "Enter password"}" aria-label="${escapeHTML(provider.label)} Account ${accountId} new password"></td>
             <td><span class="credential-state">${status}</span></td>
@@ -720,7 +721,7 @@ function renderProviderCredentialForms(providers) {
                 </div>
             </div>
             <div class="credential-account-actions">
-                <button class="secondary-button" type="button" data-add-account>Add account</button>
+                <button class="secondary-button" type="button" data-add-account${provider.id === "apis" ? " hidden" : ""}>Add account</button>
                 <span class="credential-state" data-account-count></span>
             </div>
             <div class="table-responsive">
@@ -730,7 +731,7 @@ function renderProviderCredentialForms(providers) {
                     </thead>
                     <tbody>
                         ${provider.accounts
-                            .filter(account => account.username || account.password_configured)
+                            .filter(account => account.name || account.username || account.password_configured)
                             .map(account => renderProviderCredentialRow(provider, account, true))
                             .join("")}
                     </tbody>
@@ -1020,6 +1021,50 @@ async function runProviderAction(operation, button, panel, status, standalone = 
         await downloadPurchaseReport(button, panel, status);
     } else if (operation === "update") {
         await runProviderPurchaseUpdate(button, panel, status);
+    } else if (operation === "transactions") {
+        await downloadProviderTransactions(button, panel, status);
+    }
+}
+
+async function downloadProviderTransactions(button, panel, status) {
+    const provider = button.dataset.transactionsProvider;
+    const label = { kohinoor: "Kohinoor API", a2z: "A2Z Payments", instant: "InstantRecharge24", rr: "RR Recharge", nexora: "Nexora Digitel", rpee: "RechargePee", allbills: "AllBills", newbansal: "New Bansal Recharge", digitalbiz: "DigitalBiz", kai: "KaiRecharge", marvalpay: "Marvalpay", mrecharge: "MRecharge", o2pay: "O2Pay", rdp: "RDP Recharge", rex: "Recharge Exchange", rpay: "RechargePayAPI" }[provider] || provider;
+    const fromDate = panel.querySelector("input[name=date_from]")?.value || "";
+    const toDate = panel.querySelector("input[name=date_to]")?.value || fromDate;
+    status.hidden = false;
+    if (!fromDate) {
+        status.textContent = "Choose the From date before downloading Transaction History.";
+        return;
+    }
+    if (toDate < fromDate) {
+        status.textContent = "From date must be on or before To date.";
+        return;
+    }
+    if (location.protocol !== "http:" || location.port !== "8770"
+        || !["127.0.0.1", "localhost"].includes(location.hostname)) {
+        status.textContent = "Open the RupeeBiz Hub from its local server on port 8770 first.";
+        return;
+    }
+    button.disabled = true;
+    status.textContent = "Starting " + label + " Transaction History for "
+        + formatIsoDateForDisplay(fromDate) + " to " + formatIsoDateForDisplay(toDate) + ".";
+    try {
+        const file = await runProviderDownloadJob(
+            provider,
+            "transactions",
+            { date_from: fromDate, date_to: toDate },
+            panel,
+            status
+        );
+        downloadReport({ name: file.name, blob: file });
+        status.textContent = label + " report downloaded: " + file.name
+            + ". The file name shows the dates actually found in the data.";
+        addAudit("Transaction History Download", label + " · " + formatIsoDateForDisplay(fromDate)
+            + " to " + formatIsoDateForDisplay(toDate));
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        button.disabled = false;
     }
 }
 
@@ -1171,7 +1216,7 @@ function getRbDataDateRange(panel) {
 const providerAccountResultsByPanel = new WeakMap();
 
 const providerDownloadResultColumns = [
-    { label: "Account", field: "account" },
+    { label: "Username", field: "account" },
     { label: "Status", field: "status" },
     { label: "Rows", field: "rows" },
     { label: "File", field: "filename" },
@@ -1179,7 +1224,7 @@ const providerDownloadResultColumns = [
 ];
 
 const providerUpdateResultColumns = [
-    { label: "Account", field: "account" },
+    { label: "Username", field: "account" },
     { label: "Status", field: "status" },
     { label: "Operators", field: "details" },
     { label: "Error", field: "error" }
@@ -1324,11 +1369,12 @@ async function saveProviderPurchaseSummary(label, accounts) {
 }
 
 async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
-    const providerName = provider === "realrobo" ? "RealROBO" : "MROBO";
+    const providerName = { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "Kohinoor API", a2z: "A2Z Payments", instant: "InstantRecharge24", rr: "RR Recharge", nexora: "Nexora Digitel", rpee: "RechargePee", allbills: "AllBills", newbansal: "New Bansal Recharge", digitalbiz: "DigitalBiz", kai: "KaiRecharge", marvalpay: "Marvalpay", mrecharge: "MRecharge", o2pay: "O2Pay", rdp: "RDP Recharge", rex: "Recharge Exchange", rpay: "RechargePayAPI" }[provider] || provider;
     const reportName = {
         stat: "Statistics Report",
         purchase: "Purchase Report",
-        export: "Export Report"
+        export: "Export Report",
+        transactions: "Transaction History"
     }[operation] || "Provider Report";
     const resultTitle = providerName + " " + reportName;
     if (clearPrevious) clearProviderAccountResults(panel);

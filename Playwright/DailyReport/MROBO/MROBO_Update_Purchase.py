@@ -10,6 +10,8 @@ import io
 
 import zipfile
 
+import argparse
+
 from pathlib import Path
 
 from datetime import datetime
@@ -25,6 +27,9 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
 
 # =========================================================
@@ -44,13 +49,9 @@ LOCATION_ACCURACY = 50
 
 MAX_ACCOUNT_SLOTS = 30
 
-BASE_FOLDER = Path.home() / "Desktop" / "MRobotics_Reports"
+BASE_FOLDER = Path.home() / "Desktop"
 
-DEBUG_FOLDER = BASE_FOLDER / "Debug"
-
-BASE_FOLDER.mkdir(parents=True, exist_ok=True)
-
-DEBUG_FOLDER.mkdir(parents=True, exist_ok=True)
+DEBUG_FOLDER = BASE_FOLDER
 
 CONSOLIDATED_FILE = (
 
@@ -58,9 +59,11 @@ CONSOLIDATED_FILE = (
 
 )
 
-SUMMARY_FILE = BASE_FOLDER / "mrobotics_download_summary.csv"
+SUMMARY_FILE = BASE_FOLDER / "MROBO_Purchase_Update_Summary.csv"
 
-ENV_FILE = Path(__file__).resolve().parent / ".env"
+PURCHASE_OPERATORS = ("Airtel", "Vodafone")
+
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 REQUESTED_DATE_FROM_HUB = os.getenv("RUPEEBIZ_REPORT_DATE")
 
@@ -152,50 +155,12 @@ def is_visible(locator):
         return False
 
 def save_debug(page, account_name, filename):
-
-    folder = DEBUG_FOLDER / account_name
-
-    folder.mkdir(parents=True, exist_ok=True)
-
-    try:
-
-        page.screenshot(
-
-            path=str(folder / f"{filename}.png"),
-
-            full_page=True
-
-        )
-
-        (folder / f"{filename}.html").write_text(
-
-            page.content(),
-
-            encoding="utf-8"
-
-        )
-
-        print("Debug files saved:", folder)
-
-    except Exception as error:
-
-        print("Could not save debug files:", error)
+    # Purchase automation records errors in the single summary CSV.
+    print(f"Detailed debug files disabled ({account_name}: {filename}); see {SUMMARY_FILE}.")
 
 def account_download_folder(account_name):
-
-    folder = BASE_FOLDER / account_name
-
-    folder.mkdir(parents=True, exist_ok=True)
-
-    return folder
-
-
-def is_total_row(row):
-
-    return any(
-        str(value or "").strip().casefold() in {"total", "grand total"}
-        for value in row
-    )
+    # Keep any legacy export path inside the one portal output folder.
+    return BASE_FOLDER
 
 # =========================================================
 
@@ -502,81 +467,109 @@ def login(page, account):
 
 # =========================================================
 
-# 7. OPEN REPORTS > STATS
+# 7. OPEN REPORTS > PURCHASE REPORT
 
 # =========================================================
 
-def open_stats(page, account_name):
-
-    print("\nOpening Reports...")
-
-    reports = page.get_by_text(
-
-        "Reports",
-
-        exact=True
-
-    )
-
+def open_purchase_report(page, account_name):
+    """Open Reports > Purchase Report after the existing dashboard login."""
+    print("\nOpening Reports > Purchase Report...")
+    reports = page.get_by_text("Reports", exact=True)
     if not is_visible(reports):
-
-        save_debug(
-
-            page,
-
-            account_name,
-
-            "reports_not_found"
-
-        )
-
+        save_debug(page, account_name, "purchase_reports_menu_not_found")
         raise RuntimeError("Reports menu not found.")
-
     reports.first.click()
+    page.wait_for_timeout(700)
 
-    page.wait_for_timeout(1000)
-
-    print("Opening Stats...")
-
-    stats_candidates = [
-
-        page.get_by_text("Stats", exact=True),
-
-        page.get_by_text("Statistics", exact=True),
-
-        page.get_by_role(
-
-            "link",
-
-            name=re.compile(r"stats|statistics", re.I)
-
-        )
-
+    candidates = [
+        page.get_by_text("Purchase Report", exact=True),
+        page.get_by_role("link", name=re.compile(r"purchase\s+report", re.I)),
     ]
-
-    for locator in stats_candidates:
-
-        if is_visible(locator):
-
-            locator.first.click()
-
-            page.wait_for_timeout(3000)
-
-            print("Stats page opened:", page.url)
-
+    for candidate in candidates:
+        if is_visible(candidate):
+            candidate.first.click()
+            page.wait_for_load_state("domcontentloaded", timeout=30000)
+            page.wait_for_timeout(1200)
+            print("Purchase Report opened:", page.url)
             return
 
-    save_debug(
+    save_debug(page, account_name, "purchase_report_menu_item_not_found")
+    raise RuntimeError("Purchase Report option was not found under Reports.")
 
-        page,
 
-        account_name,
+def _click_visible_ok(page, timeout_ms=1200):
+    ok_button = page.get_by_role("button", name=re.compile(r"^\s*ok\s*$", re.I))
+    try:
+        ok_button.first.wait_for(state="visible", timeout=timeout_ms)
+        print("Portal OK button is visible; clicking OK now...")
+        ok_button.first.click()
+        print("Portal OK button was clicked.")
+        return True
+    except PlaywrightTimeoutError:
+        return False
 
-        "stats_option_not_found"
 
-    )
+def update_purchase_operator(page, account_name, operator):
+    print(f"Clicking Update Purchase for {account_name}...")
+    button = page.get_by_role("button", name=re.compile(r"update\s+purchase", re.I))
+    if not is_visible(button):
+        button = page.get_by_text(re.compile(r"^\s*update\s+purchase\s*$", re.I))
+    if not is_visible(button):
+        save_debug(page, account_name, "update_purchase_button_not_found")
+        raise RuntimeError("Update Purchase button was not found.")
+    button.first.click()
+    page.wait_for_timeout(500)
 
-    raise RuntimeError("Stats option not found.")
+    # The Purchase Report page renders each operator as a button with the
+    # update_purchase_btn class. Search those actual menu buttons by exact text;
+    # generic page text matching can hit hidden navigation copies instead.
+    option_buttons = page.locator("button.update_purchase_btn")
+    option = None
+    available = []
+    for index in range(option_buttons.count()):
+        item = option_buttons.nth(index)
+        try:
+            label = item.inner_text().strip()
+            if label:
+                available.append(label)
+            if label.casefold() == operator.casefold() and item.is_visible():
+                option = item
+                break
+        except Exception:
+            continue
+
+    if option is None:
+        save_debug(page, account_name, f"{operator.lower()}_option_not_found")
+        raise RuntimeError(
+            f"{operator} was not available in the Update Purchase menu. "
+            f"Visible menu choices found: {available or '(none)'}"
+        )
+
+    print(f"Update Purchase menu opened. Clicking {operator}...")
+
+    dialog_seen = {"value": False}
+    def accept_portal_dialog(dialog):
+        dialog_seen["value"] = True
+        print(f"Portal dialog ({dialog.type}): {dialog.message}")
+        dialog.accept()
+    page.once("dialog", accept_portal_dialog)
+
+    option.click()
+    print(f"Clicked {operator}.")
+    # MROBO can show a blocking OK prompt. Acknowledge it briefly if present;
+    # do not wait for any success/completion popup before the next operator.
+    if not dialog_seen["value"]:
+        _click_visible_ok(page, timeout_ms=500)
+    print(f"Finished the {operator} click step; proceeding without waiting for final update confirmation.")
+
+
+def run_purchase_updates(page, account_name):
+    open_purchase_report(page, account_name)
+    completed = []
+    for operator in PURCHASE_OPERATORS:
+        update_purchase_operator(page, account_name, operator)
+        completed.append(operator)
+    return completed
 
 # =========================================================
 
@@ -651,10 +644,7 @@ def select_requested_date(page, account_name, requested_date):
                 if value and text and option.get_attribute("disabled") is None:
                     available.append({"value": value, "text": text})
                     raw_dates.extend((value, text))
-            # MROBO's Statistics selector uses DD-MM-YYYY (for example,
-            # 04-12-2026). When both first fields are <= 12, infer that known
-            # page format instead of treating the date as ambiguous.
-            slash_order = detect_slash_date_order(raw_dates) or "dmy"
+            slash_order = detect_slash_date_order(raw_dates)
             for item in available:
                 if any(
                     parse_report_date(raw, slash_order) == requested_date
@@ -696,7 +686,7 @@ def select_requested_date(page, account_name, requested_date):
             except Exception:
                 pass
         labels = [option.inner_text().strip() for option in visible_options]
-        slash_order = detect_slash_date_order(labels) or "dmy"
+        slash_order = detect_slash_date_order(labels)
         for option, label in zip(visible_options, labels):
             if label and parse_report_date(label, slash_order) == requested_date:
                 option.click()
@@ -846,38 +836,26 @@ def reset_mrobotics_session(context, page, account_name):
 
 def process_account(context, account):
     account_name = account["name"]
-
-    print("\\n")
-    print("=" * 65)
+    print("\n" + "=" * 65)
     print("PROCESSING:", account_name)
     print("=" * 65)
 
     page = None
-
+    completed = []
     try:
         context.set_default_timeout(20000)
         context.set_default_navigation_timeout(60000)
-
         configure_location(context, account_name)
-
-        # Reuse the existing Chrome profile/context connected over CDP.
         page = context.new_page()
 
+        # Keep the existing location, login, and dashboard flow unchanged.
         login(page, account)
-        open_stats(page, account_name)
-        select_requested_date(page, account_name, REPORT_DATE)
-
-        downloaded_file = export_report(
-            page,
-            account_name
-        )
-
+        completed = run_purchase_updates(page, account_name)
         return {
             "account": account_name,
-            "status": "SUCCESS",
-            "file_path": str(downloaded_file),
-            "filename": downloaded_file.name,
-            "error": ""
+            "status": "CLICKED",
+            "operators_completed": ", ".join(completed),
+            "error": "",
         }
 
     except Exception as error:
@@ -894,9 +872,8 @@ def process_account(context, account):
         return {
             "account": account_name,
             "status": "FAILED",
-            "file_path": "",
-            "filename": "",
-            "error": str(error)
+            "operators_completed": ", ".join(completed),
+            "error": str(error),
         }
 
     finally:
@@ -915,35 +892,32 @@ def process_account(context, account):
 
 # =========================================================
 
-# 11. SAVE DOWNLOAD SUMMARY
+# 11. SAVE PURCHASE UPDATE SUMMARY
 
 # =========================================================
 
 def save_summary(results):
-    global SUMMARY_FILE
-
-    def write_summary(destination):
-        with open(destination, "w", newline="", encoding="utf-8-sig") as file:
-            writer = csv.DictWriter(
-                file,
-                fieldnames=["account", "status", "file_path", "filename", "error"],
-            )
-            writer.writeheader()
-            writer.writerows(results)
+    fields = ["account", "status", "operators_completed", "error"]
+    summary_path = SUMMARY_FILE
 
     try:
-        write_summary(SUMMARY_FILE)
+        with summary_path.open("w", newline="", encoding="utf-8-sig") as file:
+            writer = csv.DictWriter(file, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(results)
     except PermissionError:
-        # Excel may keep the standard CSV locked. Continue the account loop
-        # and write progress to a timestamped summary file instead.
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        SUMMARY_FILE = SUMMARY_FILE.with_name(
+        summary_path = SUMMARY_FILE.with_name(
             f"{SUMMARY_FILE.stem}_{stamp}{SUMMARY_FILE.suffix}"
         )
-        write_summary(SUMMARY_FILE)
-        print("Standard summary is open or locked; using a timestamped copy.")
+        with summary_path.open("w", newline="", encoding="utf-8-sig") as file:
+            writer = csv.DictWriter(file, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(results)
+        print("Standard summary is locked; saved a timestamped copy instead.")
 
-    print("\nDownload summary saved:", SUMMARY_FILE)
+    print("\nPurchase update summary saved:", summary_path)
+    return summary_path
 
 # =========================================================
 
@@ -1438,10 +1412,6 @@ def consolidate_reports(results):
 
             for row in rows[1:]:
 
-                if is_total_row(row):
-
-                    continue
-
                 row_data = {}
 
                 for index, header in zip(valid_indexes, headers):
@@ -1677,168 +1647,60 @@ def consolidate_reports(results):
 # =========================================================
 
 def main():
+    parser = argparse.ArgumentParser(description="Update MROBO purchase data for configured accounts.")
+    parser.add_argument(
+        "--start-account",
+        type=int,
+        default=1,
+        help="Resume from this account number (1-30), for example --start-account 2.",
+    )
+    args = parser.parse_args()
+    if not 1 <= args.start_account <= MAX_ACCOUNT_SLOTS:
+        raise SystemExit(
+            f"--start-account must be between 1 and {MAX_ACCOUNT_SLOTS}."
+        )
+    accounts_to_process = [
+        account for account in ACCOUNTS
+        if int(account["name"].rsplit("_", 1)[1]) >= args.start_account
+    ]
+    if not accounts_to_process:
+        raise SystemExit(
+            f"No configured MROBO accounts are at or after Account_{args.start_account:02d}."
+        )
 
-    print("\n")
-
+    print("\n" + "=" * 65)
+    print("M-ROBOTICS PURCHASE UPDATE")
     print("=" * 65)
-
-    print("M-ROBOTICS AUTOMATION")
-
-    print("=" * 65)
-
     print("Website:", BASE_URL)
-
     print("Total accounts:", len(ACCOUNTS))
-
-    print("Requested report date:", REPORT_DATE.isoformat())
-
-    print("Download folder:", BASE_FOLDER)
-
+    print("Operators per account:", ", ".join(PURCHASE_OPERATORS))
+    if args.start_account > 1:
+        print(f"Resuming from Account_{args.start_account:02d}; earlier accounts will not be repeated.")
+    print("Summary:", SUMMARY_FILE)
     results = []
-
     with sync_playwright() as playwright:
-
         try:
-
-            browser = playwright.chromium.connect_over_cdp(
-
-                CHROME_CDP
-
-            )
-
+            browser = playwright.chromium.connect_over_cdp(CHROME_CDP)
         except Exception as error:
-
-            raise RuntimeError(
-
-                "Could not connect to Chrome. "
-
-                "Start Chrome with remote debugging on port 9222."
-
-            ) from error
-
+            raise RuntimeError("Could not connect to Chrome. Start Chrome with remote debugging on port 9222.") from error
         print("\nConnected to Chrome through CDP.")
-
-        # Reuse the existing Chrome profile/context connected over CDP.
-        # configure_location applies the configured location to this context.
         contexts = browser.contexts
         if not contexts:
-            raise RuntimeError(
-                "Chrome CDP connection has no existing browser context. "
-                "Close Chrome and restart it with remote debugging enabled."
-            )
-
+            raise RuntimeError("Chrome CDP connection has no existing browser context. Close Chrome and restart it with remote debugging enabled.")
         context = contexts[0]
         print("Reusing existing Chrome browser context.")
         configure_location(context, "Shared Chrome session")
-
-        for index, account in enumerate(
-
-            ACCOUNTS,
-
-            start=1
-
-        ):
-
-            print(
-
-                f"\nACCOUNT PROGRESS: "
-
-                f"{index}/{len(ACCOUNTS)}"
-
-            )
-
-            try:
-                result = process_account(context, account)
-            except Exception as error:
-                # An unexpected error for one account must not stop the rest.
-                print("Unexpected account failure:", account["name"], error)
-                result = {
-                    "account": account["name"],
-                    "status": "FAILED",
-                    "file_path": "",
-                    "filename": "",
-                    "error": str(error),
-                }
-
+        for index, account in enumerate(accounts_to_process, start=1):
+            print(f"\nACCOUNT PROGRESS: {index}/{len(accounts_to_process)} - {account['name']}")
+            result = process_account(context, account)
             results.append(result)
-
-            save_summary(results)
             save_provider_progress(results)
-
-        # Consolidate reports after all accounts.
-
-        consolidated_file = consolidate_reports(results)
-
-        print("\n")
-
-        print("=" * 65)
-
-        print("ALL M-ROBOTICS ACCOUNTS PROCESSED")
-
-        print("=" * 65)
-
-        successful = sum(
-
-            1 for item in results
-
-            if item["status"] == "SUCCESS"
-
-        )
-
-        failed = sum(
-
-            1 for item in results
-
-            if item["status"] == "FAILED"
-
-        )
-
-        print("Total accounts:", len(results))
-
-        print("Successful downloads:", successful)
-
-        print("Failed downloads:", failed)
-
-        print("\nDOWNLOAD RESULTS")
-
-        for item in results:
-
-            print(
-
-                item["account"],
-
-                "=>",
-
-                item["status"]
-
-            )
-
-            if item["error"]:
-
-                print("Reason:", item["error"])
-
-        print("\nSummary:", SUMMARY_FILE)
-
-        if consolidated_file:
-
-            print(
-
-                "Centralized Excel:",
-
-                consolidated_file
-
-            )
-
-        else:
-
-            print(
-
-                "Centralized Excel was not created."
-
-            )
-
+            summary_path = save_summary(results)
+        successful = sum(item["status"] == "CLICKED" for item in results)
+        print("\n" + "=" * 65)
+        print(f"PURCHASE CLICKS FINISHED: {successful}/{len(results)} attempted accounts completed both click steps.")
+        print("Summary:", summary_path if results else SUMMARY_FILE)
         print("Chrome session remains open.")
-
         print("=" * 65)
 
 if __name__ == "__main__":

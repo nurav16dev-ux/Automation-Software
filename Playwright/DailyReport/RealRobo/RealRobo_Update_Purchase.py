@@ -13,6 +13,9 @@ from playwright.sync_api import (
     sync_playwright,
     TimeoutError as PlaywrightTimeoutError
 )
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
 
 # =========================================================
@@ -42,7 +45,7 @@ PURCHASE_OPERATORS = (("Airtel", "Airtel"), ("Vodafone Idea", "Vodafone"))
 # 2. LOAD .ENV FIRST
 # =========================================================
 
-ENV_FILE = Path(__file__).resolve().parent / ".env"
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 REQUESTED_DATE_FROM_HUB = os.getenv("RUPEEBIZ_REPORT_DATE")
 
 if not ENV_FILE.exists():

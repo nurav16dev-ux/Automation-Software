@@ -25,6 +25,9 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
 
 # =========================================================
@@ -54,7 +57,7 @@ DEBUG_FOLDER.mkdir(parents=True, exist_ok=True)
 
 SUMMARY_FILE = BASE_FOLDER / "mrobotics_export_summary.csv"
 
-ENV_FILE = Path(__file__).resolve().parent / ".env"
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 REQUESTED_DATE_FROM_HUB = os.getenv("RUPEEBIZ_REPORT_DATE")
 

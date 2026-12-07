@@ -11,12 +11,40 @@ from dotenv import dotenv_values, set_key
 _PROVIDERS = {
     "mrobo": ("MROBO", 30, "MROBOTICS"),
     "realrobo": ("RealROBO", 30, "ACCOUNT"),
+    "apis": ("APIS", 22, "APIS"),
+}
+# One APIS block in Settings; each row is one API portal login.
+# Row number -> (portal name shown in Settings, .env key prefix).
+_API_PORTAL_SLOTS = {
+    "01": ("Kohinoor API", "KOHINOOR_01"),
+    "02": ("A2Z Payments", "A2Z_01"),
+    "03": ("InstantRecharge24", "INSTANT_01"),
+    "04": ("RR Recharge", "RRRECHARGE_01"),
+    "05": ("Nexora Digitel", "NEXORA_01"),
+    "06": ("RechargePee 1", "RPEE_01"),
+    "07": ("RechargePee 2", "RPEE_02"),
+    "08": ("AllBills 1", "ALLBILLS_01"),
+    "09": ("AllBills 2", "ALLBILLS_02"),
+    "10": ("New Bansal 1", "NEWBANSAL_01"),
+    "11": ("New Bansal 2", "NEWBANSAL_02"),
+    "12": ("DigitalBiz", "DIGITALBIZ_01"),
+    "13": ("KaiRecharge", "KAI_01"),
+    "14": ("Marvalpay", "MARVALPAY_01"),
+    "15": ("MRecharge", "MRECHARGE_01"),
+    "16": ("O2Pay", "O2PAY_01"),
+    "17": ("RDP Recharge 1", "RDP_01"),
+    "18": ("RDP Recharge 2", "RDP_02"),
+    "19": ("Recharge Exchange 1", "REX_01"),
+    "20": ("Recharge Exchange 2", "REX_02"),
+    "21": ("Recharge Exchange 3", "REX_03"),
+    "22": ("RechargePayAPI", "RPAY_01"),
 }
 _credentials_lock = threading.RLock()
 
 
-class ProviderAccountStatus(TypedDict):
+class ProviderAccountStatus(TypedDict, total=False):
     account_id: str
+    name: str
     username: str
     password_configured: bool
 
@@ -44,15 +72,16 @@ def read_provider_credentials(env_file: Path) -> ProviderCredentialsResponse:
         for number in range(1, account_count + 1):
             account_id = f"{number:02d}"
             username_key, password_key = _credential_keys(key_prefix, account_id)
-            accounts.append(
-                {
-                    "account_id": account_id,
-                    "username": (values.get(username_key) or "").strip(),
-                    "password_configured": bool(
-                        (values.get(password_key) or "").strip()
-                    ),
-                }
-            )
+            account = {
+                "account_id": account_id,
+                "username": (values.get(username_key) or "").strip(),
+                "password_configured": bool(
+                    (values.get(password_key) or "").strip()
+                ),
+            }
+            if key_prefix == "APIS":
+                account["name"] = _API_PORTAL_SLOTS[account_id][0]
+            accounts.append(account)
         providers.append(
             {"id": provider_id, "label": label, "accounts": accounts}
         )
@@ -175,6 +204,8 @@ def delete_provider_account(
 def _credential_keys(key_prefix: str, account_id: str) -> tuple[str, str]:
     if key_prefix == "MROBOTICS":
         prefix = f"MROBOTICS_{account_id}"
+    elif key_prefix == "APIS":
+        prefix = _API_PORTAL_SLOTS[account_id][1]
     else:
         prefix = f"ACCOUNT_{account_id}"
     return f"{prefix}_USERNAME", f"{prefix}_PASSWORD"

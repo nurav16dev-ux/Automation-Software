@@ -11,6 +11,9 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
 
 
@@ -36,7 +39,7 @@ SUMMARY_FILE = BASE_FOLDER / "realrobo_export_summary.csv"
 # Keep the date passed by the portal before loading .env, because the portal's
 # date should take precedence over any date stored in that file.
 REQUESTED_DATE_FROM_HUB = os.getenv("RUPEEBIZ_REPORT_DATE")
-ENV_FILE = Path(__file__).resolve().parent / ".env"
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 if not ENV_FILE.exists():
     raise FileNotFoundError(f".env file not found: {ENV_FILE}")
 load_dotenv(ENV_FILE, override=True)

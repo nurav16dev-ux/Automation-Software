@@ -13,6 +13,9 @@ from playwright.sync_api import (
     sync_playwright,
     TimeoutError as PlaywrightTimeoutError
 )
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
 
 # =========================================================
@@ -44,7 +47,7 @@ SUMMARY_FILE = BASE_FOLDER / "statistics_download_summary.csv"
 # 2. LOAD .ENV FIRST
 # =========================================================
 
-ENV_FILE = Path(__file__).resolve().parent / ".env"
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 REQUESTED_DATE_FROM_HUB = os.getenv("RUPEEBIZ_REPORT_DATE")
 
 if not ENV_FILE.exists():
@@ -1171,14 +1174,17 @@ def consolidate_reports(results):
     output_sheet = output_workbook.active
     output_sheet.title = "Statistics"
 
-    # Keep only the original report headers.
-    # Do not add an ID Name or account-name column.
-    output_sheet.append(all_headers)
+    # First column: the login username (ID Name), same as the Export
+    # workbook; the original report columns follow unchanged.
+    username_by_account = {
+        account["name"]: account["username"] for account in ACCOUNTS
+    }
+    output_sheet.append(["ID Name"] + all_headers)
 
     # Append all accounts' records vertically under the original columns.
-    for _account_name, row_data in consolidated_rows:
+    for account_name, row_data in consolidated_rows:
 
-        output_sheet.append([
+        output_sheet.append([username_by_account.get(account_name, account_name)] + [
             row_data.get(header, "")
             for header in all_headers
         ])

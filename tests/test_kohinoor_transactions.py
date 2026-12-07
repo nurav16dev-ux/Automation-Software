@@ -1,0 +1,587 @@
+import importlib.util
+import os
+import sys
+import tempfile
+import time
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+
+import hub_api
+from dotenv import dotenv_values
+
+from provider_credentials import read_provider_credentials, save_provider_credentials
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "Playwright" / "DailyReport" / "APIs" / "api_transactions.py"
+sys.path.insert(0, str(SCRIPT.parent))
+sys.path.insert(0, str(SCRIPT.parent.parent))
+spec = importlib.util.spec_from_file_location("api_transactions", SCRIPT)
+kohinoor = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(kohinoor)
+kohinoor.use_portal("kohinoor")
+
+HEADERS = ["S#", "timestamp", "reqid", "ProviderName", "mn", "amt", "yourcost",
+           "balance", "status", "Op. Txn", "apirefid"]
+
+
+def portal_file(folder, rows, title_rows=0):
+    book = Workbook()
+    sheet = book.active
+    for _ in range(title_rows):
+        sheet.append(["Transaction History Details"])
+    sheet.append(HEADERS)
+    for row in rows:
+        sheet.append(row)
+    path = Path(folder) / "Transaction_History_Details.xlsx"
+    book.save(path)
+    return path
+
+
+class KohinoorWorkbookTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_ids_stay_exact_text_and_amounts_become_numbers(self):
+        raw = portal_file(self.folder, [
+            [1, "07-12-2026 10:57:04", None, None, None, None, "₹ 21.40", "₹ 265.20", "ADDREFUND", None, "2644983595644934314"],
+            [2, "07-12-2026 10:56:58", "9975962477377526247", "Airtel Mumbai", "0870523928", "₹ 22.00", "₹ -21.40", "₹ 243.81", "REFUND", None, "5346835367181975421"],
+            [3, "07-12-2026 10:53:00", "7489787174481481283", "Airtel Mumbai", 7738821656, "₹ 22.00", "₹-21.40", "₹ 265.20", "SUCCESS", "1622996545", "6983817662982479337"],
+        ], title_rows=1)
+        output, rows, data_from, data_to = kohinoor.build_workbook(
+            raw, "ACCOUNT-ID", date(2026, 12, 7), date(2026, 12, 7), self.folder)
+        self.assertEqual(rows, 3)
+        self.assertEqual(output.name, "Kohinoor_Transaction_History_2026-12-07.xlsx")
+        sheet = load_workbook(output).active
+        header = [c.value for c in sheet[1]]
+        self.assertEqual(header[0], "ID Name")
+        self.assertEqual(header[1:], HEADERS)
+        r2 = {h: c.value for h, c in zip(header, sheet[3])}
+        self.assertEqual(r2["ID Name"], "ACCOUNT-ID")
+        self.assertEqual(r2["reqid"], "9975962477377526247")
+        self.assertEqual(r2["apirefid"], "5346835367181975421")
+        self.assertEqual(r2["mn"], "0870523928")
+        self.assertEqual(r2["amt"], 22)
+        self.assertAlmostEqual(r2["yourcost"], -21.4)
+        self.assertEqual(r2["timestamp"], datetime(2026, 12, 7, 10, 56, 58))
+        r3 = {h: c.value for h, c in zip(header, sheet[4])}
+        self.assertEqual(r3["mn"], 7738821656)
+        self.assertEqual(r3["Op. Txn"], 1622996545)
+        self.assertEqual(r3["S#"], 3)
+        self.assertEqual(r3["reqid"], "7489787174481481283")
+        self.assertAlmostEqual(r3["yourcost"], -21.4)
+
+    def test_filename_uses_dates_found_in_data_not_requested(self):
+        raw = portal_file(self.folder, [
+            [1, "05-12-2026 09:00:00", "1", "X", "1", "₹ 1.00", "₹ 1.00", "₹ 1.00", "SUCCESS", "", "1"],
+            [2, "06-12-2026 09:00:00", "2", "X", "1", "₹ 1.00", "₹ 1.00", "₹ 1.00", "SUCCESS", "", "2"],
+        ])
+        output, _, data_from, data_to = kohinoor.build_workbook(
+            raw, "ID", date(2026, 12, 1), date(2026, 12, 7), self.folder)
+        self.assertEqual((data_from, data_to), (date(2026, 12, 5), date(2026, 12, 6)))
+        self.assertEqual(output.name, "Kohinoor_Transaction_History_2026-12-05_to_2026-12-06.xlsx")
+        info = {r[0]: r[1] for r in load_workbook(output)["Run Info"].iter_rows(min_row=2, values_only=True)}
+        self.assertEqual(info["Data from"], "05 Dec 2026")
+        self.assertEqual(info["Requested from"], "01 Dec 2026")
+
+    def test_empty_export_is_marked_no_data(self):
+        raw = portal_file(self.folder, [])
+        output, rows, data_from, _ = kohinoor.build_workbook(
+            raw, "ID", date(2026, 12, 7), date(2026, 12, 7), self.folder)
+        self.assertEqual(rows, 0)
+        self.assertIsNone(data_from)
+        self.assertEqual(output.name, "Kohinoor_Transaction_History_2026-12-07_NoData.xlsx")
+
+    def test_numeric_id_name_and_mixed_op_txn(self):
+        raw = portal_file(self.folder, [
+            [1, "07-12-2026 10:10:08", "4889447674177917638", "Airtel DTH", "3023138119", "₹ 556.00", "₹ -530.98", "₹ 683.38", "SUCCESS", "189588632_ANILMAHARANA", "3439577486556758667"],
+        ])
+        output, *_ = kohinoor.build_workbook(raw, "8655000000", date(2026, 12, 7), date(2026, 12, 7), self.folder)
+        sheet = load_workbook(output).active
+        header = [c.value for c in sheet[1]]
+        row = {h: c.value for h, c in zip(header, sheet[2])}
+        self.assertEqual(row["ID Name"], 8655000000)
+        self.assertEqual(row["mn"], 3023138119)
+        self.assertEqual(row["Op. Txn"], "189588632_ANILMAHARANA")
+        self.assertEqual(row["apirefid"], "3439577486556758667")
+
+    def test_numeric_ids_from_excel_are_not_rounded_when_exact(self):
+        self.assertEqual(kohinoor.as_identifier_text(1622996545), "1622996545")
+        self.assertEqual(kohinoor.as_identifier_text(" 0012 "), "0012")
+
+    def test_accounts_skip_empty_slots_and_require_pairs(self):
+        self.assertEqual(kohinoor.load_accounts({}), [])
+        accounts = kohinoor.load_accounts({"KOHINOOR_01_USERNAME": "u", "KOHINOOR_01_PASSWORD": "p"})
+        self.assertEqual(accounts[0]["name"], "Account_01")
+        with self.assertRaises(RuntimeError):
+            kohinoor.load_accounts({"KOHINOOR_01_USERNAME": "u"})
+
+
+class A2ZPortalTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_a2z_uses_its_own_keys_urls_and_filename(self):
+        kohinoor.use_portal("a2z")
+        self.assertEqual(kohinoor.REPORT_URL, "https://www.a2zpayments.in/Common/ActivePurchasesLedger_old")
+        accounts = kohinoor.load_accounts({"A2Z_01_USERNAME": "u", "A2Z_01_PASSWORD": "p",
+                                           "KOHINOOR_01_USERNAME": "x", "KOHINOOR_01_PASSWORD": "y"})
+        self.assertEqual([a["username"] for a in accounts], ["u"])
+        with tempfile.TemporaryDirectory() as folder:
+            raw = portal_file(folder, [[1, "07-12-2026 00:00:00", None, None, None, None, "₹ 88,720.23", "₹ 88,720.23", "OPENING BAL", None, None]])
+            output, rows, *_ = kohinoor.build_workbook(raw, "ID", date(2026, 12, 7), date(2026, 12, 7), folder)
+            self.assertEqual(output.name, "A2Z_Transaction_History_2026-12-07.xlsx")
+            row = [c.value for c in load_workbook(output).active[2]]
+            self.assertAlmostEqual(row[HEADERS.index("yourcost") + 1], 88720.23)
+
+    def test_hub_knows_a2z(self):
+        self.assertIs(hub_api._provider_download_config("a2z", "transactions"),
+                      hub_api.PROVIDER_TRANSACTION_JOBS["a2z"])
+
+
+INSTANT_HEADERS = ["Service Name", "MobileNo", "openingBal", "Amount", "ClosingBal", "Commission",
+                   "Direct Surcharge", "Surcharge", "Incentive", "RechargeType", "Request Date",
+                   "RequestId", "TransId", "ClientTxid", "Source", "Circle", "Status"]
+
+
+def instant_html(folder, name, rows):
+    cells = lambda r, tag: "".join(f"<{tag}>{v}</{tag}>" for v in r)
+    html = "<table border='1'><tr>" + cells(INSTANT_HEADERS, "th") + "</tr>" + "".join(
+        "<tr>" + cells(r, "td") + "</tr>" for r in rows) + "</table>"
+    path = Path(folder) / name
+    path.write_text(html, encoding="utf-8")
+    return path
+
+
+class InstantRecharge24Tests(unittest.TestCase):
+    def setUp(self):
+        kohinoor.use_portal("instant")
+
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_portal_settings(self):
+        self.assertEqual(kohinoor.LOGIN_URL, "https://instantrecharge24.com/ReCharge/LoginForm.aspx")
+        self.assertEqual(kohinoor.REPORT_URL, "https://instantrecharge24.com/ReCharge/Dealer/RechargeSearch.aspx")
+        self.assertEqual(kohinoor.portal_date(date(2026, 12, 6)), "12/6/2026")
+        self.assertEqual(kohinoor.read_portal_date("12/6/2026"), date(2026, 12, 6))
+        accounts = kohinoor.load_accounts({"INSTANT_01_USERNAME": "a", "INSTANT_01_PASSWORD": "p",
+                                           "INSTANT_02_USERNAME": "b", "INSTANT_02_PASSWORD": "q"})
+        self.assertEqual([a["name"] for a in accounts], ["Account_01"])
+
+    def test_two_accounts_html_xls_combined_into_one_workbook(self):
+        with tempfile.TemporaryDirectory() as folder:
+            one = instant_html(folder, "a.xls", [
+                ["Airtel", "9465467076", "47133.87", "199.00", "46938.75", "3.88(1.95%)", "0.00", "0.00(0%)", "0.00",
+                 "Recharge", "06-Dec-2026 10:11:26 PM", "179263", "1468266716", "2997686798913551226", "API", "", "Success"],
+            ])
+            two = instant_html(folder, "b.xls", [
+                ["Airtel", "9217670149", "47328.99", "349.00", "47328.99", "0.00(0%)", "0.00", "0.00(0%)", "0.00",
+                 "Recharge", "05-Dec-2026 10:05:46 PM", "179261", "", "5648945223313432676", "API", "", "Failed"],
+            ])
+            output, rows, data_from, data_to = kohinoor.build_combined_workbook(
+                [(one, "Truehost"), (two, "Second")], date(2026, 12, 5), date(2026, 12, 6), folder)
+            self.assertEqual(rows, 2)
+            self.assertEqual(output.name, "InstantRecharge24_Recharge_Report_2026-12-05_to_2026-12-06.xlsx")
+            sheet = load_workbook(output).active
+            header = [c.value for c in sheet[1]]
+            self.assertEqual(header, ["ID Name"] + INSTANT_HEADERS)
+            r1 = {h: c.value for h, c in zip(header, sheet[2])}
+            r2 = {h: c.value for h, c in zip(header, sheet[3])}
+            self.assertEqual((r1["ID Name"], r2["ID Name"]), ("Truehost", "Second"))
+            self.assertEqual(r1["MobileNo"], 9465467076)
+            self.assertAlmostEqual(r1["Commission"], 3.88)
+            self.assertAlmostEqual(r1["openingBal"], 47133.87)
+            self.assertEqual(r1["Request Date"], datetime(2026, 12, 6, 22, 11, 26))
+            self.assertEqual(r1["RequestId"], 179263)
+            self.assertEqual(r1["TransId"], 1468266716)
+            self.assertEqual(r1["ClientTxid"], "2997686798913551226")
+            self.assertEqual(r2["Status"], "Failed")
+
+    def test_settings_row_for_instant_account(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text("KOHINOOR_01_USERNAME=k\nKOHINOOR_01_PASSWORD=x\n", encoding="utf-8")
+            save_provider_credentials(env, "apis", [
+                {"account_id": "03", "username": "first", "password": "p1"}])
+            saved = dotenv_values(env)
+            result = read_provider_credentials(env)
+        self.assertEqual(saved["INSTANT_01_USERNAME"], "first")
+        rows = {a["account_id"]: a["name"] for a in next(p for p in result["providers"] if p["id"] == "apis")["accounts"]}
+        self.assertEqual(rows["03"], "InstantRecharge24")
+        self.assertEqual(rows["04"], "RR Recharge")
+        self.assertIn("instant", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class RRRechargeTests(unittest.TestCase):
+    def setUp(self):
+        kohinoor.use_portal("rr")
+
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_portal_settings_and_workbook(self):
+        self.assertEqual(kohinoor.LOGIN_URL, "https://rrrecharge.org/Login")
+        self.assertEqual(kohinoor.REPORT_URL, "https://rrrecharge.org/RechargeReport")
+        self.assertEqual(kohinoor.portal_date(date(2026, 12, 6)), "06 Dec 2026")
+        self.assertEqual(kohinoor.read_portal_date("6 Dec 2026"), date(2026, 12, 6))
+        headers = ["#", "TransactionID", "AccountNo", "Operator", "DateTime", "Opening", "Amount", "Debit",
+                   "Comm", "Closing", "Status", "RefundStatus", "Live ID", "APIRequestID", "RequestMode"]
+        with tempfile.TemporaryDirectory() as folder:
+            book = Workbook()
+            book.active.append(headers)
+            book.active.append(["1", "TX123456", "9876543210", "Airtel", "06 Dec 2026 10:11:26 PM", "100.50",
+                                "199", "195.12", "3.88", "-94.62", "Success", "", "LIVE1", "2997686798913551226", "API"])
+            raw = Path(folder) / "export.xlsx"
+            book.save(raw)
+            output, rows, data_from, _ = kohinoor.build_workbook(raw, "8655681213", date(2026, 12, 6), date(2026, 12, 6), folder)
+            self.assertEqual(output.name, "RRRecharge_Recharge_Report_2026-12-06.xlsx")
+            sheet = load_workbook(output).active
+            header = [c.value for c in sheet[1]]
+            row = {h: c.value for h, c in zip(header, sheet[2])}
+            self.assertEqual(row["ID Name"], 8655681213)
+            self.assertEqual(row["AccountNo"], 9876543210)
+            self.assertEqual(row["APIRequestID"], "2997686798913551226")
+            self.assertAlmostEqual(row["Debit"], 195.12)
+            self.assertAlmostEqual(row["Comm"], 3.88)
+            self.assertEqual(row["DateTime"], datetime(2026, 12, 6, 22, 11, 26))
+        self.assertIn("rr", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class NexoraTests(unittest.TestCase):
+    def setUp(self):
+        kohinoor.use_portal("nexora")
+
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_portal_settings_and_workbook(self):
+        self.assertEqual(kohinoor.LOGIN_URL, "https://nexoradigitel.com/login")
+        self.assertEqual(kohinoor.REPORT_URL, "https://nexoradigitel.com/dashboard/user/recharge/history")
+        with tempfile.TemporaryDirectory() as folder:
+            book = Workbook()
+            book.active.append(["Txn ID", "Number", "Operator", "Amount", "Status", "Date"])
+            book.active.append(["0012345", "9876543210", "Jio", "₹199.00", "Success", "06/12/2026 10:11:26 PM"])
+            raw = Path(folder) / "export.xlsx"
+            book.save(raw)
+            output, rows, data_from, _ = kohinoor.build_workbook(raw, "9000000000", date(2026, 12, 6), date(2026, 12, 6), folder)
+            self.assertEqual(output.name, "Nexora_Transaction_History_2026-12-06.xlsx")
+            sheet = load_workbook(output).active
+            header = [c.value for c in sheet[1]]
+            row = {h: c.value for h, c in zip(header, sheet[2])}
+            self.assertEqual(header[0], "ID Name")
+            self.assertEqual(row["Txn ID"], "0012345")
+            self.assertEqual(row["Number"], 9876543210)
+            self.assertAlmostEqual(row["Amount"], 199.0)
+            self.assertEqual(row["Date"], datetime(2026, 12, 6, 22, 11, 26))
+        self.assertIn("nexora", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+    def test_settings_row(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text("", encoding="utf-8")
+            result = read_provider_credentials(env)
+            save_provider_credentials(env, "apis", [{"account_id": "05", "username": "only", "password": "pw"}])
+            self.assertEqual(dotenv_values(env)["NEXORA_01_USERNAME"], "only")
+        rows = {a["account_id"]: a["name"] for a in next(p for p in result["providers"] if p["id"] == "apis")["accounts"]}
+        self.assertEqual(rows["05"], "Nexora Digitel")
+        self.assertEqual(rows["06"], "RechargePee 1")
+        self.assertEqual(rows["07"], "RechargePee 2")
+        self.assertEqual(rows["08"], "AllBills 1")
+        self.assertEqual(rows["09"], "AllBills 2")
+        self.assertEqual(rows["10"], "New Bansal 1")
+        self.assertEqual(rows["11"], "New Bansal 2")
+        self.assertEqual(rows["12"], "DigitalBiz")
+        self.assertEqual(rows["13"], "KaiRecharge")
+        self.assertEqual(rows["14"], "Marvalpay")
+        accounts = kohinoor.load_accounts({"NEXORA_01_USERNAME": "a", "NEXORA_01_PASSWORD": "x",
+                                           "NEXORA_02_USERNAME": "b", "NEXORA_02_PASSWORD": "y"})
+        self.assertEqual([a["username"] for a in accounts], ["a"])
+
+
+class RechargePeeTests(unittest.TestCase):
+    def setUp(self):
+        kohinoor.use_portal("rpee")
+
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_portal_settings_and_workbook(self):
+        self.assertEqual(kohinoor.LOGIN_URL, "https://www.rechargepee.co.in/login")
+        self.assertEqual(kohinoor.REPORT_URL, "https://www.rechargepee.co.in/reports/recharge_report")
+        with tempfile.TemporaryDirectory() as folder:
+            book = Workbook()
+            book.active.append(["Recharge ID", "Date & Time", "Operator", "Number", "Amount", "Status", "Client ID"])
+            book.active.append(["380841", "07-12-2026 13:36:11\n07-12-2026 13:36:14\n3 sec", "Airtel",
+                                "9101366795", "349", "Success", "8939276592377644476"])
+            raw = Path(folder) / "export.xlsx"
+            book.save(raw)
+            output, rows, data_from, _ = kohinoor.build_workbook(raw, "9000000000", date(2026, 12, 7), date(2026, 12, 7), folder)
+            self.assertEqual(output.name, "RechargePee_Recharge_Report_2026-12-07.xlsx")
+            sheet = load_workbook(output).active
+            header = [c.value for c in sheet[1]]
+            row = {h: c.value for h, c in zip(header, sheet[2])}
+            self.assertEqual(row["Recharge ID"], 380841)
+            self.assertEqual(row["Client ID"], "8939276592377644476")
+            self.assertEqual(row["Date & Time"], datetime(2026, 12, 7, 13, 36, 11))
+        self.assertIn("rpee", hub_api.PROVIDER_TRANSACTION_JOBS)
+        accounts = kohinoor.load_accounts({"RPEE_01_USERNAME": "a", "RPEE_01_PASSWORD": "x",
+                                           "RPEE_02_USERNAME": "b", "RPEE_02_PASSWORD": "y"})
+        self.assertEqual([a["username"] for a in accounts], ["a", "b"])
+
+
+class AllBillsTests(unittest.TestCase):
+    def setUp(self):
+        kohinoor.use_portal("allbills")
+
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_portal_settings_and_workbook(self):
+        self.assertEqual(kohinoor.REPORT_URL, "https://allbills.in/reports/my-recent-orders")
+        self.assertEqual(kohinoor.MAX_ACCOUNT_SLOTS, 2)
+        self.assertEqual(kohinoor.allbills_range_label(date(2026, 12, 6), date(2026, 12, 6)), "6 Dec 2026")
+        self.assertEqual(kohinoor.allbills_range_label(date(2026, 12, 1), date(2026, 12, 6)), "1 Dec \u2013 6 Dec 2026")
+        with tempfile.TemporaryDirectory() as folder:
+            book = Workbook()
+            book.active.append(["AllBillsOrder No", "User Order No", "Time", "Operator", "number", "Amount",
+                                "Reference", "Status", "Discount", "Paid", "Before Bal", "After Bal"])
+            book.active.append([1796626562497, "3185545445428757485", "07-Dec-2026 12:25:27 PM", "Vi", "9921718705",
+                                "398", "", "Failed", "0", "0", "401351.75", "401732.84"])
+            raw = Path(folder) / "export.xlsx"
+            book.save(raw)
+            output, rows, data_from, _ = kohinoor.build_workbook(raw, "9522951213", date(2026, 12, 7), date(2026, 12, 7), folder)
+            self.assertEqual(output.name, "AllBills_Orders_2026-12-07.xlsx")
+            sheet = load_workbook(output).active
+            header = [c.value for c in sheet[1]]
+            row = {h: c.value for h, c in zip(header, sheet[2])}
+            self.assertEqual(row["AllBillsOrder No"], 1796626562497)
+            self.assertEqual(row["User Order No"], "3185545445428757485")
+            self.assertEqual(row["Time"], datetime(2026, 12, 7, 12, 25, 27))
+            self.assertAlmostEqual(row["After Bal"], 401732.84)
+        self.assertIn("allbills", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class NewBansalTests(unittest.TestCase):
+    def setUp(self):
+        kohinoor.use_portal("newbansal")
+
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_one_workbook_per_id(self):
+        self.assertEqual(kohinoor.LOGIN_URL, "https://newbansalrecharge.com/Login")
+        self.assertEqual(kohinoor.REPORT_URL, "https://newbansalrecharge.com/RechargeReport")
+        headers = ["#", "TransactionID", "AccountNo", "DateTime", "Amount", "Status"]
+        with tempfile.TemporaryDirectory() as folder:
+            results = []
+            for number, (user, tx) in enumerate([("1111111111", "S26A"), ("2222222222", "S26B")], start=1):
+                book = Workbook()
+                book.active.append(headers)
+                book.active.append(["1", tx, "9627715890", "07 Dec 2026\n02:24:33:537\nPM", "399", "SUCCESS"])
+                raw = Path(folder) / f"raw{number}.xlsx"
+                book.save(raw)
+                results.append({"account": f"Account_0{number}", "status": "SUCCESS", "file_path": str(raw),
+                                "id_name": user, "filename": "", "details": ""})
+            old = kohinoor.BASE_FOLDER
+            kohinoor.BASE_FOLDER = Path(folder)
+            try:
+                kohinoor.finish(results, date(2026, 12, 7), date(2026, 12, 7))
+            finally:
+                kohinoor.BASE_FOLDER = old
+            names = sorted(r["filename"] for r in results)
+            self.assertEqual(names, ["NewBansal_Recharge_Report_1111111111_2026-12-07.xlsx",
+                                     "NewBansal_Recharge_Report_2222222222_2026-12-07.xlsx"])
+            first = load_workbook(Path(folder) / names[0]).active
+            self.assertEqual(first.max_row, 2)
+            self.assertEqual(first["A2"].value, 1111111111)
+            self.assertEqual(first["E2"].value, datetime(2026, 12, 7, 14, 24, 33))
+        self.assertIn("newbansal", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class DigitalBizTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_kohinoor(self):
+        kohinoor.use_portal("digitalbiz")
+        self.assertEqual(kohinoor.KIND, "ledger")
+        self.assertEqual(kohinoor.REPORT_URL, "https://www.digitalbiz.co.in/Common/ActivePurchasesLedger_old")
+        self.assertEqual(kohinoor.OUTPUT_PREFIX, "DigitalBiz_Transaction_History_")
+        self.assertIn("digitalbiz", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class KaiRechargeTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_portal_and_dates(self):
+        kohinoor.use_portal("kai")
+        self.assertEqual(kohinoor.LOGIN_URL, "https://kairecharge.in/login")
+        self.assertEqual(kohinoor.REPORT_URL, "https://kairecharge.in/Recharge")
+        self.assertEqual(kohinoor.parse_timestamp("07-Dec-2026 02:49:10 PM"), datetime(2026, 12, 7, 14, 49, 10))
+        self.assertIn("kai", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class MarvalpayTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_rr_in_shared_session(self):
+        kohinoor.use_portal("marvalpay")
+        self.assertEqual(kohinoor.KIND, "rr_report")
+        self.assertTrue(kohinoor.SHARED_SESSION)
+        self.assertEqual(kohinoor.REPORT_URL, "https://marvalpay.in/RechargeReport")
+        kohinoor.use_portal("rr")
+        self.assertFalse(kohinoor.SHARED_SESSION)
+        self.assertIn("marvalpay", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class MRechargeTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_pages_as_rr_in_shared_session(self):
+        kohinoor.use_portal("mrecharge")
+        self.assertEqual(kohinoor.KIND, "rr_report")
+        self.assertTrue(kohinoor.SHARED_SESSION)
+        self.assertEqual(kohinoor.REPORT_URL, "https://mrecharge.live/RechargeReport")
+        self.assertIn("mrecharge", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class O2PayTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_pages_and_date_reading(self):
+        kohinoor.use_portal("o2pay")
+        self.assertEqual(kohinoor.KIND, "o2pay")
+        self.assertEqual(kohinoor.LOGIN_URL, "https://o2pay.in/home/login")
+        self.assertEqual(kohinoor.REPORT_URL, "https://o2pay.in/Report/GetProjects")
+        self.assertEqual(kohinoor._shown_date("07/12/2026"), date(2026, 12, 7))
+        self.assertEqual(kohinoor._shown_date("2026-12-07"), date(2026, 12, 7))
+        self.assertIsNone(kohinoor._shown_date(""))
+        self.assertIn("o2pay", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+    def test_us_style_timestamps_read_month_first(self):
+        kohinoor.use_portal("o2pay")
+        self.assertEqual(kohinoor.parse_timestamp("12/06/2026 10:15:00 AM"), datetime(2026, 12, 6, 10, 15))
+        self.assertEqual(kohinoor.parse_timestamp("12/06/2026 14:15:00"), datetime(2026, 12, 6, 14, 15))
+        kohinoor.use_portal("kohinoor")
+        self.assertEqual(kohinoor.parse_timestamp("06/12/2026 14:15:00"), datetime(2026, 12, 6, 14, 15))
+
+
+class RDPTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_pages_and_columns(self):
+        kohinoor.use_portal("rdp")
+        self.assertEqual(kohinoor.LOGIN_URL, "https://rdprecharge.com/Account/Index")
+        self.assertEqual(kohinoor.MAX_ACCOUNT_SLOTS, 2)
+        self.assertFalse(kohinoor.SEPARATE_WORKBOOKS)
+        self.assertEqual(kohinoor.REPORT_URL, "https://rdprecharge.com/RechargeReport/Recharge2")
+        self.assertEqual(kohinoor.column_kind("RecDate"), "timestamp")
+        self.assertEqual(kohinoor.column_kind("UserReqId"), "text")
+        self.assertEqual(kohinoor.column_kind("OP_Bal"), "amount")
+        self.assertIn("rdp", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class RechargeExchangeTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_pages_and_shared_session(self):
+        kohinoor.use_portal("rex")
+        self.assertTrue(kohinoor.SHARED_SESSION)  # your Chrome, real location
+        self.assertTrue(kohinoor.REAL_LOCATION)
+        self.assertEqual(kohinoor.MAX_ACCOUNT_SLOTS, 3)
+        self.assertEqual(kohinoor.REPORT_URL, "https://rechargeexchange.com/User/Report/PurchaseReport")
+        self.assertIn("rex", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class RechargePayAPITests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_portal_and_columns(self):
+        kohinoor.use_portal("rpay")
+        self.assertEqual(kohinoor.LOGIN_URL, "http://rechargepayapi.in/")
+        self.assertEqual(kohinoor.column_kind("REQUESTON"), "timestamp")
+        self.assertEqual(kohinoor.column_kind("APIREF.ID"), "text")
+        self.assertEqual(kohinoor.parse_timestamp("07 Dec 2026 07:25:14 PM"), datetime(2026, 12, 7, 19, 25, 14))
+        self.assertIn("rpay", hub_api.PROVIDER_TRANSACTION_JOBS)
+
+
+class ProgressUsernameTests(unittest.TestCase):
+    def test_progress_shows_username_not_slot(self):
+        import provider_progress
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "progress.csv"
+            env = {"RUPEEBIZ_PROGRESS_FILE": str(path), "RUPEEBIZ_ACCOUNT_ENV_PREFIX": "MROBOTICS",
+                   "MROBOTICS_02_USERNAME": "user-two"}
+            old = {key: os.environ.get(key) for key in env}
+            os.environ.update(env)
+            try:
+                provider_progress.save_provider_progress([
+                    {"account": "Account_01", "id_name": "api-user", "status": "SUCCESS"},
+                    {"account": "Account_02", "status": "FAILED"},
+                    {"account": "Account_03", "status": "FAILED"},
+                ])
+            finally:
+                for key, value in old.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+            text = path.read_text(encoding="utf-8-sig")
+        self.assertIn("api-user,SUCCESS", text)
+        self.assertIn("user-two,FAILED", text)
+        self.assertIn("Account_03,FAILED", text)  # no username configured: keep the slot name
+
+
+class KohinoorHubTests(unittest.TestCase):
+    def test_settings_page_has_one_apis_block_with_both_portals(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text("KOHINOOR_01_USERNAME=someone\nKOHINOOR_01_PASSWORD=secret\n", encoding="utf-8")
+            result = read_provider_credentials(env)
+            save_provider_credentials(env, "apis", [{"account_id": "02", "username": "other", "password": "pw2"}])
+            saved = dotenv_values(env)
+        apis = [p for p in result["providers"] if p["id"] == "apis"]
+        self.assertEqual(len(apis), 1)
+        self.assertEqual(apis[0]["label"], "APIS")
+        rows = {a["account_id"]: a for a in apis[0]["accounts"]}
+        self.assertEqual(rows["01"]["name"], "Kohinoor API")
+        self.assertEqual(rows["01"]["username"], "someone")
+        self.assertTrue(rows["01"]["password_configured"])
+        self.assertEqual(rows["02"]["name"], "A2Z Payments")
+        self.assertFalse(rows["02"]["password_configured"])
+        self.assertNotIn("secret", repr(result))
+        self.assertEqual(saved["A2Z_01_USERNAME"], "other")
+        self.assertEqual(saved["A2Z_01_PASSWORD"], "pw2")
+        self.assertEqual(saved["KOHINOOR_01_USERNAME"], "someone")
+        self.assertFalse({"kohinoor", "a2z"} & {p["id"] for p in result["providers"]})
+
+    def test_report_finder_accepts_actual_date_filename(self):
+        with tempfile.TemporaryDirectory() as folder:
+            job = dict(hub_api.PROVIDER_TRANSACTION_JOBS["kohinoor"], folder=Path(folder))
+            started = time.time_ns()
+            time.sleep(0.01)
+            made = Path(folder) / "Kohinoor_Transaction_History_2026-12-05_to_2026-12-06.xlsx"
+            made.write_bytes(b"x")
+            found = hub_api._find_provider_download_report(
+                job, "transactions", started, date_from=date(2026, 12, 1), date_to=date(2026, 12, 7))
+            self.assertEqual(found, made)
+        self.assertIs(hub_api._provider_download_config("kohinoor", "transactions"),
+                      hub_api.PROVIDER_TRANSACTION_JOBS["kohinoor"])
+
+
+if __name__ == "__main__":
+    unittest.main()
