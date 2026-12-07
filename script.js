@@ -1297,6 +1297,32 @@ function renderProviderAccountResults(
     }
 }
 
+async function saveProviderPurchaseSummary(label, accounts) {
+    const csvCell = value => {
+        let text = String(value ?? "");
+        if (/^[\s]*[=+\-@]/.test(text)) text = "'" + text;
+        return '"' + text.replaceAll('"', '""') + '"';
+    };
+    const rows = [
+        providerUpdateResultColumns.map(column => column.label),
+        ...accounts.map(account =>
+            providerUpdateResultColumns.map(column => account[column.field] ?? "")
+        )
+    ];
+    const contents = rows.map(row => row.map(csvCell).join(",")).join("\r\n");
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const name = label + " Purchase Update Summary " + timestamp + ".csv";
+    try {
+        await saveReports([new File([contents], name, { type: "text/csv" })], "Provider Purchase Update");
+    } catch (error) {
+        throw new Error(
+            "The purchase update finished, but its summary could not be saved to Generated Reports: "
+            + error.message
+        );
+    }
+    return name;
+}
+
 async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
     const providerName = provider === "realrobo" ? "RealROBO" : "MROBO";
     const reportName = {
@@ -1457,12 +1483,19 @@ async function runProviderPurchaseUpdate(button, panel, status) {
                     + completedAccounts + " " + summaryLabel + " received.";
                 continue;
             }
+            const summaryName = Array.isArray(job.accounts) && job.accounts.length
+                ? await saveProviderPurchaseSummary(label, job.accounts)
+                : "";
             if (job.status === "completed") {
-                status.textContent = resultTitle + " finished. Per-account results are shown below.";
-                addAudit("Provider Purchase Update", label + " · summary: " + job.summary);
+                status.textContent = resultTitle + " finished. Summary saved to Generated Reports"
+                    + (summaryName ? ": " + summaryName : "") + ".";
+                addAudit("Provider Purchase Update", label + " · summary: " + (summaryName || job.summary));
                 break;
             }
-            throw new Error(job.detail || (label + " purchase updater failed. Check the Desktop summary report."));
+            throw new Error(
+                (job.detail || (label + " purchase updater failed. Check the Desktop summary report."))
+                + (summaryName ? " Account summary saved to Generated Reports: " + summaryName + "." : "")
+            );
         }
     } catch (error) {
         status.textContent = error.message;
