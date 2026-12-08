@@ -599,6 +599,24 @@ class YTCPayTests(unittest.TestCase):
         self.assertIn("ytcpay", hub_api.PROVIDER_TRANSACTION_JOBS)
 
 
+class ApisPasswordTests(unittest.TestCase):
+    def test_apis_password_is_checked(self):
+        saved = hub_api.APIS_PAGE_PASSWORD
+        try:
+            hub_api.APIS_PAGE_PASSWORD = "test-pass"
+            hub_api.require_apis_access("test-pass")
+            for wrong in (None, "", "nope"):
+                with self.assertRaises(hub_api.HTTPException) as caught:
+                    hub_api.require_apis_access(wrong)
+                self.assertEqual(caught.exception.status_code, 401)
+            hub_api.APIS_PAGE_PASSWORD = ""
+            with self.assertRaises(hub_api.HTTPException) as caught:
+                hub_api.require_apis_access("test-pass")
+            self.assertEqual(caught.exception.status_code, 503)
+        finally:
+            hub_api.APIS_PAGE_PASSWORD = saved
+
+
 class FileNameTests(unittest.TestCase):
     def test_centralized_and_id_names(self):
         import report_paths

@@ -77,11 +77,12 @@ PROVIDER_ENV_FILE = PLAYWRIGHT_HOME / "DailyReport" / ".env"
 PROVIDER_CREDENTIALS_ACCESS_PASSWORD = os.environ.pop(
     "RUPEEBIZ_PROVIDER_CREDENTIALS_PASSWORD", ""
 )
-DEFAULT_PLAYWRIGHT_PYTHON = (
-    PLAYWRIGHT_HOME / "venv" / "Scripts" / "python.exe"
-    if (PLAYWRIGHT_HOME / "venv" / "Scripts" / "python.exe").is_file()
-    else Path(r"C:\Playwright\venv\Scripts\python.exe")
-)
+# The bots run with the same Python as the hub (the .runtime environment that
+# run.bat builds on this laptop), so no PC-specific Python path is needed.
+DEFAULT_PLAYWRIGHT_PYTHON = Path(sys.executable)
+# Password for the APIs page (RUPEEBIZ_APIS_PASSWORD in .env). Kept out of the
+# bots' environment, never written in the code.
+APIS_PAGE_PASSWORD = os.environ.pop("RUPEEBIZ_APIS_PASSWORD", "")
 PLAYWRIGHT_PYTHON = Path(
     os.environ.get("RUPEEBIZ_PLAYWRIGHT_PYTHON", str(DEFAULT_PLAYWRIGHT_PYTHON))
 )
@@ -355,6 +356,19 @@ def require_provider_credentials_access(password: str | None) -> None:
         PROVIDER_CREDENTIALS_ACCESS_PASSWORD.encode("utf-8"),
     ):
         raise HTTPException(401, "The provider credentials password is incorrect.")
+
+
+def require_apis_access(password: str | None) -> None:
+    if not APIS_PAGE_PASSWORD:
+        raise HTTPException(503, "The APIs page password is not set. Add RUPEEBIZ_APIS_PASSWORD to .env.")
+    if not password or not hmac.compare_digest(password.encode("utf-8"), APIS_PAGE_PASSWORD.encode("utf-8")):
+        raise HTTPException(401, "The APIs password is incorrect.")
+
+
+@app.post("/api/providers/apis/unlock")
+def unlock_apis_page(payload: ProviderCredentialUnlockRequest):
+    require_apis_access(payload.password)
+    return JSONResponse({"unlocked": True}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/settings/provider-credentials/unlock")
@@ -890,8 +904,11 @@ def start_provider_download(
     business_date: date | None = Form(None),
     date_from: date | None = Form(None),
     date_to: date | None = Form(None),
+    apis_password: str | None = Header(default=None, alias="X-APIs-Password"),
 ):
     job = _provider_download_config(provider, operation)
+    if operation == "transactions":
+        require_apis_access(apis_password)  # APIs page is password protected
     if not PLAYWRIGHT_PYTHON.is_file():
         raise HTTPException(
             503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}."

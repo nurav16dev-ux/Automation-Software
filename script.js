@@ -25,6 +25,52 @@ const pages = {
     audit: "Audit History"
 };
 let providerCredentialsAccessPassword = "";
+let apisAccessPassword = "";  // APIs page password; cleared when you leave the page
+
+function setApisLocked(locked) {
+    const form = document.getElementById("apisUnlockForm");
+    const content = document.getElementById("apisContent");
+    if (!form || !content) return;
+    form.hidden = !locked;
+    content.hidden = locked;
+    if (locked) {
+        apisAccessPassword = "";
+        form.reset();
+    }
+}
+
+document.getElementById("apisUnlockForm")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = form.querySelector("#apisPassword");
+    const status = form.querySelector("#apisUnlockStatus");
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    status.hidden = false;
+    status.textContent = "Checking password…";
+    try {
+        const response = await fetch("/api/providers/apis/unlock", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password: input.value }),
+            cache: "no-store"
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            input.value = "";
+            throw new Error(payload.detail || "Could not unlock the APIs page.");
+        }
+        const password = input.value;
+        setApisLocked(false);
+        apisAccessPassword = password;
+        status.textContent = "";
+        status.hidden = true;
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+});
 
 
 /* ---------- REPORT CONFIGURATION ---------- */
@@ -407,6 +453,10 @@ function navigateTo(page) {
 
     if (!pages[page]) {
         return;
+    }
+
+    if (page !== "provider-apis" || !apisAccessPassword) {
+        setApisLocked(true);  // ask for the APIs password every time the page is opened
     }
 
     if (page !== "credentials") {
@@ -1378,9 +1428,11 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
     const resultTitle = providerName + " " + reportName;
     if (clearPrevious) clearProviderAccountResults(panel);
     renderProviderAccountResults(panel, [], null, resultTitle);
+    const startHeaders = { "Content-Type": "application/x-www-form-urlencoded" };
+    if (operation === "transactions") startHeaders["X-APIs-Password"] = apisAccessPassword;
     const startResponse = await fetch("/api/providers/downloads/" + provider + "/" + operation, {
         method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        headers: startHeaders,
         body: new URLSearchParams(payload),
         cache: "no-store"
     });

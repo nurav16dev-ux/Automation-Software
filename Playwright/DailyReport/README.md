@@ -44,7 +44,7 @@ Run a script by hand from its folder, for example:
 
 ```
 cd Playwright\DailyReport\APIs
-C:\Playwright\venv\Scripts\python.exe Download_A2Z_Transactions.py
+..\..\..\.runtime\Scripts\python.exe Download_A2Z_Transactions.py
 ```
 
 Chrome must be running with remote debugging on port 9222 (`run.bat` starts it).
@@ -60,3 +60,11 @@ Reports are saved in `<Provider>_Reports` folders on the Desktop of whoever runs
 found from Windows itself (a Desktop moved into OneDrive is found too). No PC name or user
 name is written in the code, so the hub works the same on another laptop.
 To use a different folder, add `RUPEEBIZ_REPORTS_DIR=D:\Reports` (any folder) to the `.env` file next to `hub_api.py`.
+
+## Using the hub on another laptop
+
+Copy the folder and double-click `run.bat`. It checks the `.runtime` Python environment;
+if it was copied from another PC it is rebuilt for this laptop, and the packages in
+`requirements.txt` (including Playwright) are installed. The bots use that same Python,
+so there is no `C:\Playwright\venv` or user-name path to fix by hand. Only Python 3 and
+Google Chrome need to be installed on the laptop.
