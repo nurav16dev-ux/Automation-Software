@@ -15,6 +15,8 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -37,7 +39,7 @@ LONGITUDE = 72.9935
 LOCATION_ACCURACY = 50
 MAX_ACCOUNT_SLOTS = 30
 
-BASE_FOLDER = Path.home() / "Desktop" / "RealRobo_Reports"
+BASE_FOLDER = REPORTS_ROOT / "RealRobo_Reports"
 DEBUG_FOLDER = BASE_FOLDER / "Debug"
 BASE_FOLDER.mkdir(parents=True, exist_ok=True)
 DEBUG_FOLDER.mkdir(parents=True, exist_ok=True)
@@ -60,7 +62,7 @@ REPORT_DATE = datetime.strptime(
 ).date()
 EXPECTED_DATE = REPORT_DATE.strftime("%Y-%m-%d")
 DISPLAY_DATE = REPORT_DATE.strftime("%d %b %Y")
-CONSOLIDATED_FILE = BASE_FOLDER / f"RealRobo_Export_Centralized_{EXPECTED_DATE}.xlsx"
+CONSOLIDATED_FILE = BASE_FOLDER / centralized_name("Export", REPORT_DATE)  # Centralized Export 06-12-2026.xlsx
 
 
 def required_env(key):
@@ -128,7 +130,7 @@ def body_text(page):
 
 
 def account_folder(account_name):
-    folder = BASE_FOLDER / account_name
+    folder = BASE_FOLDER / id_folder_name(ACCOUNTS, account_name)  # ID name, not Account_01
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -461,7 +463,9 @@ def download_export(page, account_name):
         raise RuntimeError(f"Browser reported a download failure: {failure}")
 
     filename = Path(download.suggested_filename or "RealRobo_Export.csv").name
-    destination = account_folder(account_name) / filename
+    folder = account_folder(account_name)
+    # <ID name> Export 06-12-2026.csv
+    destination = folder / f"{folder.name} Export {date_label(REPORT_DATE)}{Path(filename).suffix or '.csv'}"
     if destination.exists():
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         destination = destination.with_name(f"{destination.stem}_{stamp}{destination.suffix}")
@@ -742,12 +746,12 @@ def existing_export_results():
     supported = {".csv", ".xlsx", ".xlsm"}
     for account in ACCOUNTS:
         name = account["name"]
-        folder = BASE_FOLDER / name
+        folder = BASE_FOLDER / id_folder_name(ACCOUNTS, name)
         candidates = [
             path for path in folder.glob("*")
             if path.is_file()
             and path.suffix.lower() in supported
-            and EXPECTED_DATE in path.name
+            and (EXPECTED_DATE in path.name or date_label(REPORT_DATE) in path.name)
         ] if folder.exists() else []
         if candidates:
             newest = max(candidates, key=lambda path: path.stat().st_mtime)

@@ -53,3 +53,10 @@ To add another API portal built on the same software, add it to `PORTALS` in
 `APIs/api_transactions.py`, copy a `Download_*_Transactions.py` entry file, and
 register it in `hub_api.py` (`PROVIDER_TRANSACTION_JOBS`), `provider_credentials.py`
 (`_API_PORTAL_SLOTS`) and `index.html` (APIs page).
+
+## Where reports are saved
+
+Reports are saved in `<Provider>_Reports` folders on the Desktop of whoever runs the hub,
+found from Windows itself (a Desktop moved into OneDrive is found too). No PC name or user
+name is written in the code, so the hub works the same on another laptop.
+To use a different folder, add `RUPEEBIZ_REPORTS_DIR=D:\Reports` (any folder) to the `.env` file next to `hub_api.py`.

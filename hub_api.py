@@ -18,6 +18,12 @@ sys.path.append(str(BASE / "hub_deps"))
 from dotenv import load_dotenv
 
 load_dotenv(BASE / ".env")
+sys.path.append(str(BASE / "Playwright" / "DailyReport"))
+from report_paths import REPORTS_ROOT  # dynamic save folder: this PC's Desktop, or RUPEEBIZ_REPORTS_DIR
+from report_paths import centralized_name  # Centralized <Report> <dd-mm-yyyy>.xlsx
+
+# Every bot started by the hub saves under the same folder.
+os.environ["RUPEEBIZ_REPORTS_DIR"] = str(REPORTS_ROOT)
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -83,16 +89,14 @@ PROVIDER_STAT_JOBS = {
     "mrobo": {
         "label": "MROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO" / "mrobo_all.py",
-        "report": Path.home()
-        / "Desktop"
+        "report": REPORTS_ROOT
         / "MRobotics_Reports"
         / "MRobotics_Statistics_Centralized.xlsx",
     },
     "realrobo": {
         "label": "RealROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo" / "RR_all.py",
-        "report": Path.home()
-        / "Desktop"
+        "report": REPORTS_ROOT
         / "RealRobo_Reports"
         / "RealRobo_Statistics_Centralized.xlsx",
     },
@@ -101,13 +105,13 @@ PROVIDER_EXPORT_JOBS = {
     "mrobo": {
         "label": "MROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO" / "Export_mrobo.py",
-        "folder": Path.home() / "Desktop" / "MRobotics_Reports",
+        "folder": REPORTS_ROOT / "MRobotics_Reports",
         "prefix": "MRobotics_Export_Centralized_",
     },
     "realrobo": {
         "label": "RealROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo" / "Export_realrobo.py",
-        "folder": Path.home() / "Desktop" / "RealRobo_Reports",
+        "folder": REPORTS_ROOT / "RealRobo_Reports",
         "prefix": "RealRobo_Export_Centralized_",
     },
 }
@@ -115,13 +119,13 @@ PROVIDER_PURCHASE_REPORT_JOBS = {
     "mrobo": {
         "label": "MROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO" / "Download_Purchase_MROBO.py",
-        "folder": Path.home() / "Desktop" / "MRobotics_Reports",
+        "folder": REPORTS_ROOT / "MRobotics_Reports",
         "prefix": "MROBO_Purchase_Centralized_",
     },
     "realrobo": {
         "label": "RealROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo" / "Download_Purchase_RealRobo.py",
-        "folder": Path.home() / "Desktop" / "RealRobo_Reports",
+        "folder": REPORTS_ROOT / "RealRobo_Reports",
         "prefix": "RealRobo_Purchase_Centralized_",
     },
 }
@@ -129,139 +133,139 @@ PROVIDER_TRANSACTION_JOBS = {
     "kohinoor": {
         "label": "Kohinoor API",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_Kohinoor_Transactions.py",
-        "folder": Path.home() / "Desktop" / "Kohinoor_Reports",
+        "folder": REPORTS_ROOT / "Kohinoor_Reports",
         "prefix": "Kohinoor_Transaction_History_",
     },
     "a2z": {
         "label": "A2Z Payments",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_A2Z_Transactions.py",
-        "folder": Path.home() / "Desktop" / "A2Z_Reports",
+        "folder": REPORTS_ROOT / "A2Z_Reports",
         "prefix": "A2Z_Transaction_History_",
     },
     "instant": {
         "label": "InstantRecharge24",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_InstantRecharge24_Transactions.py",
-        "folder": Path.home() / "Desktop" / "InstantRecharge24_Reports",
+        "folder": REPORTS_ROOT / "InstantRecharge24_Reports",
         "prefix": "InstantRecharge24_Recharge_Report_",
     },
     "rr": {
         "label": "RR Recharge",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RRRecharge_Transactions.py",
-        "folder": Path.home() / "Desktop" / "RRRecharge_Reports",
+        "folder": REPORTS_ROOT / "RRRecharge_Reports",
         "prefix": "RRRecharge_Recharge_Report_",
     },
     "nexora": {
         "label": "Nexora Digitel",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_Nexora_Transactions.py",
-        "folder": Path.home() / "Desktop" / "Nexora_Reports",
+        "folder": REPORTS_ROOT / "Nexora_Reports",
         "prefix": "Nexora_Transaction_History_",
     },
     "rpee": {
         "label": "RechargePee",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RechargePee_Transactions.py",
-        "folder": Path.home() / "Desktop" / "RechargePee_Reports",
+        "folder": REPORTS_ROOT / "RechargePee_Reports",
         "prefix": "RechargePee_Recharge_Report_",
     },
     "allbills": {
         "label": "AllBills",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_AllBills_Transactions.py",
-        "folder": Path.home() / "Desktop" / "AllBills_Reports",
+        "folder": REPORTS_ROOT / "AllBills_Reports",
         "prefix": "AllBills_Orders_",
     },
     "newbansal": {
         "label": "New Bansal Recharge",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_NewBansal_Transactions.py",
-        "folder": Path.home() / "Desktop" / "NewBansal_Reports",
+        "folder": REPORTS_ROOT / "NewBansal_Reports",
         "prefix": "NewBansal_Recharge_Report_",
     },
     "digitalbiz": {
         "label": "DigitalBiz",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_DigitalBiz_Transactions.py",
-        "folder": Path.home() / "Desktop" / "DigitalBiz_Reports",
+        "folder": REPORTS_ROOT / "DigitalBiz_Reports",
         "prefix": "DigitalBiz_Transaction_History_",
     },
     "kai": {
         "label": "KaiRecharge",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_KaiRecharge_Transactions.py",
-        "folder": Path.home() / "Desktop" / "KaiRecharge_Reports",
+        "folder": REPORTS_ROOT / "KaiRecharge_Reports",
         "prefix": "KaiRecharge_Recharge_Report_",
     },
     "marvalpay": {
         "label": "Marvalpay",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_Marvalpay_Transactions.py",
-        "folder": Path.home() / "Desktop" / "Marvalpay_Reports",
+        "folder": REPORTS_ROOT / "Marvalpay_Reports",
         "prefix": "Marvalpay_Recharge_Report_",
     },
     "mrecharge": {
         "label": "MRecharge",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_MRecharge_Transactions.py",
-        "folder": Path.home() / "Desktop" / "MRecharge_Reports",
+        "folder": REPORTS_ROOT / "MRecharge_Reports",
         "prefix": "MRecharge_Recharge_Report_",
     },
     "o2pay": {
         "label": "O2Pay",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_O2Pay_Transactions.py",
-        "folder": Path.home() / "Desktop" / "O2Pay_Reports",
+        "folder": REPORTS_ROOT / "O2Pay_Reports",
         "prefix": "O2Pay_Transaction_Report_",
     },
     "rdp": {
         "label": "RDP Recharge",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RDP_Transactions.py",
-        "folder": Path.home() / "Desktop" / "RDP_Reports",
+        "folder": REPORTS_ROOT / "RDP_Reports",
         "prefix": "RDP_Recharge_Report_",
     },
     "rex": {
         "label": "Recharge Exchange",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RechargeExchange_Transactions.py",
-        "folder": Path.home() / "Desktop" / "RechargeExchange_Reports",
+        "folder": REPORTS_ROOT / "RechargeExchange_Reports",
         "prefix": "RechargeExchange_Purchase_Report_",
     },
     "rpay": {
         "label": "RechargePayAPI",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_RechargePayAPI_Transactions.py",
-        "folder": Path.home() / "Desktop" / "RechargePayAPI_Reports",
+        "folder": REPORTS_ROOT / "RechargePayAPI_Reports",
         "prefix": "RechargePayAPI_Recharge_Report_",
     },
     "yepe": {
         "label": "YePe",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_YePe_Transactions.py",
-        "folder": Path.home() / "Desktop" / "YePe_Reports",
+        "folder": REPORTS_ROOT / "YePe_Reports",
         "prefix": "YePe_Recharge_Report_",
     },
     "allinone": {
         "label": "All In One Payment",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_AllInOne_Transactions.py",
-        "folder": Path.home() / "Desktop" / "AllInOne_Reports",
+        "folder": REPORTS_ROOT / "AllInOne_Reports",
         "prefix": "AllInOne_Recharge_Report_",
     },
     "ambika": {
         "label": "Ambika",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_Ambika_Transactions.py",
-        "folder": Path.home() / "Desktop" / "Ambika_Reports",
+        "folder": REPORTS_ROOT / "Ambika_Reports",
         "prefix": "Ambika_Recharge_Report_",
     },
     "friends": {
         "label": "Friends Recharge",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_FriendsRecharge_Transactions.py",
-        "folder": Path.home() / "Desktop" / "FriendsRecharge_Reports",
+        "folder": REPORTS_ROOT / "FriendsRecharge_Reports",
         "prefix": "FriendsRecharge_Transaction_History_",
     },
     "brother": {
         "label": "Brother Group",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_BrotherGroup_Transactions.py",
-        "folder": Path.home() / "Desktop" / "BrotherGroup_Reports",
+        "folder": REPORTS_ROOT / "BrotherGroup_Reports",
         "prefix": "BrotherGroup_Recharge_Report_",
     },
     "goyalpay": {
         "label": "GoyalPay",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_GoyalPay_Transactions.py",
-        "folder": Path.home() / "Desktop" / "GoyalPay_Reports",
+        "folder": REPORTS_ROOT / "GoyalPay_Reports",
         "prefix": "GoyalPay_Recharge_Report_",
     },
     "ytcpay": {
         "label": "YTCPay",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_YTCPay_Transactions.py",
-        "folder": Path.home() / "Desktop" / "YTCPay_Reports",
+        "folder": REPORTS_ROOT / "YTCPay_Reports",
         "prefix": "YTCPay_Transaction_History_",
     },
 }
@@ -272,12 +276,12 @@ PURCHASE_UPDATE_JOBS = {
     "mrobo": {
         "label": "MROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "MROBO" / "MROBO_Update_Purchase.py",
-        "summary": Path.home() / "Desktop" / "MROBO_Purchase_Update_Summary.csv",
+        "summary": REPORTS_ROOT / "MROBO_Purchase_Update_Summary.csv",
     },
     "realrobo": {
         "label": "RealROBO",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "RealRobo" / "RealRobo_Update_Purchase.py",
-        "summary": Path.home() / "Desktop" / "RealRobo_Purchase_Update_Summary.csv",
+        "summary": REPORTS_ROOT / "RealRobo_Purchase_Update_Summary.csv",
     },
 }
 _purchase_update_lock = _provider_stat_lock
@@ -610,7 +614,7 @@ def fetch_provider_statistics(provider: str, business_date: date = Form(...)):
                 or "The Playwright script exited with an error."
             ).strip()[-1200:]
             raise HTTPException(502, f"{job['label']} fetch failed. {detail}")
-        standard_report = job["report"]
+        standard_report = job["report"].parent / centralized_name("Statistics", business_date)
         report_candidates = [standard_report]
         report_candidates.extend(
             standard_report.parent.glob(
@@ -685,7 +689,7 @@ def export_provider_data(provider: str, business_date: date = Form(...)):
             ).strip()[-1600:]
             raise HTTPException(502, f"{job['label']} export failed. {detail}")
         report_candidates = list(
-            job["folder"].glob(f"{job['prefix']}{business_date.isoformat()}*.xlsx")
+            job["folder"].glob(Path(centralized_name("Export", business_date)).stem + "*.xlsx")
         )
         new_reports = [
             path
@@ -717,11 +721,11 @@ def export_purchase_report(provider: str, date_from: date = Form(...), date_to: 
     if provider == "realrobo":
         label = "RealRobo"
         script_name = "RealRobo/Download_Purchase_RealRobo.py"
-        output_folder = Path.home() / "Desktop" / "RealRobo_Reports"
+        output_folder = REPORTS_ROOT / "RealRobo_Reports"
     elif provider == "mrobo":
         label = "MROBO"
         script_name = "MROBO/Download_Purchase_MROBO.py"
-        output_folder = Path.home() / "Desktop" / "MRobotics_Reports"
+        output_folder = REPORTS_ROOT / "MRobotics_Reports"
     else:
         raise HTTPException(404, "Unknown provider.")
 
@@ -755,7 +759,7 @@ def export_purchase_report(provider: str, date_from: date = Form(...), date_to: 
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "The downloader exited with an error.").strip()[-1800:]
             raise HTTPException(502, f"{label} Purchase export failed. {detail}")
-        output_name = f"{label}_Purchase_Centralized_{date_from.isoformat()}_to_{date_to.isoformat()}"
+        output_name = Path(centralized_name("Purchase", date_from, date_to)).stem
         candidates = [p for p in output_folder.glob(output_name + "*.xlsx") if p.is_file() and p.stat().st_mtime_ns > started_ns]
         if not candidates:
             detail = (result.stdout or "").strip()[-1200:]
@@ -784,7 +788,7 @@ def _provider_download_config(provider: str, operation: str):
 
 def _find_provider_download_report(job, operation, started_ns, business_date=None, date_from=None, date_to=None):
     if operation == "stat":
-        standard_report = job["report"]
+        standard_report = job["report"].parent / centralized_name("Statistics", business_date)
         candidates = [standard_report]
         candidates.extend(
             standard_report.parent.glob(
@@ -793,18 +797,13 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
         )
     elif operation == "export":
         candidates = list(
-            job["folder"].glob(
-                f"{job['prefix']}{business_date.isoformat()}*.xlsx"
-            )
+            job["folder"].glob(Path(centralized_name("Export", business_date)).stem + "*.xlsx")
         )
     elif operation == "transactions":
-        # Named after the dates found in the returned data, which can differ
-        # from the requested range, so match any new file with this prefix.
-        candidates = list(job["folder"].glob(f"{job['prefix']}*.xlsx"))
+        # Centralized <Portal> <date>.xlsx; each portal has its own folder.
+        candidates = list(job["folder"].glob("Centralized *.xlsx"))
     else:
-        output_name = (
-            f"{job['prefix']}{date_from.isoformat()}_to_{date_to.isoformat()}"
-        )
+        output_name = Path(centralized_name("Purchase", date_from, date_to)).stem
         candidates = list(job["folder"].glob(output_name + "*.xlsx"))
 
     new_reports = [

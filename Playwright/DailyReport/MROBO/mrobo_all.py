@@ -29,6 +29,8 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -55,7 +57,7 @@ LOCATION_ACCURACY = 50
 
 MAX_ACCOUNT_SLOTS = 30
 
-BASE_FOLDER = Path.home() / "Desktop" / "MRobotics_Reports"
+BASE_FOLDER = REPORTS_ROOT / "MRobotics_Reports"
 
 DEBUG_FOLDER = BASE_FOLDER / "Debug"
 
@@ -83,6 +85,8 @@ REPORT_DATE = datetime.strptime(
     or datetime.now().strftime("%Y-%m-%d"),
     "%Y-%m-%d",
 ).date()
+# Named after the date you asked for: Centralized Statistics 06-12-2026.xlsx
+CONSOLIDATED_FILE = BASE_FOLDER / centralized_name("Statistics", REPORT_DATE)
 
 LOGIN_TIMEOUT = 180000
 
@@ -194,7 +198,7 @@ def save_debug(page, account_name, filename):
 
 def account_download_folder(account_name):
 
-    folder = BASE_FOLDER / account_name
+    folder = BASE_FOLDER / id_folder_name(ACCOUNTS, account_name)  # ID name, not Account_01
 
     folder.mkdir(parents=True, exist_ok=True)
 
@@ -781,7 +785,8 @@ def export_report(page, account_name):
 
     folder = account_download_folder(account_name)
 
-    destination = folder / original_name
+    # <ID name> Statistics 06-12-2026.xls
+    destination = folder / f"{folder.name} Statistics {date_label(REPORT_DATE)}{Path(original_name).suffix or '.xls'}"
 
     if destination.exists():
 

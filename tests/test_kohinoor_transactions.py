@@ -57,7 +57,7 @@ class KohinoorWorkbookTests(unittest.TestCase):
         output, rows, data_from, data_to = kohinoor.build_workbook(
             raw, "ACCOUNT-ID", date(2026, 12, 7), date(2026, 12, 7), self.folder)
         self.assertEqual(rows, 3)
-        self.assertEqual(output.name, "Kohinoor_Transaction_History_2026-12-07.xlsx")
+        self.assertEqual(output.name, "Centralized Kohinoor 07-12-2026.xlsx")
         sheet = load_workbook(output).active
         header = [c.value for c in sheet[1]]
         self.assertEqual(header[0], "ID Name")
@@ -77,7 +77,7 @@ class KohinoorWorkbookTests(unittest.TestCase):
         self.assertEqual(r3["reqid"], "7489787174481481283")
         self.assertAlmostEqual(r3["yourcost"], -21.4)
 
-    def test_filename_uses_dates_found_in_data_not_requested(self):
+    def test_filename_uses_requested_dates_and_run_info_keeps_data_dates(self):
         raw = portal_file(self.folder, [
             [1, "05-12-2026 09:00:00", "1", "X", "1", "₹ 1.00", "₹ 1.00", "₹ 1.00", "SUCCESS", "", "1"],
             [2, "06-12-2026 09:00:00", "2", "X", "1", "₹ 1.00", "₹ 1.00", "₹ 1.00", "SUCCESS", "", "2"],
@@ -85,7 +85,7 @@ class KohinoorWorkbookTests(unittest.TestCase):
         output, _, data_from, data_to = kohinoor.build_workbook(
             raw, "ID", date(2026, 12, 1), date(2026, 12, 7), self.folder)
         self.assertEqual((data_from, data_to), (date(2026, 12, 5), date(2026, 12, 6)))
-        self.assertEqual(output.name, "Kohinoor_Transaction_History_2026-12-05_to_2026-12-06.xlsx")
+        self.assertEqual(output.name, "Centralized Kohinoor 01-12-2026 to 07-12-2026.xlsx")
         info = {r[0]: r[1] for r in load_workbook(output)["Run Info"].iter_rows(min_row=2, values_only=True)}
         self.assertEqual(info["Data from"], "05 Dec 2026")
         self.assertEqual(info["Requested from"], "01 Dec 2026")
@@ -96,7 +96,7 @@ class KohinoorWorkbookTests(unittest.TestCase):
             raw, "ID", date(2026, 12, 7), date(2026, 12, 7), self.folder)
         self.assertEqual(rows, 0)
         self.assertIsNone(data_from)
-        self.assertEqual(output.name, "Kohinoor_Transaction_History_2026-12-07_NoData.xlsx")
+        self.assertEqual(output.name, "Centralized Kohinoor 07-12-2026.xlsx")
 
     def test_numeric_id_name_and_mixed_op_txn(self):
         raw = portal_file(self.folder, [
@@ -136,7 +136,7 @@ class A2ZPortalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             raw = portal_file(folder, [[1, "07-12-2026 00:00:00", None, None, None, None, "₹ 88,720.23", "₹ 88,720.23", "OPENING BAL", None, None]])
             output, rows, *_ = kohinoor.build_workbook(raw, "ID", date(2026, 12, 7), date(2026, 12, 7), folder)
-            self.assertEqual(output.name, "A2Z_Transaction_History_2026-12-07.xlsx")
+            self.assertEqual(output.name, "Centralized A2Z Payments 07-12-2026.xlsx")
             row = [c.value for c in load_workbook(output).active[2]]
             self.assertAlmostEqual(row[HEADERS.index("yourcost") + 1], 88720.23)
 
@@ -188,7 +188,7 @@ class InstantRecharge24Tests(unittest.TestCase):
             output, rows, data_from, data_to = kohinoor.build_combined_workbook(
                 [(one, "Truehost"), (two, "Second")], date(2026, 12, 5), date(2026, 12, 6), folder)
             self.assertEqual(rows, 2)
-            self.assertEqual(output.name, "InstantRecharge24_Recharge_Report_2026-12-05_to_2026-12-06.xlsx")
+            self.assertEqual(output.name, "Centralized InstantRecharge24 05-12-2026 to 06-12-2026.xlsx")
             sheet = load_workbook(output).active
             header = [c.value for c in sheet[1]]
             self.assertEqual(header, ["ID Name"] + INSTANT_HEADERS)
@@ -241,7 +241,7 @@ class RRRechargeTests(unittest.TestCase):
             raw = Path(folder) / "export.xlsx"
             book.save(raw)
             output, rows, data_from, _ = kohinoor.build_workbook(raw, "8655681213", date(2026, 12, 6), date(2026, 12, 6), folder)
-            self.assertEqual(output.name, "RRRecharge_Recharge_Report_2026-12-06.xlsx")
+            self.assertEqual(output.name, "Centralized RR Recharge 06-12-2026.xlsx")
             sheet = load_workbook(output).active
             header = [c.value for c in sheet[1]]
             row = {h: c.value for h, c in zip(header, sheet[2])}
@@ -271,7 +271,7 @@ class NexoraTests(unittest.TestCase):
             raw = Path(folder) / "export.xlsx"
             book.save(raw)
             output, rows, data_from, _ = kohinoor.build_workbook(raw, "9000000000", date(2026, 12, 6), date(2026, 12, 6), folder)
-            self.assertEqual(output.name, "Nexora_Transaction_History_2026-12-06.xlsx")
+            self.assertEqual(output.name, "Centralized Nexora Digitel 06-12-2026.xlsx")
             sheet = load_workbook(output).active
             header = [c.value for c in sheet[1]]
             row = {h: c.value for h, c in zip(header, sheet[2])}
@@ -323,7 +323,7 @@ class RechargePeeTests(unittest.TestCase):
             raw = Path(folder) / "export.xlsx"
             book.save(raw)
             output, rows, data_from, _ = kohinoor.build_workbook(raw, "9000000000", date(2026, 12, 7), date(2026, 12, 7), folder)
-            self.assertEqual(output.name, "RechargePee_Recharge_Report_2026-12-07.xlsx")
+            self.assertEqual(output.name, "Centralized RechargePee 07-12-2026.xlsx")
             sheet = load_workbook(output).active
             header = [c.value for c in sheet[1]]
             row = {h: c.value for h, c in zip(header, sheet[2])}
@@ -357,7 +357,7 @@ class AllBillsTests(unittest.TestCase):
             raw = Path(folder) / "export.xlsx"
             book.save(raw)
             output, rows, data_from, _ = kohinoor.build_workbook(raw, "9522951213", date(2026, 12, 7), date(2026, 12, 7), folder)
-            self.assertEqual(output.name, "AllBills_Orders_2026-12-07.xlsx")
+            self.assertEqual(output.name, "Centralized AllBills 07-12-2026.xlsx")
             sheet = load_workbook(output).active
             header = [c.value for c in sheet[1]]
             row = {h: c.value for h, c in zip(header, sheet[2])}
@@ -396,8 +396,8 @@ class NewBansalTests(unittest.TestCase):
             finally:
                 kohinoor.BASE_FOLDER = old
             names = sorted(r["filename"] for r in results)
-            self.assertEqual(names, ["NewBansal_Recharge_Report_1111111111_2026-12-07.xlsx",
-                                     "NewBansal_Recharge_Report_2222222222_2026-12-07.xlsx"])
+            self.assertEqual(names, ["Centralized New Bansal Recharge 1111111111 07-12-2026.xlsx",
+                                     "Centralized New Bansal Recharge 2222222222 07-12-2026.xlsx"])
             first = load_workbook(Path(folder) / names[0]).active
             self.assertEqual(first.max_row, 2)
             self.assertEqual(first["A2"].value, 1111111111)
@@ -599,6 +599,18 @@ class YTCPayTests(unittest.TestCase):
         self.assertIn("ytcpay", hub_api.PROVIDER_TRANSACTION_JOBS)
 
 
+class FileNameTests(unittest.TestCase):
+    def test_centralized_and_id_names(self):
+        import report_paths
+        self.assertEqual(report_paths.centralized_name("Purchase", date(2026, 12, 6)), "Centralized Purchase 06-12-2026.xlsx")
+        self.assertEqual(report_paths.centralized_name("Purchase", date(2026, 12, 6), date(2026, 12, 7)),
+                         "Centralized Purchase 06-12-2026 to 07-12-2026.xlsx")
+        accounts = [{"name": "Account_01", "username": "98765 43210"}]
+        self.assertEqual(report_paths.id_folder_name(accounts, "Account_01"), "98765 43210")
+        self.assertEqual(report_paths.id_folder_name(accounts, "Account_02"), "Account_02")
+        self.assertEqual(report_paths.safe_file_name('a/b:c*'), "a_b_c")
+
+
 class ProgressUsernameTests(unittest.TestCase):
     def test_progress_shows_username_not_slot(self):
         import provider_progress
@@ -649,12 +661,12 @@ class KohinoorHubTests(unittest.TestCase):
         self.assertEqual(saved["KOHINOOR_01_USERNAME"], "someone")
         self.assertFalse({"kohinoor", "a2z"} & {p["id"] for p in result["providers"]})
 
-    def test_report_finder_accepts_actual_date_filename(self):
+    def test_report_finder_accepts_centralized_filename(self):
         with tempfile.TemporaryDirectory() as folder:
             job = dict(hub_api.PROVIDER_TRANSACTION_JOBS["kohinoor"], folder=Path(folder))
             started = time.time_ns()
             time.sleep(0.01)
-            made = Path(folder) / "Kohinoor_Transaction_History_2026-12-05_to_2026-12-06.xlsx"
+            made = Path(folder) / "Centralized Kohinoor 01-12-2026 to 07-12-2026.xlsx"
             made.write_bytes(b"x")
             found = hub_api._find_provider_download_report(
                 job, "transactions", started, date_from=date(2026, 12, 1), date_to=date(2026, 12, 7))

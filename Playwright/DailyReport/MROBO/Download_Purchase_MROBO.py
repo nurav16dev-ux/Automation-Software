@@ -13,6 +13,8 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+from report_paths import centralized_name, safe_file_name  # file names: ID name, Centralized <Report> <date>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -32,7 +34,7 @@ DATE_FROM = date.fromisoformat(PORTAL_FROM) if PORTAL_FROM else TODAY
 DATE_TO = date.fromisoformat(PORTAL_TO) if PORTAL_TO else DATE_FROM
 if DATE_FROM > DATE_TO:
     raise ValueError("From date must be on or before To date.")
-OUTPUT_DIR = Path.home() / "Desktop" / "MRobotics_Reports"
+OUTPUT_DIR = REPORTS_ROOT / "MRobotics_Reports"
 
 
 def parse_purchase_date(value: Any) -> date | None:
@@ -120,7 +122,7 @@ def save_export(browser, account: dict[str, Any], temp_dir: Path) -> dict[str, A
         suffix = Path(download.suggested_filename).suffix.lower() or ".xls"
         if suffix not in {".xls", ".xlsx", ".xlsm", ".csv"}:
             raise RuntimeError(f"Unsupported MROBO Purchase export format: {download.suggested_filename}")
-        destination = temp_dir / f"{account['name']}{suffix}"
+        destination = temp_dir / f"{safe_file_name(account['username'])}{suffix}"  # ID name
         download.save_as(str(destination))
         if not destination.is_file() or destination.stat().st_size == 0:
             raise RuntimeError("MROBO All export downloaded an empty file.")
@@ -225,7 +227,7 @@ def main() -> None:
                 print(f"ACCOUNT {index}/{len(ACCOUNTS)}: {account['name']}")
                 results.append(save_export(browser, account, temp_dir))
                 save_provider_progress(results)
-            output = OUTPUT_DIR / f"MROBO_Purchase_Centralized_{DATE_FROM.isoformat()}_to_{DATE_TO.isoformat()}.xlsx"
+            output = OUTPUT_DIR / centralized_name("Purchase", DATE_FROM, DATE_TO)  # Centralized Purchase 06-12-2026.xlsx
             output = centralize(results, output)
     successes = sum(item["status"] == "SUCCESS" for item in results)
     print(f"Centralized workbook: {output}")

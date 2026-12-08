@@ -1047,8 +1047,7 @@ async function downloadProviderTransactions(button, panel, status) {
         return;
     }
     button.disabled = true;
-    status.textContent = "Starting " + label + " Transaction History for "
-        + formatIsoDateForDisplay(fromDate) + " to " + formatIsoDateForDisplay(toDate) + ".";
+    status.textContent = "";
     try {
         const file = await runProviderDownloadJob(
             provider,
@@ -1058,8 +1057,7 @@ async function downloadProviderTransactions(button, panel, status) {
             status
         );
         downloadReport({ name: file.name, blob: file });
-        status.textContent = label + " report downloaded: " + file.name
-            + ". The file name shows the dates actually found in the data.";
+        status.textContent = "";  // no success line: the results table shows each account
         addAudit("Transaction History Download", label + " · " + formatIsoDateForDisplay(fromDate)
             + " to " + formatIsoDateForDisplay(toDate));
     } catch (error) {
@@ -1406,7 +1404,8 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
             started.job_id,
             resultTitle
         );
-        status.textContent = resultTitle + " in progress. "
+        // Provider pages show only the results table while running (no progress line).
+        status.textContent = panel.closest(".provider-page") ? "" : resultTitle + " in progress. "
             + (job.completed_accounts || 0) + " account result(s) received.";
         if (job.status === "failed") {
             throw new Error(job.detail || "The provider download failed.");
@@ -1453,7 +1452,7 @@ async function downloadPurchaseReport(button, mode, status) {
     const buttons = [...mode.querySelectorAll('[data-purchase-report-export]:not(:disabled)')];
     buttons.forEach(item => item.disabled = true);
     status.hidden = false;
-    status.textContent = "Starting " + label + " Purchase Report for " + formatIsoDateForDisplay(fromDate) + ".";
+    status.textContent = "";
     try {
         const file = await runProviderDownloadJob(
             provider,
@@ -1463,7 +1462,7 @@ async function downloadPurchaseReport(button, mode, status) {
             status
         );
         downloadReport({ name: file.name, blob: file });
-        status.textContent = label + " Purchase Report downloaded: " + file.name + ". Per-account results are shown below.";
+        status.textContent = "";  // no success line: the results table shows each account
         addAudit("Purchase Report Download", label + " · " + formatIsoDateForDisplay(fromDate));
     } catch (error) {
         status.textContent = error.message;
@@ -1584,7 +1583,7 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
     let currentDate = requestStart;
     try {
         while (true) {
-            status.textContent = "Starting " + (isDataExport ? "Export Report" : "Statistics") + " for "
+            status.textContent = standalone ? "" : "Starting " + (isDataExport ? "Export Report" : "Statistics") + " for "
                 + label + " (" + (fetchedCount + 1) + "/" + totalDates + ") on "
                 + formatIsoDateForDisplay(currentDate) + ".";
             const file = await runProviderDownloadJob(
@@ -1617,7 +1616,7 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
             currentDate = new Date(Date.parse(currentDate + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
         }
 
-        status.textContent = standalone ? label + " · " + fetchedCount + " report(s) downloaded." : page === "rbdata"
+        status.textContent = standalone ? "" : page === "rbdata"
             ? label + " Export Report files from " + formatIsoDateForDisplay(requestStart) + " through " + formatIsoDateForDisplay(requestEnd) + " fetched and attached (" + fetchedCount + " files)."
             : label + " Statistics report for " + formatIsoDateForDisplay(requestStart) + " fetched, downloaded, and attached.";
     } catch (error) {

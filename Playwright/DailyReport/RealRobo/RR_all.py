@@ -17,6 +17,8 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -42,8 +44,8 @@ LOCATION_ACCURACY = 50
 MAX_ACCOUNT_SLOTS = 30
 REPORT_NAME = "Statistics"
 
-BASE_FOLDER = Path.home() / "Desktop" / "RealRobo_Reports"
-DEBUG_BASE_FOLDER = Path.home() / "Desktop" / "RealRobo_Debug"
+BASE_FOLDER = REPORTS_ROOT / "RealRobo_Reports"
+DEBUG_BASE_FOLDER = REPORTS_ROOT / "RealRobo_Debug"
 
 BASE_FOLDER.mkdir(parents=True, exist_ok=True)
 DEBUG_BASE_FOLDER.mkdir(parents=True, exist_ok=True)
@@ -167,7 +169,7 @@ def get_page_text(page):
 def account_folders(account_name):
 
     download_folder = (
-        BASE_FOLDER / account_name / "Statistics"
+        BASE_FOLDER / id_folder_name(ACCOUNTS, account_name) / "Statistics"  # ID name, not Account_01
     )
 
     debug_folder = (
@@ -805,7 +807,10 @@ def export_statistics(page, download_folder, debug_folder):
             "RealRobo did not provide an export filename."
         )
 
-    destination = download_folder / filename
+    # <ID name> Statistics 06-12-2026.csv
+    destination = download_folder / (
+        f"{download_folder.parent.name} Statistics {date_label(TODAY)}{Path(filename).suffix or '.csv'}"
+    )
 
     # Avoid overwriting an existing report.
     if destination.exists():
@@ -956,7 +961,7 @@ def save_summary(results):
 # =========================================================
 
 CONSOLIDATED_FILE = (
-    BASE_FOLDER / "RealRobo_Statistics_Centralized.xlsx"
+    BASE_FOLDER / centralized_name("Statistics", TODAY)  # Centralized Statistics 06-12-2026.xlsx
 )
 
 

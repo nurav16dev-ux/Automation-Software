@@ -6,12 +6,16 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent / "DailyReport"))
+from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+
 
 # =========================================================
 # CONFIGURATION
 # =========================================================
 
-BASE_FOLDER = Path.home() / "Desktop" / "RealRobo_Reports"
+BASE_FOLDER = REPORTS_ROOT / "RealRobo_Reports"
 
 OUTPUT_FILE = (
     BASE_FOLDER / "RealRobo_Statistics_Centralized.xlsx"

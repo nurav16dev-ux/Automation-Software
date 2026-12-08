@@ -31,6 +31,7 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -57,7 +58,7 @@ LOCATION_ACCURACY = 50
 
 MAX_ACCOUNT_SLOTS = 30
 
-BASE_FOLDER = Path.home() / "Desktop"
+BASE_FOLDER = REPORTS_ROOT
 
 DEBUG_FOLDER = BASE_FOLDER
 

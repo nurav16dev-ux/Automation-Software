@@ -33,6 +33,9 @@ from openpyxl.utils import get_column_letter
 import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
+from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+from report_paths import centralized_name, date_label, id_folder_name, safe_file_name  # ID-name and Centralized file names
+LOADED_ACCOUNTS = []  # filled by load_accounts(); maps Account_NN to the ID name for folders
 try:
     from provider_progress import save_provider_progress
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -334,7 +337,7 @@ def use_portal(key):
     REPORT_URL = BASE_URL + pages["report"]
     MAX_ACCOUNT_SLOTS = portal.get("max_slots", 1)
     ENV_PREFIX = portal["env_prefix"]
-    BASE_FOLDER = Path.home() / "Desktop" / portal["folder"]
+    BASE_FOLDER = REPORTS_ROOT / portal["folder"]
     DEBUG_FOLDER = BASE_FOLDER / "Debug"
     OUTPUT_PREFIX = portal["output_prefix"]
     SEPARATE_WORKBOOKS = portal.get("separate_workbooks", False)
@@ -423,6 +426,7 @@ def load_accounts(environ=None):
         accounts.append({"name": f"Account_{account_id}", "username": username, "password": password})
     if skipped:
         print(f"Skipped {LABEL} account slots with no credentials:", ", ".join(skipped))
+    LOADED_ACCOUNTS[:] = accounts
     return accounts
 
 
@@ -682,11 +686,8 @@ def build_combined_workbook(items, requested_from, requested_to, output_folder=N
 
     if stamps:
         data_from, data_to = min(stamps).date(), max(stamps).date()
-        date_part = data_from.isoformat() if data_from == data_to else f"{data_from.isoformat()}_to_{data_to.isoformat()}"
     else:
         data_from = data_to = None
-        span = requested_from.isoformat() if requested_from == requested_to else f"{requested_from.isoformat()}_to_{requested_to.isoformat()}"
-        date_part = f"{span}_NoData" if not converted else f"{span}_DateUnknown"
 
     book = Workbook()
     sheet = book.active
@@ -742,7 +743,10 @@ def build_combined_workbook(items, requested_from, requested_to, output_folder=N
 
     output_folder = Path(output_folder or BASE_FOLDER)
     output_folder.mkdir(parents=True, exist_ok=True)
-    output = output_folder / f"{OUTPUT_PREFIX}{name_part}{date_part}.xlsx"
+    # Named after the date you asked for: Centralized <Portal> 06-12-2026.xlsx
+    # (the dates actually found in the data are on the Run Info sheet).
+    report = f"{LABEL} {name_part}".strip()
+    output = output_folder / centralized_name(report, requested_from, requested_to)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     temporary = output_folder / f".{output.stem}_{stamp}.tmp.xlsx"
     book.save(temporary)
@@ -2447,8 +2451,28 @@ def rpee_export(page, account_name, folder):
     return destination
 
 
+def account_folder(account_name):
+    """<Portal>_Reports/<ID name>/ - the ID name, not Account_01."""
+    return BASE_FOLDER / id_folder_name(LOADED_ACCOUNTS, account_name)
+
+
+def name_raw_file(raw_file, account, date_from, date_to):
+    """Rename one ID's downloaded file to <ID name> <Portal> 06-12-2026.<ext>."""
+    raw_file = Path(raw_file)
+    target = raw_file.with_name(f"{safe_file_name(account['username'])} {LABEL} {date_label(date_from, date_to)}{raw_file.suffix}")
+    if target == raw_file:
+        return raw_file
+    if target.exists():
+        target = target.with_name(f"{target.stem}_{datetime.now():%H%M%S}{target.suffix}")
+    try:
+        raw_file.rename(target)
+        return target
+    except OSError:
+        return raw_file
+
+
 def export_report(page, account_name):
-    folder = BASE_FOLDER / account_name
+    folder = account_folder(account_name)
     folder.mkdir(parents=True, exist_ok=True)
     dismiss_popups(page)
     if KIND == "nexora":
@@ -2684,7 +2708,7 @@ def process_account(browser, account, date_from, date_to):
         minimize_window(page)  # headed Chrome, kept minimized
         login(page, account)
         open_report_and_search(page, name, date_from, date_to)
-        raw_file = export_report(page, name)
+        raw_file = name_raw_file(export_report(page, name), account, date_from, date_to)
         rows = len(read_export(raw_file)[1])
         print(f"{name}: {rows} rows downloaded.")
         return {"account": name, "status": "SUCCESS", "rows": rows, "filename": raw_file.name,
@@ -2705,7 +2729,7 @@ def process_account(browser, account, date_from, date_to):
 
 
 def latest_raw_file(account_name):
-    folder = BASE_FOLDER / account_name
+    folder = account_folder(account_name)
     files = [p for p in folder.glob("*") if p.is_file() and p.suffix.lower() in {".xlsx", ".xlsm", ".xls", ".csv"}]
     return max(files, key=lambda p: p.stat().st_mtime) if files else None
 
@@ -2726,7 +2750,7 @@ def finish(results, date_from, date_to):
             if r["status"] != "SUCCESS":
                 continue
             output, rows, data_from, data_to = build_combined_workbook(
-                [(Path(r["file_path"]), r["id_name"])], date_from, date_to, name_part=f"{safe_name(r['id_name'])}_")
+                [(Path(r["file_path"]), r["id_name"])], date_from, date_to, name_part=safe_file_name(r["id_name"]))
             details = f"Data dates {data_from:%d %b %Y} to {data_to:%d %b %Y}" if data_from else "No dated rows returned"
             r["filename"] = output.name
             r["details"] = details

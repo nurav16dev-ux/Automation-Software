@@ -17,6 +17,8 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+from report_paths import centralized_name, safe_file_name  # file names: ID name, Centralized <Report> <date>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -31,7 +33,7 @@ LOGIN_URL = f"{BASE_URL}/auth/login"
 CHROME_CDP = "http://127.0.0.1:9222"
 LATITUDE, LONGITUDE, LOCATION_ACCURACY = 19.1579, 72.9935, 50
 MAX_ACCOUNT_SLOTS = 30
-DESKTOP = Path.home() / "Desktop"
+DESKTOP = REPORTS_ROOT
 OUTPUT_DIR = DESKTOP / "RealRobo_Reports"
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -555,7 +557,7 @@ def process_account(browser, account: dict[str, str], temp_dir: Path) -> dict[st
         minimize_window(page)  # headed Chrome, kept minimized
         login(page, account)
         open_purchase_report(page)
-        downloaded = search_and_export(page, temp_dir, account["name"])
+        downloaded = search_and_export(page, temp_dir, safe_file_name(account["username"]))  # ID name
         result.update({"status": "SUCCESS", "file_path": str(downloaded)})
         print(f"{account['name']}: downloaded {downloaded.suffix} for {account['username']}")
     except Exception as exc:
@@ -587,7 +589,7 @@ def main() -> None:
                 print(f"ACCOUNT {index}/{len(ACCOUNTS)}: {account['name']}")
                 results.append(process_account(browser, account, temp_dir))
                 save_provider_progress(results)
-            output = OUTPUT_DIR / f"RealRobo_Purchase_Centralized_{DATE_FROM.isoformat()}_to_{DATE_TO.isoformat()}.xlsx"
+            output = OUTPUT_DIR / centralized_name("Purchase", DATE_FROM, DATE_TO)  # Centralized Purchase 06-12-2026.xlsx
             output = consolidate(results, output)
     summary_file = save_summary_csv(results)
     successful = sum(item["status"] == "SUCCESS" for item in results)
