@@ -227,7 +227,7 @@ def main() -> None:
                 print(f"ACCOUNT {index}/{len(ACCOUNTS)}: {account['name']}")
                 results.append(save_export(browser, account, temp_dir))
                 save_provider_progress(results)
-            output = OUTPUT_DIR / centralized_name("Purchase", DATE_FROM, DATE_TO)  # Centralized Purchase 06-12-2026.xlsx
+            output = OUTPUT_DIR / centralized_name("MROBO Purchase", DATE_FROM, DATE_TO)  # Centralized MROBO Purchase 06-12-2026.xlsx
             output = centralize(results, output)
     successes = sum(item["status"] == "SUCCESS" for item in results)
     print(f"Centralized workbook: {output}")

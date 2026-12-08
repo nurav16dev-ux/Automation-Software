@@ -80,7 +80,7 @@ REPORT_DATE = datetime.strptime(
     "%Y-%m-%d",
 ).date()
 
-CONSOLIDATED_FILE = BASE_FOLDER / centralized_name("Export", REPORT_DATE)  # Centralized Export 06-12-2026.xlsx
+CONSOLIDATED_FILE = BASE_FOLDER / centralized_name("MROBO Export", REPORT_DATE)  # Centralized MROBO Export 06-12-2026.xlsx
 
 LOGIN_TIMEOUT = 180000
 

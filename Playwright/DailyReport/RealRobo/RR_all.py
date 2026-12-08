@@ -961,7 +961,7 @@ def save_summary(results):
 # =========================================================
 
 CONSOLIDATED_FILE = (
-    BASE_FOLDER / centralized_name("Statistics", TODAY)  # Centralized Statistics 06-12-2026.xlsx
+    BASE_FOLDER / centralized_name("RealROBO Statistics", TODAY)  # Centralized RealROBO Statistics 06-12-2026.xlsx
 )
 
 

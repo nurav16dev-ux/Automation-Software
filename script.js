@@ -1988,8 +1988,8 @@ stockUpload.addEventListener("submit", async event => {
         const bankMessage = partial
             ? "The preview includes mapped payments. Fields that need prior closing balances or billing are blank."
             : "The preview includes mapped payments. Other amounts come from the reference workbook.";
-        const name = "Main Report " + day + " " + cutoff.replace(":", "")
-            + (partial ? " - partial bank preview" : preview ? " - bank preview" : "") + ".xlsx";
+        const name = response.headers.get("X-Report-Filename") || ("Main Report " + day + " " + cutoff.replace(":", "")
+            + (partial ? " - partial bank preview" : preview ? " - bank preview" : "") + ".xlsx");
         const file = new File([await response.blob()], name, { type: response.headers.get("Content-Type") });
         const label = "Daily Stock Report · " + cutoff
             + (partial ? " · Partial bank preview" : preview ? " · Bank preview" : "");

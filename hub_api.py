@@ -45,6 +45,8 @@ from report_database import (
     save_main_report_rows,
     save_report_output,
 )
+from cutoff_report import generate_cutoff_report
+from report_formulas import save_report_cells
 from stock_upload_formats import EXCEL_EXTENSIONS, stock_workbook_bytes
 from purchase_tracker import UPLOAD_EXTENSIONS, daily_input_review, provider_inputs
 from purchase_month import monthly_tracker
@@ -55,6 +57,7 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="RupeeBiz Central Data Hub", docs_url=None, redoc_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12"
 PROVIDER_PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error", "details")
 BANK_LIMIT = 75 * 1024 * 1024
 PURCHASE_REVIEW = "/api/reports/purchase-tracker/daily-review"
@@ -506,6 +509,32 @@ def daily_stock(
     try:
         run_id = create_report_run(business_date, cutoff_time)
         run_dir = save_input_files(run_id, uploads, filenames)
+        if cutoff_time != datetime_time(10, 0) and "previous_report" in uploads:
+            # 12 PM to 6 PM: refresh the previous cutoff's full workbook with
+            # the new provider and bank data, keeping every formula and typed
+            # value, and return the complete .xlsm.
+            workbook, stats = generate_cutoff_report(business_date, uploads, cutoff_time)
+            label = cutoff_time.strftime("%I %p").lstrip("0")
+            output_name = (
+                f"Daily stock report New {business_date.strftime('%d-%m-%Y')}_{label}.xlsm"
+            )
+            save_report_output(run_id, output_name, workbook, run_dir)
+            issue_count = save_main_report_rows(run_id, workbook)
+            save_report_cells(run_id, workbook)
+            finish_report_run(run_id, issue_count)
+            return Response(
+                workbook,
+                media_type=XLSM,
+                headers={
+                    "X-Report-Scope": "full",
+                    "X-Report-Filename": output_name,
+                    "X-Report-Run-Id": str(run_id),
+                    "X-Report-Cutoff": cutoff_time.strftime("%H:%M"),
+                    "X-Report-Issues": str(issue_count),
+                    "X-Report-Rows": f"{stats['mrobo_rows']},{stats['realrobo_rows']},{stats['bank_rows']}",
+                    "Cache-Control": "no-store",
+                },
+            )
         # Keep the uploaded report intact: it provides the template and the
         # carry-forward data for the selected cutoff. Normalize only the new
         # provider and bank input workbooks.
@@ -541,7 +570,8 @@ def daily_stock(
         )
         raise HTTPException(
             500,
-            "Could not generate or save the Main Report. Check the portal and PostgreSQL connection."
+            "Could not generate or save the Main Report. "
+            f"{type(exc).__name__}: {str(exc).splitlines()[0][:300] if str(exc) else 'no details'}."
             + run_note,
         ) from None
     return Response(
@@ -628,7 +658,7 @@ def fetch_provider_statistics(provider: str, business_date: date = Form(...)):
                 or "The Playwright script exited with an error."
             ).strip()[-1200:]
             raise HTTPException(502, f"{job['label']} fetch failed. {detail}")
-        standard_report = job["report"].parent / centralized_name("Statistics", business_date)
+        standard_report = job["report"].parent / centralized_name(job["label"] + " Statistics", business_date)
         report_candidates = [standard_report]
         report_candidates.extend(
             standard_report.parent.glob(
@@ -703,7 +733,7 @@ def export_provider_data(provider: str, business_date: date = Form(...)):
             ).strip()[-1600:]
             raise HTTPException(502, f"{job['label']} export failed. {detail}")
         report_candidates = list(
-            job["folder"].glob(Path(centralized_name("Export", business_date)).stem + "*.xlsx")
+            job["folder"].glob(Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
         )
         new_reports = [
             path
@@ -773,7 +803,8 @@ def export_purchase_report(provider: str, date_from: date = Form(...), date_to: 
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "The downloader exited with an error.").strip()[-1800:]
             raise HTTPException(502, f"{label} Purchase export failed. {detail}")
-        output_name = Path(centralized_name("Purchase", date_from, date_to)).stem
+        provider_name = "RealROBO" if provider == "realrobo" else "MROBO"
+        output_name = Path(centralized_name(provider_name + " Purchase", date_from, date_to)).stem
         candidates = [p for p in output_folder.glob(output_name + "*.xlsx") if p.is_file() and p.stat().st_mtime_ns > started_ns]
         if not candidates:
             detail = (result.stdout or "").strip()[-1200:]
@@ -802,7 +833,7 @@ def _provider_download_config(provider: str, operation: str):
 
 def _find_provider_download_report(job, operation, started_ns, business_date=None, date_from=None, date_to=None):
     if operation == "stat":
-        standard_report = job["report"].parent / centralized_name("Statistics", business_date)
+        standard_report = job["report"].parent / centralized_name(job["label"] + " Statistics", business_date)
         candidates = [standard_report]
         candidates.extend(
             standard_report.parent.glob(
@@ -811,13 +842,13 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
         )
     elif operation == "export":
         candidates = list(
-            job["folder"].glob(Path(centralized_name("Export", business_date)).stem + "*.xlsx")
+            job["folder"].glob(Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
         )
     elif operation == "transactions":
         # Centralized <Portal> <date>.xlsx; each portal has its own folder.
         candidates = list(job["folder"].glob("Centralized *.xlsx"))
     else:
-        output_name = Path(centralized_name("Purchase", date_from, date_to)).stem
+        output_name = Path(centralized_name(job["label"] + " Purchase", date_from, date_to)).stem
         candidates = list(job["folder"].glob(output_name + "*.xlsx"))
 
     new_reports = [

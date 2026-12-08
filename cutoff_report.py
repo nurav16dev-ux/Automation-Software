@@ -1,0 +1,245 @@
+"""Daily Stock Report: build the next same-day cutoff from the previous cutoff.
+
+For 12 PM, 2 PM, 4 PM and 6 PM runs, the finished report is the previous
+cutoff's workbook with three things refreshed:
+
+* ``Mrobotic Today``  - the MROBO rows (the EzyTM rows at the top are kept),
+* ``Real Robo Today`` - all RealROBO rows,
+* ``Bank_today``      - the HDFC statement rows for the business date.
+
+Every other sheet, every formula and every typed value (requirement, billing
+amounts, limits, remarks, Yesterday tabs) is carried forward unchanged, and
+Excel recalculates the whole workbook. Python reads and validates the inputs;
+PowerShell drives Excel to write them and save the .xlsm.
+"""
+
+from datetime import date, datetime, time
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+from subprocess import TimeoutExpired, run
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
+
+from openpyxl import load_workbook
+
+from hdfc_dashboard import EXCEL_JOB
+from purchase_tracker import statement_date
+
+BASE = Path(__file__).resolve().parent
+SCRIPT = BASE / "generate_cutoff_report.ps1"
+OLE = bytes.fromhex("D0CF11E0A1B11AE1")
+
+MROBO_HEADERS = ("Lapu Id", "Company", "Lapu no", "Desc", "Rc Limit", "Count Limit", "Date",
+                 "Open Bal", "Purchase Bal", "Total Amount", "Total Roffer", "Close Bal")
+MROBO_REQUIRED = {"Date", "Desc", "Open Bal", "Total Amount", "Total Roffer", "Close Bal"}
+MROBO_ALIASES = {"Desc": ("Description",), "Open Bal": ("Opening Balance", "Open Balance"),
+                 "Close Bal": ("Closing Balance", "Close Balance"), "Total Roffer": ("Total Offer",)}
+REAL_HEADERS = ("Date", "lapu_id", "Lapu no", "desc", "operator_id", "operator_name", "count",
+                "opening_balance", "purchase", "incentive", "total_amount", "total_offer", "closing_balance")
+REAL_REQUIRED = {"Date", "desc", "opening_balance", "incentive", "total_amount", "total_offer", "closing_balance"}
+REAL_ALIASES = {"desc": ("Description",), "opening_balance": ("Open Bal", "Open Balance"),
+                "closing_balance": ("Close Bal", "Close Balance")}
+
+
+def key(value):
+    return re.sub(r"[^a-z0-9]", "", str(value or "").casefold())
+
+
+def oadate(day):
+    return (datetime(day.year, day.month, day.day) - datetime(1899, 12, 30)).days
+
+
+def provider_rows(content, label, headers, required, aliases, day):
+    """Return the provider rows in the template's column order, all dated ``day``."""
+    with BytesIO(content) as stream:
+        book = load_workbook(stream, read_only=True, data_only=True, keep_links=False)
+        try:
+            if len(book.worksheets) != 1:
+                raise ValueError(f"The {label} file must contain one worksheet.")
+            rows = book.worksheets[0].iter_rows(values_only=True)
+            found = {}
+            for index, name in enumerate(next(rows, ())):
+                found.setdefault(key(name), []).append(index)
+            columns = []
+            for name in headers:
+                matches = found.get(key(name)) or next(
+                    (found[key(a)] for a in aliases.get(name, ()) if key(a) in found), [])
+                if len(matches) > 1:
+                    raise ValueError(f"The {label} file has more than one '{name}' column.")
+                if not matches and name in required:
+                    raise ValueError(f"The {label} file is missing the '{name}' column.")
+                columns.append(matches[0] if matches else None)
+            date_column = columns[headers.index("Date")]
+            result, days = [], set()
+            for row in rows:
+                raw = row[date_column] if date_column < len(row) else None
+                if raw in (None, "") or str(raw).strip().casefold() in {"total", "totals", "grand total"}:
+                    continue
+                parsed = statement_date(raw)
+                if parsed is None:
+                    raise ValueError(f"The {label} file has a non-date value in its Date column: {raw!r}.")
+                days.add(parsed)
+                result.append([row[c] if c is not None and c < len(row) else None for c in columns])
+        finally:
+            book.close()
+    if not result:
+        raise ValueError(f"The {label} file has no dated rows.")
+    if days != {day}:
+        found_days = ", ".join(sorted(d.isoformat() for d in days))
+        raise ValueError(f"The {label} file contains {found_days} records. Select that business date or upload the {day.isoformat()} file.")
+    return result
+
+
+# Rows the finance team removes from the MROBO tab before the report.
+MROBO_EXCLUDED_PREFIXES = ("roam vi sharma",)
+
+
+def statement_time(narration, day):
+    """HH:MM:SS from an IMPS reference such as C61221071226171754 (ddmmyy + hhmmss)."""
+    match = re.search(r"C\d{5}" + day.strftime("%d%m%y") + r"(\d{2})(\d{2})(\d{2})", str(narration or ""))
+    if not match:
+        return None
+    hour, minute, second = map(int, match.groups())
+    if hour > 23 or minute > 59 or second > 59:
+        return None
+    return time(hour, minute, second)
+
+
+def bank_rows(content, day, cutoff=None):
+    """Rows of the raw HDFC statement (Date to Closing Balance) dated ``day``.
+
+    With ``cutoff``, the statement is cut after the last transaction that has a
+    time (from its IMPS reference) before the cutoff. HDFC lists transactions in
+    time order, so this drops everything paid at or after the cutoff time.
+    """
+    if content.startswith(OLE):
+        import xlrd
+        sheet = xlrd.open_workbook(file_contents=content).sheet_by_index(0)
+        rows = [sheet.row_values(i) for i in range(sheet.nrows)]
+    else:
+        with BytesIO(content) as stream:
+            book = load_workbook(stream, read_only=True, data_only=True, keep_links=False)
+            try:
+                rows = [list(r) for r in book.worksheets[0].iter_rows(max_col=7, values_only=True)]
+            finally:
+                book.close()
+    header = next((i for i, r in enumerate(rows) if len(r) >= 7 and key(r[0]) == "date" and key(r[1]) == "narration"), None)
+    if header is None:
+        raise ValueError("The bank file is not an HDFC statement with Date and Narration columns.")
+    result, seen = [], set()
+    for row in rows[header + 1:]:
+        cells = [None if v == "" else v for v in list(row[:7]) + [None] * (7 - len(row[:7]))]
+        text = str(cells[0] or "").strip()
+        if not re.fullmatch(r"\d{2}/\d{2}/\d{2}", text):
+            continue
+        seen.add(text)
+        if datetime.strptime(text, "%d/%m/%y").date() == day:
+            cells[0] = text
+            cells[3] = str(cells[3]).strip() if cells[3] is not None else None
+            if isinstance(cells[2], float) and cells[2].is_integer():
+                cells[2] = str(int(cells[2]))
+            result.append(cells)
+    if not result:
+        raise ValueError(f"The bank statement has no transactions dated {day.strftime('%d/%m/%y')}.")
+    if cutoff is not None:
+        last = None
+        for index, cells in enumerate(result):
+            stamp = statement_time(cells[1], day)
+            if stamp is None:
+                continue
+            if stamp >= cutoff:
+                break
+            last = index
+        if last is not None:
+            result = result[:last + 1]
+    return result
+
+
+def previous_layout(content, day):
+    """Check the previous cutoff and find where the replaced blocks start."""
+    try:
+        with ZipFile(BytesIO(content)) as archive:
+            names = archive.namelist()
+    except BadZipFile:
+        raise ValueError("The previous report is not a readable .xlsm or .xlsx workbook.") from None
+    if "xl/workbook.xml" not in names:
+        raise ValueError("The previous report is not a readable .xlsm or .xlsx workbook.")
+    with BytesIO(content) as stream:
+        book = load_workbook(stream, read_only=True, data_only=True, keep_links=False)
+        try:
+            needed = ("Main Report", "Mrobotic Today", "Real Robo Today", "Bank_today", "Payment Details")
+            missing = [n for n in needed if n not in book.sheetnames]
+            if missing:
+                raise ValueError("The previous report is missing these sheets: " + ", ".join(missing) + ".")
+            days = {statement_date(v) for (v,) in book["Real Robo Today"].iter_rows(
+                min_row=2, max_row=60000, max_col=1, values_only=True) if v not in (None, "")}
+            days.discard(None)
+            if days != {day}:
+                found = ", ".join(sorted(d.isoformat() for d in days)) or "no dates"
+                raise ValueError(
+                    f"The previous report's Real Robo Today tab has {found}. For a same-day cutoff, "
+                    f"upload the earlier cutoff report of {day.isoformat()}.")
+            mrobo_first = None
+            for number, (value,) in enumerate(book["Mrobotic Today"].iter_rows(
+                    min_row=2, max_row=6000, max_col=1, values_only=True), start=2):
+                if not str(value or "").strip().casefold().startswith("ezytm"):
+                    mrobo_first = number
+                    break
+            bank_first = None
+            for number, row in enumerate(book["Bank_today"].iter_rows(
+                    min_row=1, max_row=60, max_col=2, values_only=True), start=1):
+                if key(row[1]) == "narration":
+                    bank_first = number + 2
+                    break
+        finally:
+            book.close()
+    if mrobo_first is None or bank_first is None:
+        raise ValueError("The previous report's Mrobotic Today or Bank_today layout was not recognized.")
+    return mrobo_first, bank_first
+
+
+def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None):
+    """Return (workbook bytes, stats). ``uploads`` holds the original upload bytes."""
+    previous = uploads.get("previous_report")
+    if not previous:
+        raise ValueError("Upload the previous cutoff's Daily Stock Report workbook.")
+    mrobo_first, bank_first = previous_layout(previous, day)
+    mrobo = provider_rows(uploads["mrobo"], "MROBO", MROBO_HEADERS, MROBO_REQUIRED, MROBO_ALIASES, day)
+    mrobo = [row for row in mrobo
+             if not str(row[3] or "").strip().casefold().startswith(MROBO_EXCLUDED_PREFIXES)]
+    for row in mrobo:
+        row[6] = {"oadate": oadate(day)}
+    real = provider_rows(uploads["realrobo"], "RealROBO", REAL_HEADERS, REAL_REQUIRED, REAL_ALIASES, day)
+    bank = bank_rows(uploads["payments"], day, cutoff_time)
+    payload = {"mrobo_first_row": mrobo_first, "bank_first_row": bank_first,
+               "mrobo": mrobo, "realrobo": real, "bank": bank}
+    if not EXCEL_JOB.acquire(blocking=False):
+        raise ValueError("Excel is already generating a report. Try again when it finishes.")
+    try:
+        with TemporaryDirectory(prefix="rupeebiz-cutoff-") as folder:
+            folder = Path(folder)
+            source = folder / "previous.xlsm"
+            source.write_bytes(previous)
+            data = folder / "inputs.json"
+            data.write_text(json.dumps(payload, default=str, allow_nan=False), encoding="utf-8")
+            output = folder / "report.xlsm"
+            try:
+                result = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                              "-File", str(SCRIPT), "-Previous", str(source), "-Data", str(data),
+                              "-Output", str(output)],
+                             capture_output=True, text=True, errors="replace", timeout=600)
+            except TimeoutExpired:
+                raise ValueError("Excel did not finish the report within 10 minutes. Close other Excel workbooks and retry.") from None
+            if result.returncode or not output.is_file():
+                validation = next((line.removeprefix("REPORT_INPUT: ") for line in result.stdout.splitlines()
+                                   if line.startswith("REPORT_INPUT: ")), None)
+                if validation:
+                    raise ValueError(validation)
+                detail = (result.stderr or result.stdout or "").strip()[-3000:] or "No details were returned by Excel."
+                raise ValueError(f"Excel could not generate the report. {detail}")
+            content = output.read_bytes()
+    finally:
+        EXCEL_JOB.release()
+    return content, {"mrobo_rows": len(mrobo), "realrobo_rows": len(real), "bank_rows": len(bank)}

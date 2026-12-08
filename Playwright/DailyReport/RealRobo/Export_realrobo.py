@@ -62,7 +62,7 @@ REPORT_DATE = datetime.strptime(
 ).date()
 EXPECTED_DATE = REPORT_DATE.strftime("%Y-%m-%d")
 DISPLAY_DATE = REPORT_DATE.strftime("%d %b %Y")
-CONSOLIDATED_FILE = BASE_FOLDER / centralized_name("Export", REPORT_DATE)  # Centralized Export 06-12-2026.xlsx
+CONSOLIDATED_FILE = BASE_FOLDER / centralized_name("RealROBO Export", REPORT_DATE)  # Centralized RealROBO Export 06-12-2026.xlsx
 
 
 def required_env(key):
