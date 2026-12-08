@@ -368,7 +368,10 @@ AMOUNT_COLUMNS = re.compile(
     r"^(amt|amount|yourcost|your\s*cost|balance|commission|surcharge|"
     r"openingbal|closingbalance|cost|opening\s*bal(ance)?|closing\s*bal(ance)?|"
     r"direct\s*surcharge|incentive|tds|gst|opening|closing|debit|credit|comm|"
-    r"paid|discount|before\s*bal(ance)?|after\s*bal(ance)?|earn|op_?\s*bal|cl_?\s*bal|db_?\s*amt)$",
+    r"paid|discount|before\s*bal(ance)?|after\s*bal(ance)?|earn|op_?\s*bal|cl_?\s*bal|db_?\s*amt|"
+    r"txn\.?\s*amt\.?|txn\s*amount|transaction\s*amount|charges?|margin|total\s*amount|tot\.?\s*amt\.?|"
+    r"net\s*amount|net\s*amt|recharge\s*amount|bill\s*amount|profit|fees?|deduction|deducted|cashback|"
+    r"total\s*txn\s*amount|total\s*txn\s*cost|txn\s*cost)$",
     re.I,
 )
 TIMESTAMP_COLUMNS = re.compile(r"^(timestamp|date|date\s*/?\s*time|date\s*&\s*time|datetime|txn\s*date|request\s*date|update\s*on|rec\s*date|request\s*on|time)$", re.I)
@@ -452,6 +455,27 @@ def parse_amount(value):
         return str(value).strip()
     number = float(cleaned) if "." in cleaned else int(cleaned)
     return -number if negative else number
+
+
+def as_number_if_safe(value):
+    """Any other column: numeric-looking text becomes a number when it is safe.
+    Whole numbers up to 15 digits with no leading zero, and decimals like
+    2.2685 or -21.40 (with an optional rupee sign). Leading-zero values,
+    longer IDs, times like 23:23:25 and mixed text stay as text."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text:
+        return None
+    cleaned = re.sub(r"^(?:₹|Rs\.?|INR)\s*", "", text, flags=re.I)
+    if re.fullmatch(r"[+-]?\d{1,3}(?:,\d{2,3})+(?:\.\d+)?", cleaned):
+        cleaned = cleaned.replace(",", "")  # 1,23,456.78 grouping
+    if re.fullmatch(r"[+-]?(?:0|[1-9]\d{0,14})", cleaned):
+        return int(cleaned)
+    match = re.fullmatch(r"[+-]?(0|[1-9]\d*)\.(\d+)", cleaned)
+    if match and len(match.group(1)) + len(match.group(2)) <= 15:
+        return float(cleaned)
+    return text
 
 
 def as_identifier(value):
@@ -538,10 +562,8 @@ def convert_value(kind, value):
     if kind == "serial":
         number = parse_amount(value)
         return int(number) if isinstance(number, float) and number.is_integer() else number
-    if isinstance(value, str):
-        value = value.strip()
-        return value or None
-    return value
+    # Every other column: convert to a number when it is safe to do so.
+    return as_number_if_safe(value)
 
 
 # =========================================================
@@ -718,7 +740,11 @@ def build_combined_workbook(items, requested_from, requested_to, output_folder=N
             elif isinstance(value, datetime):
                 cell.number_format = "dd-mm-yyyy hh:mm:ss"
             elif isinstance(value, (int, float)) and not isinstance(value, bool):
-                cell.number_format = "#,##0.00"
+                # Integers in non-amount columns are IDs/counts: show them plainly.
+                if kind == "other" and isinstance(value, int):
+                    cell.number_format = "0"
+                else:
+                    cell.number_format = "#,##0.00##"
             shown = value.strftime("%d-%m-%Y %H:%M:%S") if isinstance(value, datetime) else str(value or "")
             widths[column_index - 1] = max(widths[column_index - 1], len(shown))
 

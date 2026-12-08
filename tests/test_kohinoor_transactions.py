@@ -599,6 +599,24 @@ class YTCPayTests(unittest.TestCase):
         self.assertIn("ytcpay", hub_api.PROVIDER_TRANSACTION_JOBS)
 
 
+class SafeNumberTests(unittest.TestCase):
+    def test_other_columns_become_numbers_only_when_safe(self):
+        f = kohinoor.as_number_if_safe
+        self.assertEqual(f("349"), 349)
+        self.assertEqual(f("2.2685"), 2.2685)
+        self.assertEqual(f("-21.40"), -21.4)
+        self.assertEqual(f("₹ 1,23,456.50"), 123456.5)
+        self.assertEqual(f("341919453"), 341919453)
+        self.assertEqual(f("6113725875712582528"), "6113725875712582528")  # 19 digits stays text
+        self.assertEqual(f("0870523928"), "0870523928")  # leading zero stays text
+        self.assertEqual(f("23:23:25"), "23:23:25")
+        self.assertEqual(f("LJ1342388744"), "LJ1342388744")
+        self.assertIsNone(f("  "))
+        self.assertEqual(kohinoor.column_kind("TxnAmount"), "amount")
+        self.assertEqual(kohinoor.column_kind("Margin"), "amount")
+        self.assertEqual(kohinoor.column_kind("TotalAmount"), "amount")
+
+
 class ApisPasswordTests(unittest.TestCase):
     def test_apis_password_is_checked(self):
         saved = hub_api.APIS_PAGE_PASSWORD
