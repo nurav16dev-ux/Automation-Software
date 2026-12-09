@@ -31,7 +31,7 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
-from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+from report_paths import REPORTS_ROOT, centralized_name  # dynamic save folder (this PC's Desktop)
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -84,6 +84,8 @@ REPORT_DATE = datetime.strptime(
     or datetime.now().strftime("%Y-%m-%d"),
     "%Y-%m-%d",
 ).date()
+# MROBO Purchase Update 08-12-2026.xlsx (no "Centralized" in the name).
+CONSOLIDATED_FILE = BASE_FOLDER / centralized_name("MROBO Purchase Update", REPORT_DATE)
 
 LOGIN_TIMEOUT = 180000
 

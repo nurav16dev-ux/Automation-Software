@@ -851,9 +851,10 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
             job["folder"].glob(Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
         )
     elif operation == "transactions":
-        # Centralized <Portal> <date>.xlsx, or <Portal> <ID> <date>.xlsx per ID
-        # when the portal has two or more IDs; each portal has its own folder.
-        candidates = [path for path in job["folder"].glob("*.xlsx") if not path.name.startswith(".")]
+        # Every API goes into the day's workbook: API_Reports/API <date>.xlsx,
+        # one sheet per API ID.
+        candidates = [path for path in (REPORTS_ROOT / "API_Reports").glob("API *.xlsx")
+                      if not path.name.startswith(".")]
     else:
         output_name = Path(centralized_name(job["label"] + " Purchase", date_from, date_to)).stem
         candidates = list(job["folder"].glob(output_name + "*.xlsx"))

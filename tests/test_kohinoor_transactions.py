@@ -64,8 +64,8 @@ class KohinoorWorkbookTests(unittest.TestCase):
         self.assertEqual(header[1:], HEADERS)
         r2 = {h: c.value for h, c in zip(header, sheet[3])}
         self.assertEqual(r2["ID Name"], "ACCOUNT-ID")
-        self.assertEqual(r2["reqid"], "9975962477377526247")
-        self.assertEqual(r2["apirefid"], "5346835367181975421")
+        self.assertAlmostEqual(r2["reqid"], 9975962477377526247, delta=1e4)  # long IDs are numbers now (Excel keeps 15 digits)
+        self.assertAlmostEqual(r2["apirefid"], 5346835367181975421, delta=1e4)
         self.assertEqual(r2["mn"], "0870523928")
         self.assertEqual(r2["amt"], 22)
         self.assertAlmostEqual(r2["yourcost"], -21.4)
@@ -74,7 +74,7 @@ class KohinoorWorkbookTests(unittest.TestCase):
         self.assertEqual(r3["mn"], 7738821656)
         self.assertEqual(r3["Op. Txn"], 1622996545)
         self.assertEqual(r3["S#"], 3)
-        self.assertEqual(r3["reqid"], "7489787174481481283")
+        self.assertAlmostEqual(r3["reqid"], 7489787174481481283, delta=1e4)
         self.assertAlmostEqual(r3["yourcost"], -21.4)
 
     def test_filename_uses_requested_dates_and_run_info_keeps_data_dates(self):
@@ -109,7 +109,7 @@ class KohinoorWorkbookTests(unittest.TestCase):
         self.assertEqual(row["ID Name"], 8655000000)
         self.assertEqual(row["mn"], 3023138119)
         self.assertEqual(row["Op. Txn"], "189588632_ANILMAHARANA")
-        self.assertEqual(row["apirefid"], "3439577486556758667")
+        self.assertAlmostEqual(row["apirefid"], 3439577486556758667, delta=1e4)  # long IDs are numbers now (Excel keeps 15 digits)
 
     def test_numeric_ids_from_excel_are_not_rounded_when_exact(self):
         self.assertEqual(kohinoor.as_identifier_text(1622996545), "1622996545")
@@ -201,7 +201,7 @@ class InstantRecharge24Tests(unittest.TestCase):
             self.assertEqual(r1["Request Date"], datetime(2026, 12, 6, 22, 11, 26))
             self.assertEqual(r1["RequestId"], 179263)
             self.assertEqual(r1["TransId"], 1468266716)
-            self.assertEqual(r1["ClientTxid"], "2997686798913551226")
+            self.assertAlmostEqual(r1["ClientTxid"], 2997686798913551226, delta=1e4)  # long IDs are numbers now (Excel keeps 15 digits)
             self.assertEqual(r2["Status"], "Failed")
 
     def test_settings_row_for_instant_account(self):
@@ -247,7 +247,7 @@ class RRRechargeTests(unittest.TestCase):
             row = {h: c.value for h, c in zip(header, sheet[2])}
             self.assertEqual(row["ID Name"], 8655681213)
             self.assertEqual(row["AccountNo"], 9876543210)
-            self.assertEqual(row["APIRequestID"], "2997686798913551226")
+            self.assertAlmostEqual(row["APIRequestID"], 2997686798913551226, delta=1e4)  # long IDs are numbers now (Excel keeps 15 digits)
             self.assertAlmostEqual(row["Debit"], 195.12)
             self.assertAlmostEqual(row["Comm"], 3.88)
             self.assertEqual(row["DateTime"], datetime(2026, 12, 6, 22, 11, 26))
@@ -328,7 +328,7 @@ class RechargePeeTests(unittest.TestCase):
             header = [c.value for c in sheet[1]]
             row = {h: c.value for h, c in zip(header, sheet[2])}
             self.assertEqual(row["Recharge ID"], 380841)
-            self.assertEqual(row["Client ID"], "8939276592377644476")
+            self.assertAlmostEqual(row["Client ID"], 8939276592377644476, delta=1e4)  # long IDs are numbers now (Excel keeps 15 digits)
             self.assertEqual(row["Date & Time"], datetime(2026, 12, 7, 13, 36, 11))
         self.assertIn("rpee", hub_api.PROVIDER_TRANSACTION_JOBS)
         accounts = kohinoor.load_accounts({"RPEE_01_USERNAME": "a", "RPEE_01_PASSWORD": "x",
@@ -362,7 +362,7 @@ class AllBillsTests(unittest.TestCase):
             header = [c.value for c in sheet[1]]
             row = {h: c.value for h, c in zip(header, sheet[2])}
             self.assertEqual(row["AllBillsOrder No"], 1796626562497)
-            self.assertEqual(row["User Order No"], "3185545445428757485")
+            self.assertAlmostEqual(row["User Order No"], 3185545445428757485, delta=1e4)  # long IDs are numbers now (Excel keeps 15 digits)
             self.assertEqual(row["Time"], datetime(2026, 12, 7, 12, 25, 27))
             self.assertAlmostEqual(row["After Bal"], 401732.84)
         self.assertIn("allbills", hub_api.PROVIDER_TRANSACTION_JOBS)
@@ -389,19 +389,19 @@ class NewBansalTests(unittest.TestCase):
                 book.save(raw)
                 results.append({"account": f"Account_0{number}", "status": "SUCCESS", "file_path": str(raw),
                                 "id_name": user, "filename": "", "details": ""})
-            old = kohinoor.BASE_FOLDER
-            kohinoor.BASE_FOLDER = Path(folder)
+            old = (kohinoor.BASE_FOLDER, kohinoor.API_MASTER_FOLDER, kohinoor.RAW_ROOT)
+            kohinoor.BASE_FOLDER = kohinoor.API_MASTER_FOLDER = kohinoor.RAW_ROOT = Path(folder)
             try:
                 kohinoor.finish(results, date(2026, 12, 7), date(2026, 12, 7))
             finally:
-                kohinoor.BASE_FOLDER = old
+                kohinoor.BASE_FOLDER, kohinoor.API_MASTER_FOLDER, kohinoor.RAW_ROOT = old
             names = sorted(r["filename"] for r in results)
-            self.assertEqual(names, ["1111111111 07-12-2026.xlsx",
-                                     "2222222222 07-12-2026.xlsx"])
-            first = load_workbook(Path(folder) / names[0]).active
-            self.assertEqual(first.max_row, 2)
-            self.assertEqual(first["A2"].value, 1111111111)
-            self.assertEqual(first["E2"].value, datetime(2026, 12, 7, 14, 24, 33))
+            self.assertEqual(names, ["API 07-12-2026.xlsx", "API 07-12-2026.xlsx"])
+            book = load_workbook(Path(folder) / names[0])
+            self.assertEqual(book["1111111111"].max_row, 2)
+            self.assertEqual(book["2222222222"].max_row, 2)
+            self.assertEqual(book["1111111111"]["A2"].value, 1111111111)
+            self.assertEqual(book["1111111111"]["E2"].value, datetime(2026, 12, 7, 14, 24, 33))
         self.assertIn("newbansal", hub_api.PROVIDER_TRANSACTION_JOBS)
 
 
@@ -610,8 +610,8 @@ class JRITests(unittest.TestCase):
         self.assertIn("jri", hub_api.PROVIDER_TRANSACTION_JOBS)
         self.assertTrue(kohinoor.JRI_DATE_RE.match("08/12/2026 12:00 AM"))
         with tempfile.TemporaryDirectory() as folder:
-            old = kohinoor.BASE_FOLDER
-            kohinoor.BASE_FOLDER = Path(folder)
+            old = (kohinoor.BASE_FOLDER, kohinoor.API_MASTER_FOLDER, kohinoor.RAW_ROOT)
+            kohinoor.BASE_FOLDER = kohinoor.API_MASTER_FOLDER = kohinoor.RAW_ROOT = Path(folder)
             try:
                 txn = Path(folder) / "t.csv"
                 txn.write_text("Order No.,Order Date,Mobile/ DTH No.,Amount,Recharge Status\nLAWXI1,07/12/2026 11:59:50 PM,7879111581,69,Recharge Successful\n", encoding="utf-8")
@@ -621,9 +621,20 @@ class JRITests(unittest.TestCase):
                             "id_name": "ops@example.com", "api_name": "Roam All JRI", "extra_file": str(card)}]
                 kohinoor.finish(results, date(2026, 12, 8), date(2026, 12, 8))
                 names = sorted(p.name for p in Path(folder).glob("*.xlsx"))
+                book = load_workbook(Path(folder) / "API 08-12-2026.xlsx")
+                import zipfile
+                with zipfile.ZipFile(Path(folder) / "API 08-12-2026.xlsx") as packed:
+                    sheet_xml = packed.read("xl/worksheets/sheet1.xml").decode("utf-8")
             finally:
-                kohinoor.BASE_FOLDER = old
-        self.assertEqual(names, ["Roam All JRI 08-12-2026.xlsx", "Roam All JRI Corporate Card 08-12-2026.xlsx"])
+                kohinoor.BASE_FOLDER, kohinoor.API_MASTER_FOLDER, kohinoor.RAW_ROOT = old
+        self.assertEqual(names, ["API 08-12-2026.xlsx"])
+        sheets = book.sheetnames
+        self.assertEqual(sheets[0], "Roam Airtels Allbill Vendolite ")  # 31-character limit
+        self.assertEqual(sheets[sheets.index("Roam All JRI") + 1], "Roam All JRI Corporate Card")
+        self.assertEqual(book["Roam All JRI"]["B2"].value, "LAWXI1")
+        self.assertEqual(book["Roam All JRI"]["E2"].number_format, "0.00##")
+        self.assertEqual(book["Roam All JRI Corporate Card"].max_row, 2)
+        self.assertIn('numberStoredAsText="1"', sheet_xml)
         with tempfile.TemporaryDirectory() as folder:
             env = Path(folder) / ".env"
             env.write_text("", encoding="utf-8")
@@ -647,8 +658,8 @@ class TwoIdsSeparateFilesTests(unittest.TestCase):
     def test_two_ids_get_own_files_and_no_centralized(self):
         kohinoor.use_portal("jri")
         with tempfile.TemporaryDirectory() as folder:
-            old = kohinoor.BASE_FOLDER
-            kohinoor.BASE_FOLDER = Path(folder)
+            old = (kohinoor.BASE_FOLDER, kohinoor.API_MASTER_FOLDER, kohinoor.RAW_ROOT)
+            kohinoor.BASE_FOLDER = kohinoor.API_MASTER_FOLDER = kohinoor.RAW_ROOT = Path(folder)
             results = []
             for number, user, api in ((1, "one@example.com", "Roam All JRI"), (2, "two@example.com", "Roam All JRI New")):
                 txn = Path(folder) / f"t{number}.csv"
@@ -660,14 +671,14 @@ class TwoIdsSeparateFilesTests(unittest.TestCase):
             try:
                 kohinoor.finish(results, date(2026, 12, 8), date(2026, 12, 8))
                 names = sorted(p.name for p in Path(folder).glob("*.xlsx"))
+                sheets = load_workbook(Path(folder) / "API 08-12-2026.xlsx").sheetnames
             finally:
-                kohinoor.BASE_FOLDER = old
-        self.assertEqual(names, [
-            "Roam All JRI 08-12-2026.xlsx",
-            "Roam All JRI Corporate Card 08-12-2026.xlsx",
-            "Roam All JRI New 08-12-2026.xlsx",
-            "Roam All JRI New Corporate Card 08-12-2026.xlsx",
-        ])
+                kohinoor.BASE_FOLDER, kohinoor.API_MASTER_FOLDER, kohinoor.RAW_ROOT = old
+        self.assertEqual(names, ["API 08-12-2026.xlsx"])
+        start = sheets.index("Roam All JRI")
+        self.assertEqual(sheets[start:start + 4], ["Roam All JRI", "Roam All JRI Corporate Card",
+                                                   "Roam All JRI New", "Roam All JRI New Corporate Card"])
+        self.assertEqual(len(sheets), len(kohinoor.API_SHEET_ORDER) + 2)
 
 
 class SafeNumberTests(unittest.TestCase):
@@ -771,12 +782,18 @@ class KohinoorHubTests(unittest.TestCase):
     def test_report_finder_accepts_centralized_filename(self):
         with tempfile.TemporaryDirectory() as folder:
             job = dict(hub_api.PROVIDER_TRANSACTION_JOBS["kohinoor"], folder=Path(folder))
-            started = time.time_ns()
-            time.sleep(0.01)
-            made = Path(folder) / "Kohinoor 01-12-2026 to 07-12-2026.xlsx"
-            made.write_bytes(b"x")
-            found = hub_api._find_provider_download_report(
-                job, "transactions", started, date_from=date(2026, 12, 1), date_to=date(2026, 12, 7))
+            old_root = hub_api.REPORTS_ROOT
+            hub_api.REPORTS_ROOT = Path(folder)
+            try:
+                started = time.time_ns()
+                time.sleep(0.01)
+                (Path(folder) / "API_Reports").mkdir()
+                made = Path(folder) / "API_Reports" / "API 01-12-2026 to 07-12-2026.xlsx"
+                made.write_bytes(b"x")
+                found = hub_api._find_provider_download_report(
+                    job, "transactions", started, date_from=date(2026, 12, 1), date_to=date(2026, 12, 7))
+            finally:
+                hub_api.REPORTS_ROOT = old_root
             self.assertEqual(found, made)
         self.assertIs(hub_api._provider_download_config("kohinoor", "transactions"),
                       hub_api.PROVIDER_TRANSACTION_JOBS["kohinoor"])

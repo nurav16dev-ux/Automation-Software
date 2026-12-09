@@ -532,8 +532,53 @@ def open_export_report(page, account_name):
     print("Export Recharge Data page opened:", page.url)
 
 
+# Fast path: set the date through the page's own calendar widget in one step
+# (instead of opening it and clicking month, year and day one by one).
+EXPORT_DATE_JS = r"""
+([y, m, d]) => {
+  const el = document.querySelector('#exportdate') ||
+             [...document.querySelectorAll('input')].find(i => i.offsetParent && (i.type === 'date' || i.type === 'text'));
+  if (!el) return null;
+  const date = new Date(y, m - 1, d);
+  const $ = window.jQuery;
+  if (el.type === 'date') {
+    el.value = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  } else if ($ && $(el).data('daterangepicker')) {
+    const picker = $(el).data('daterangepicker');
+    picker.setStartDate(date); picker.setEndDate(date);
+    if (picker.updateElement) picker.updateElement();
+    $(el).trigger('apply.daterangepicker', picker);
+    if (picker.hide) picker.hide();
+  } else {
+    return null;
+  }
+  ['input', 'change', 'blur'].forEach(t => el.dispatchEvent(new Event(t, {bubbles: true})));
+  if ($) $(el).trigger('change');
+  return el.value;
+}
+"""
+
+
+def select_export_date_fast(page, requested_date):
+    """Returns True when the date was set and confirmed without the calendar clicks."""
+    try:
+        shown = page.evaluate(EXPORT_DATE_JS, [requested_date.year, requested_date.month, requested_date.day])
+    except Exception:
+        return False
+    if not shown:
+        return False
+    observed = (requested_date if shown == requested_date.isoformat()
+                else parse_report_date(shown, slash_order="mdy"))
+    if observed != requested_date or page.locator(".daterangepicker:visible").count():
+        return False
+    print("Requested export date confirmed:", requested_date.isoformat())
+    return True
+
+
 def select_export_date(page, account_name, requested_date):
     print("Selecting export date:", requested_date.isoformat())
+    if select_export_date_fast(page, requested_date):
+        return
     date_input = page.locator("#exportdate:visible").first
     if page.locator("#exportdate:visible").count() == 0:
         date_input = page.locator('input[type="date"]:visible').first
@@ -576,15 +621,11 @@ def select_export_date(page, account_name, requested_date):
                 else:
                     raise RuntimeError("The MROBO calendar month/year controls were not found.")
 
-                day_cells = panel.locator("td.available:not(.off)")
-                target_cell = None
-                for cell_index in range(day_cells.count()):
-                    cell = day_cells.nth(cell_index)
-                    if cell.inner_text().strip() == str(requested_date.day):
-                        target_cell = cell
-                        break
-                if target_cell is None:
+                day_cells = panel.locator("td.available:not(.off)").filter(
+                    has_text=re.compile(rf"^\s*{requested_date.day}\s*$"))
+                if day_cells.count() == 0:
                     raise RuntimeError("Requested day was not available in the displayed calendar.")
+                target_cell = day_cells.first
                 target_cell.click()
                 page.wait_for_timeout(250)
 

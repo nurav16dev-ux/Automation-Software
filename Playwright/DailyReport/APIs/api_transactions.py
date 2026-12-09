@@ -20,6 +20,7 @@ import argparse
 import csv
 import os
 import re
+import shutil
 import tempfile
 import time
 from datetime import date, datetime, timedelta
@@ -329,6 +330,8 @@ KIND_PAGES = {
     "allbills": {"login": "/", "home": "/", "report": "/reports/my-recent-orders"},
 }
 CHROME_CDP = "http://127.0.0.1:9222"
+# Portal downloads are worked on here (Windows temp), never on the Desktop.
+RAW_ROOT = Path(tempfile.gettempdir()) / "RupeeBiz_API_downloads"
 # Same office location as the MROBO and RealRobo bots.
 LATITUDE = 19.1579
 LONGITUDE = 72.9935
@@ -354,8 +357,11 @@ def use_portal(key):
     REPORT_URL = BASE_URL + pages["report"]
     MAX_ACCOUNT_SLOTS = portal.get("max_slots", 1)
     ENV_PREFIX = portal["env_prefix"]
-    BASE_FOLDER = REPORTS_ROOT / portal["folder"]
-    DEBUG_FOLDER = BASE_FOLDER / "Debug"
+    # Nothing per API on the Desktop: downloads are worked on in Windows' temp
+    # folder and only the day's workbook (API_Reports/API <date>.xlsx) is kept.
+    # Problem screenshots, when a download fails, go to API_Reports/Debug.
+    BASE_FOLDER = RAW_ROOT / key
+    DEBUG_FOLDER = REPORTS_ROOT / "API_Reports" / "Debug"
     OUTPUT_PREFIX = portal["output_prefix"]
     SEPARATE_WORKBOOKS = portal.get("separate_workbooks", False)
     SHARED_SESSION = portal.get("shared_session", False)
@@ -511,11 +517,11 @@ def as_number_if_safe(value):
 
 
 def as_identifier(value):
-    """Numeric-looking IDs become numbers only when Excel can hold them exactly:
-    up to 15 digits and no leading zero. Longer IDs (reqid, apirefid are 19
-    digits) and mixed values like 189588632_NAME stay text."""
+    """Numeric-looking IDs become numbers (no leading zero), as Ritesh asked,
+    even long ones like reqid / apirefid (19 digits): Excel keeps only the
+    first 15 digits of those. Mixed values like 189588632_NAME stay text."""
     text = as_identifier_text(value)
-    if text is not None and re.fullmatch(r"[1-9]\d{0,14}", text):
+    if text is not None and re.fullmatch(r"[1-9]\d*", text):
         return int(text)
     return text
 
@@ -777,7 +783,7 @@ def build_combined_workbook(items, requested_from, requested_to, output_folder=N
                 if kind == "other" and isinstance(value, int):
                     cell.number_format = "0"
                 else:
-                    cell.number_format = "#,##0.00##"
+                    cell.number_format = "0.00##"  # no thousands commas
             shown = value.strftime("%d-%m-%Y %H:%M:%S") if isinstance(value, datetime) else str(value or "")
             widths[column_index - 1] = max(widths[column_index - 1], len(shown))
 
@@ -823,6 +829,147 @@ def build_combined_workbook(items, requested_from, requested_to, output_folder=N
 
 
 # =========================================================
+# One workbook for the day: API_Reports/API <date>.xlsx, one sheet per API ID
+# =========================================================
+# Sheet order and names (Excel allows at most 31 characters in a sheet name).
+API_SHEET_ORDER = [
+    "Roam Airtels Allbill Vendolite New_55", "Roam VI Allbill Hado_1213", "Roam Jio Allbill Vendolite New_22",
+    "Roam All Allbill Ligiotec_9513", "Roam All Rech I Erech", "Roam All Rech II Erech", "Roam All Rech III Erech",
+    "Roam VI Ambika", "UPE Airtel Goyal Multi", "UPE Airtel Brothers SP CO", "PB Airtel Instant Ridhi",
+    "DMR Instantpay", "Roam VI Friends MJ", "MU Airtel Kohinoor Kalyani", "Roam Jio AOP SR Comm New",
+    "Roam All Digitalbiz Teknova Services", "Roam All O2pay", "Roam Airtel EZYTM",
+    "Roam Airtel Nexora Livelong Digital New", "Roam All Ye-Pe New", "Roam All RDP Pakhi New",
+    "Roam All RDP Pakhi New II", "UPW Airtel YTC Shri Ram", "ROAM Jio R C Recharge New", "Roam BSNL R C Recharge",
+    "UPW Jio Unique Corp", "Roam Jio Speed Kumbeshwar", "Utility Kothari Rpay New", "Roam All Mrecharge Manchanda",
+    "Roam All KAI", "NE Airtel A2Z SB Multi", "Roam All Bansal", "Roam All Rechargepee Zaman Telecom",
+    "Roam Airtel Rechargepee AXOM_922", "PB Airtel RRR", "Roam All Marval Nixo New", "Utility Marval Nixo New",
+    "ROAM All Rechargepay Swamiraj", "Roam All RPAY", "Roam All JRI", "Roam All JRI New", "BH Airtel GlobalPE",
+]
+API_MASTER_FOLDER = REPORTS_ROOT / "API_Reports"
+
+
+def sheet_title(name):
+    """A valid Excel sheet name: no []:*?/\\ and at most 31 characters."""
+    return re.sub(r"[\[\]:*?/\\]", " ", str(name)).strip()[:31] or "Sheet"
+
+
+def api_master_path(date_from, date_to):
+    return API_MASTER_FOLDER / f"API {date_label(date_from, date_to)}.xlsx"
+
+
+def _master_lock(path, wait_seconds=600):
+    """Several APIs can finish at once; only one writes the day's workbook at a time."""
+    lock = path.with_name(f".{path.name}.lock")
+    deadline = time.time() + wait_seconds
+    while True:
+        try:
+            handle = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(handle)
+            return lock
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > 900:  # left behind by a crashed run
+                    lock.unlink()
+                    continue
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise RuntimeError(f"The day's API workbook stayed busy for {wait_seconds // 60} minutes.")
+            time.sleep(1)
+
+
+def hide_number_as_text_warnings(xlsx_path):
+    """Long IDs (reqid, apirefid: 19 digits) stay text so no digit is lost, but
+    Excel then marks them with a green 'number stored as text' triangle. Tell
+    Excel to ignore that warning on every sheet (the values do not change)."""
+    import shutil
+    import zipfile
+    xlsx_path = Path(xlsx_path)
+    rule = '<ignoredErrors><ignoredError sqref="A1:XFD1048576" numberStoredAsText="1"/></ignoredErrors>'
+    temporary = RAW_ROOT / f"{xlsx_path.stem}_ignore.tmp.xlsx"
+    RAW_ROOT.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(xlsx_path) as source, zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename.startswith("xl/worksheets/sheet") and item.filename.endswith(".xml"):
+                text = data.decode("utf-8")
+                if "<ignoredErrors" not in text:
+                    # ignoredErrors must come before these parts of a sheet.
+                    positions = [text.find(tag) for tag in ("<smartTags", "<drawing", "<legacyDrawing", "<picture",
+                                                             "<oleObjects", "<controls", "<webPublishItems",
+                                                             "<tableParts", "<extLst", "</worksheet>")]
+                    at = min(position for position in positions if position >= 0)
+                    text = text[:at] + rule + text[at:]
+                data = text.encode("utf-8")
+            target.writestr(item, data)
+    shutil.move(str(temporary), str(xlsx_path))
+
+
+def add_to_api_master(sheet_name, built_file, date_from, date_to, after=None):
+    """Copy one ID's Transactions sheet into API <date>.xlsx as the sheet
+    <sheet_name>, replacing that sheet if it is already there."""
+    API_MASTER_FOLDER.mkdir(parents=True, exist_ok=True)
+    master_path = api_master_path(date_from, date_to)
+    title = sheet_title(sheet_name)
+    lock = _master_lock(master_path)
+    try:
+        if master_path.exists():
+            master = load_workbook(master_path)
+        else:
+            master = Workbook()
+            master.remove(master.active)
+            for name in API_SHEET_ORDER:  # every API gets its sheet, in your order
+                master.create_sheet(sheet_title(name))
+        position = None
+        if title in master.sheetnames:
+            position = master.sheetnames.index(title)
+            master.remove(master[title])
+        elif after and sheet_title(after) in master.sheetnames:
+            position = master.sheetnames.index(sheet_title(after)) + 1
+        target = master.create_sheet(title, position)
+        source_book = load_workbook(built_file)
+        source = source_book["Transactions"] if "Transactions" in source_book.sheetnames else source_book.active
+        for row in source.iter_rows():
+            for cell in row:
+                new = target.cell(row=cell.row, column=cell.column, value=cell.value)
+                if cell.has_style:
+                    new.number_format = cell.number_format
+                    if cell.row == 1:
+                        new.font = cell.font.copy()
+                        new.fill = cell.fill.copy()
+                        new.alignment = cell.alignment.copy()
+        for letter, dimension in source.column_dimensions.items():
+            target.column_dimensions[letter].width = dimension.width
+        target.freeze_panes = "A2"
+        if source.auto_filter.ref:
+            target.auto_filter.ref = source.auto_filter.ref
+        source_book.close()
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        # Work file in Windows' temp folder, so nothing half-written shows on the Desktop.
+        RAW_ROOT.mkdir(parents=True, exist_ok=True)
+        temporary = RAW_ROOT / f"{master_path.stem}_{stamp}.tmp.xlsx"
+        master.save(temporary)
+        hide_number_as_text_warnings(temporary)
+        try:
+            shutil.move(str(temporary), str(master_path))
+        except PermissionError:
+            raise RuntimeError(f"{master_path.name} is open in Excel. Close it and download {sheet_name} again.")
+        finally:
+            if temporary.exists():
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
+    print(f"Saved to sheet '{title}' in {master_path}")
+    return master_path
+
+
+# =========================================================
 # Browser automation
 # =========================================================
 def body_text(page):
@@ -833,13 +980,14 @@ def body_text(page):
 
 
 def save_debug(page, account_name, suffix, reason=""):
-    folder = DEBUG_FOLDER / account_name
+    folder = DEBUG_FOLDER
     folder.mkdir(parents=True, exist_ok=True)
+    stem = f"{safe_file_name(api_name_of(account_name))} {suffix}"
     try:
-        page.screenshot(path=str(folder / f"{suffix}.png"), full_page=True)
-        (folder / f"{suffix}.html").write_text(page.content(), encoding="utf-8")
+        page.screenshot(path=str(folder / f"{stem}.png"), full_page=True)
+        (folder / f"{stem}.html").write_text(page.content(), encoding="utf-8")
         note = f"Error: {reason}\n" if reason else ""
-        (folder / f"{suffix}.txt").write_text(f"{note}URL: {page.url}\n\n{body_text(page)[:15000]}", encoding="utf-8")
+        (folder / f"{stem}.txt").write_text(f"{note}URL: {page.url}\n\n{body_text(page)[:15000]}", encoding="utf-8")
         print("Diagnostic files saved:", folder)
     except Exception as error:
         print("Could not save diagnostics:", error)
@@ -1649,7 +1797,6 @@ def open_rr_report(page, account_name):
         raise RuntimeError("The 'Top' selector was not found on Recharge Report.")
     top.first.select_option(label="ALL")
     print("Top set to ALL.")
-    save_debug(page, account_name, "report_page")
 
 
 def _first_visible(locator):
@@ -1726,7 +1873,6 @@ def open_nexora_history(page, account_name, date_from, date_to):
         save_debug(page, account_name, "date_range_not_applied")
         raise RuntimeError(f"Transaction History does not show {shown} to {shown_to} after applying the dates.")
     print(f"Date range {shown} to {shown_to} applied.")
-    save_debug(page, account_name, "report_page")
 
 
 RPEE_SET_DATES_JS = """
@@ -1789,7 +1935,6 @@ def open_rpee_report(page, account_name, date_from, date_to):
     except Exception:
         pass
     page.wait_for_timeout(2500)
-    save_debug(page, account_name, "report_page")
 
 
 def allbills_range_label(date_from, date_to):
@@ -1821,7 +1966,6 @@ def open_allbills_orders(page, account_name, date_from, date_to):
         save_debug(page, account_name, "date_range_not_applied")
         raise RuntimeError(f"Orders page does not show the range {label}.")
     print(f"Date range {label} applied.")
-    save_debug(page, account_name, "report_page")
 
 
 def _mui_dialog(page):
@@ -1959,7 +2103,6 @@ def open_kai_report(page, account_name, date_from, date_to):
         save_debug(page, account_name, "export_type_not_set")
         raise RuntimeError("Export Type did not change to EXCEL.")
     print("Export Type set to EXCEL.")
-    save_debug(page, account_name, "report_page")
 
 
 # Sets a date box through whichever date-picker widget the page uses, so the
@@ -2084,7 +2227,6 @@ def open_o2pay_report(page, account_name, date_from, date_to):
     set_o2pay_date(page, "From Date", date_from, account_name)
     set_o2pay_date(page, "To Date", date_to, account_name)
     _O2PAY_RANGE[account_name] = (date_from, date_to)
-    save_debug(page, account_name, "report_page")
 
 
 O2PAY_EXPORT_JS = r"""() => {
@@ -2333,7 +2475,6 @@ def open_rdp_report(page, account_name, date_from, date_to):
         if box is not None and box.input_value().strip() and _shown_date(box.input_value()) != target:
             save_debug(page, account_name, "date_range_not_applied")
             raise RuntimeError(f"{label} shows {box.input_value()} after Search, not {target:%d/%m/%Y}.")
-    save_debug(page, account_name, "report_page")
 
 
 _REX_RANGE = {}
@@ -2535,7 +2676,6 @@ def open_rpay_report(page, account_name, date_from, date_to):
             save_debug(page, account_name, "date_range_not_applied")
             raise RuntimeError(f"After Search the page shows {shown[0]} to {shown[1]}, not the requested dates.")
     _RPAY_RANGE[account_name] = (date_from, date_to)
-    save_debug(page, account_name, "report_page")
 
 
 def rpay_export(page, account_name, folder):
@@ -2796,7 +2936,6 @@ def api_name_of(account_name):
 # The portal's own download is only an input: it is kept out of the reports
 # folder (in Windows' temp folder), so <Portal>_Reports holds just the final
 # files, <API name> <date>.xlsx, with no per-ID folders.
-RAW_ROOT = Path(tempfile.gettempdir()) / "RupeeBiz_API_downloads"
 
 
 def account_folder(account_name):
@@ -3130,28 +3269,32 @@ def safe_name(text):
 
 
 def finish(results, date_from, date_to):
-    """Build the portal's workbook(s), named after the API names in Settings.
-    Every ID gets its own workbook, <API name> <date>.xlsx (no "Centralized")."""
+    """Put every downloaded ID into the day's workbook, API_Reports/API <date>.xlsx,
+    each on its own sheet named after the API name in Settings."""
     successes = [r for r in results if r["status"] == "SUCCESS"]
     if not successes:
         return None
-    last = None
+    built_folder = RAW_ROOT / PORTAL_KEY / "built"
+    master = None
     for r in successes:
-        api = safe_file_name(r.get("api_name") or r["id_name"])
-        if r.get("extra_file"):
-            # JRI: Corporate Card withdrawals in their own file.
-            card_output, card_rows, _, _ = build_combined_workbook(
-                [(Path(r["extra_file"]), r["id_name"])], date_from, date_to,
-                report=f"{api} Corporate Card", centralized=False)
-            print(f"Workbook for {r['account']}: {card_output} ({card_rows} rows).")
+        api_name = r.get("api_name") or r["id_name"]
+        api = safe_file_name(api_name)
         output, rows, data_from, data_to = build_combined_workbook(
-            [(Path(r["file_path"]), r["id_name"])], date_from, date_to, report=api, centralized=False)
+            [(Path(r["file_path"]), r["id_name"])], date_from, date_to, output_folder=built_folder,
+            report=api, centralized=False)
+        master = add_to_api_master(api_name, output, date_from, date_to)
+        if r.get("extra_file"):
+            # JRI: Corporate Card withdrawals on their own sheet, next to the ID's sheet.
+            card_output, card_rows, _, _ = build_combined_workbook(
+                [(Path(r["extra_file"]), r["id_name"])], date_from, date_to, output_folder=built_folder,
+                report=f"{api} Corporate Card", centralized=False)
+            add_to_api_master(f"{api_name} Corporate Card", card_output, date_from, date_to, after=api_name)
+            print(f"{r['account']}: {card_rows} Corporate Card rows.")
         details = f"Data dates {data_from:%d %b %Y} to {data_to:%d %b %Y}" if data_from else "No dated rows returned"
-        r["filename"] = output.name
+        r["filename"] = master.name
         r["details"] = details
-        print(f"Workbook for {r['account']}: {output} ({rows} rows). {details}.")
-        last = output
-    return last
+        print(f"{r['account']}: {rows} rows on sheet '{sheet_title(api_name)}'. {details}.")
+    return master
 
 
 def main():
@@ -3175,7 +3318,7 @@ def main():
     print("=" * 65)
     print(f"Requested: {date_from:%d %b %Y} to {date_to:%d %b %Y}")
     print("Accounts:", len(accounts))
-    print("Output folder:", BASE_FOLDER)
+    print("Saving to:", api_master_path(date_from, date_to))
 
     results = []
     if args.rebuild_latest:

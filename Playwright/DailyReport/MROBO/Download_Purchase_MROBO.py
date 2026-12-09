@@ -190,7 +190,7 @@ def centralize(results: list[dict[str, Any]], output: Path) -> Path:
     data.title = "Purchase Data"
     data.append(["ID Name", *headers])
     for _day, _order, username, row in records:
-        data.append([username, *(row.get(heading, "") for heading in headers)])
+        data.append([username, *(no_comma_number(row.get(heading, "")) for heading in headers)])
     style(data)
 
     summary = workbook.create_sheet("Summary")
@@ -208,6 +208,19 @@ def centralize(results: list[dict[str, Any]], output: Path) -> Path:
         workbook.save(output)
     workbook.close()
     return output
+
+
+def no_comma_number(value):
+    """'1,234.50' -> 1234.5, so no number in the sheet carries commas.
+    Long IDs (more than 15 digits) stay as they are, so no digit is lost."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip().replace(",", "")
+    if "," not in value or not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", text):
+        return value
+    if len(re.sub(r"\D", "", text).lstrip("0") or "0") > 15:
+        return value
+    return float(text) if "." in text else int(text)
 
 
 def main() -> None:
