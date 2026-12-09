@@ -47,7 +47,7 @@ if errorlevel 1 (
     echo Starting Chrome for Playwright...
 
     REM Headed Chrome, started minimized; the bots keep it minimized and it keeps working in the background.
-    start "" /min chrome.exe --start-minimized --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\RupeeBiz\PlaywrightChrome"
+    start "" /min chrome.exe --start-minimized --disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\RupeeBiz\PlaywrightChrome"
 
     timeout /t 5 /nobreak >nul
 ) else (

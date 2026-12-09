@@ -710,7 +710,7 @@ def consolidate(results):
             for column_index, value in enumerate(values, start=1):
                 cell = WriteOnlyCell(sheet, value=value)
                 if isinstance(value, (int, float)) and not isinstance(value, bool):
-                    cell.number_format = "#,##0.00" if isinstance(value, float) else "#,##0"
+                    cell.number_format = "0.00" if isinstance(value, float) else "0"  # no thousands commas
                 cells.append(cell)
                 column_widths[column_index - 1] = min(
                     max(column_widths[column_index - 1], len(str(value or ""))), 33

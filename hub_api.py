@@ -272,6 +272,12 @@ PROVIDER_TRANSACTION_JOBS = {
         "folder": REPORTS_ROOT / "YTCPay_Reports",
         "prefix": "YTCPay_Transaction_History_",
     },
+    "jri": {
+        "label": "JRI",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_JRI_Transactions.py",
+        "folder": REPORTS_ROOT / "JRI_Reports",
+        "prefix": "JRI_Transactions_",
+    },
 }
 _provider_stat_lock = threading.Lock()
 _provider_download_jobs_lock = threading.Lock()
@@ -845,8 +851,9 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
             job["folder"].glob(Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
         )
     elif operation == "transactions":
-        # Centralized <Portal> <date>.xlsx; each portal has its own folder.
-        candidates = list(job["folder"].glob("Centralized *.xlsx"))
+        # Centralized <Portal> <date>.xlsx, or <Portal> <ID> <date>.xlsx per ID
+        # when the portal has two or more IDs; each portal has its own folder.
+        candidates = [path for path in job["folder"].glob("*.xlsx") if not path.name.startswith(".")]
     else:
         output_name = Path(centralized_name(job["label"] + " Purchase", date_from, date_to)).stem
         candidates = list(job["folder"].glob(output_name + "*.xlsx"))

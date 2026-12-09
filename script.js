@@ -782,7 +782,8 @@ function renderProviderCredentialForms(providers) {
                     <tbody>
                         ${provider.accounts
                             .filter(account => account.name || account.username || account.password_configured)
-                            .map(account => renderProviderCredentialRow(provider, account, true))
+                            .map(account => renderProviderCredentialRow(provider, account,
+                                Boolean(account.username || account.password_configured)))
                             .join("")}
                     </tbody>
                 </table>
@@ -1078,7 +1079,7 @@ async function runProviderAction(operation, button, panel, status, standalone = 
 
 async function downloadProviderTransactions(button, panel, status) {
     const provider = button.dataset.transactionsProvider;
-    const label = { kohinoor: "Kohinoor API", a2z: "A2Z Payments", instant: "InstantRecharge24", rr: "RR Recharge", nexora: "Nexora Digitel", rpee: "RechargePee", allbills: "AllBills", newbansal: "New Bansal Recharge", digitalbiz: "DigitalBiz", kai: "KaiRecharge", marvalpay: "Marvalpay", mrecharge: "MRecharge", o2pay: "O2Pay", rdp: "RDP Recharge", rex: "Recharge Exchange", rpay: "RechargePayAPI", yepe: "YePe", allinone: "All In One Payment", ambika: "Ambika", friends: "Friends Recharge", brother: "Brother Group", goyalpay: "GoyalPay", ytcpay: "YTCPay" }[provider] || provider;
+    const label = { kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
     // The APIs page has one shared date for every portal (To date = From date).
     const fromDate = (panel.querySelector("input[name=date_from]") || document.getElementById("apis-from"))?.value || "";
     const toDate = (panel.querySelector("input[name=date_to]") || document.getElementById("apis-to"))?.value || fromDate;
@@ -1418,7 +1419,7 @@ async function saveProviderPurchaseSummary(label, accounts) {
 }
 
 async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
-    const providerName = { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "Kohinoor API", a2z: "A2Z Payments", instant: "InstantRecharge24", rr: "RR Recharge", nexora: "Nexora Digitel", rpee: "RechargePee", allbills: "AllBills", newbansal: "New Bansal Recharge", digitalbiz: "DigitalBiz", kai: "KaiRecharge", marvalpay: "Marvalpay", mrecharge: "MRecharge", o2pay: "O2Pay", rdp: "RDP Recharge", rex: "Recharge Exchange", rpay: "RechargePayAPI", yepe: "YePe", allinone: "All In One Payment", ambika: "Ambika", friends: "Friends Recharge", brother: "Brother Group", goyalpay: "GoyalPay", ytcpay: "YTCPay" }[provider] || provider;
+    const providerName = { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
     const reportName = {
         stat: "Statistics Report",
         purchase: "Purchase Report",

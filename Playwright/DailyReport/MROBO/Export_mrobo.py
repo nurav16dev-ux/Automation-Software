@@ -1349,7 +1349,7 @@ def convert_numeric_text_and_verify(workbook_path):
                     continue
 
                 cell.value = number
-                cell.number_format = "#,##0.00" if isinstance(number, float) else "#,##0"
+                cell.number_format = "0.00" if isinstance(number, float) else "0"  # no thousands commas
                 converted += 1
 
     workbook.save(workbook_path)

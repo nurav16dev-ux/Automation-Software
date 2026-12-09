@@ -20,6 +20,7 @@ import argparse
 import csv
 import os
 import re
+import tempfile
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -168,7 +169,7 @@ PORTALS = {
         "folder": "AllBills_Reports",
         "output_prefix": "AllBills_Orders_",
         "kind": "allbills",
-        "max_slots": 2,
+        "max_slots": 4,
     },
     "newbansal": {
         # Same portal software as rrrecharge.org (ApplicationUser login, Top = ALL).
@@ -178,7 +179,7 @@ PORTALS = {
         "folder": "NewBansal_Reports",
         "output_prefix": "NewBansal_Recharge_Report_",
         "kind": "rr_report",
-        "max_slots": 2,
+        "max_slots": 1,
         "separate_workbooks": True,  # one workbook per ID, not combined
     },
     "marvalpay": {
@@ -190,7 +191,7 @@ PORTALS = {
         "folder": "Marvalpay_Reports",
         "output_prefix": "Marvalpay_Recharge_Report_",
         "kind": "rr_report",
-        "max_slots": 1,
+        "max_slots": 2,
         "shared_session": True,
     },
     "mrecharge": {
@@ -237,6 +238,9 @@ PORTALS = {
         "output_prefix": "KaiRecharge_Recharge_Report_",
         "kind": "kai",
         "max_slots": 1,
+        # A fresh bot session is signed out by the site seconds after login,
+        # so use the bot Chrome's own profile (keeps KAI's stored sign-in data).
+        "shared_session": True,
     },
     "rdp": {
         "label": "RDP Recharge",
@@ -274,6 +278,17 @@ PORTALS = {
         "shared_session": True,
         "real_location": True,
     },
+    "jri": {
+        # corpuser.justrechargeit.com: Transactions (status Success) > Export, then
+        # Corporate Card (Withdrawals) > Export. Two centralized files.
+        "label": "JRI",
+        "base_url": "https://corpuser.justrechargeit.com",
+        "env_prefix": "JRI",
+        "folder": "JRI_Reports",
+        "output_prefix": "JRI_Transactions_",
+        "kind": "jri",
+        "max_slots": 2,
+    },
     "o2pay": {
         "label": "O2Pay",
         "base_url": "https://o2pay.in",
@@ -308,6 +323,8 @@ KIND_PAGES = {
     "rex": {"login": "/", "home": "/User/Dashboard/Home", "report": "/User/Report/PurchaseReport"},
     # rechargepayapi.in: Report > Recharge Report; Days = Custom, dates, Search, Excel icon
     "rpay": {"login": "/", "home": "/", "report": "/"},
+    # corpuser.justrechargeit.com: one-page app; Transactions and Corporate Card from the side menu
+    "jri": {"login": "/Corporate/Login", "home": "/#Dashboard/Landing", "report": "/#Transactions/Landing"},
     # allbills.in: Reports > Orders (sign-in is a pop-up on the home page)
     "allbills": {"login": "/", "home": "/", "report": "/reports/my-recent-orders"},
 }
@@ -414,6 +431,19 @@ def requested_dates():
     return date_from, date_to
 
 
+def _api_names():
+    """'A2Z_01' -> 'NE Airtel A2Z SB Multi': the API names shown in Settings
+    (provider_credentials.py). Files and folders are named after them."""
+    try:
+        root = str(Path(__file__).resolve().parents[3])
+        if root not in _sys.path:
+            _sys.path.append(root)
+        from provider_credentials import _API_PORTAL_SLOTS
+        return {prefix: name for name, prefix in _API_PORTAL_SLOTS.values()}
+    except Exception:
+        return {}
+
+
 def load_accounts(environ=None):
     environ = os.environ if environ is None else environ
     accounts, skipped = [], []
@@ -426,7 +456,9 @@ def load_accounts(environ=None):
             continue
         if not username or not password:
             raise RuntimeError(f"{LABEL} Account_{account_id} needs both a username and password.")
-        accounts.append({"name": f"Account_{account_id}", "username": username, "password": password})
+        api_name = _api_names().get(f"{ENV_PREFIX}_{account_id}") or username
+        accounts.append({"name": f"Account_{account_id}", "username": username, "password": password,
+                         "api_name": api_name})
     if skipped:
         print(f"Skipped {LABEL} account slots with no credentials:", ", ".join(skipped))
     LOADED_ACCOUNTS[:] = accounts
@@ -676,7 +708,8 @@ def build_workbook(raw_file, id_name, requested_from, requested_to, output_folde
     return build_combined_workbook([(raw_file, id_name)], requested_from, requested_to, output_folder)
 
 
-def build_combined_workbook(items, requested_from, requested_to, output_folder=None, name_part=""):
+def build_combined_workbook(items, requested_from, requested_to, output_folder=None, name_part="", centralized=True,
+                            report=None):
     """Write one workbook for this portal from every account's file.
     items: [(raw_file, id_name), ...]. ID Name is always the first column."""
     headers = []
@@ -771,8 +804,12 @@ def build_combined_workbook(items, requested_from, requested_to, output_folder=N
     output_folder.mkdir(parents=True, exist_ok=True)
     # Named after the date you asked for: Centralized <Portal> 06-12-2026.xlsx
     # (the dates actually found in the data are on the Run Info sheet).
-    report = f"{LABEL} {name_part}".strip()
-    output = output_folder / centralized_name(report, requested_from, requested_to)
+    report = report or f"{LABEL} {name_part}".strip()
+    if centralized:
+        output = output_folder / centralized_name(report, requested_from, requested_to)
+    else:
+        # One ID's own file: <Portal> <ID name> 06-12-2026.xlsx (no "Centralized").
+        output = output_folder / f"{report} {date_label(requested_from, requested_to)}.xlsx"
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     temporary = output_folder / f".{output.stem}_{stamp}.tmp.xlsx"
     book.save(temporary)
@@ -795,13 +832,14 @@ def body_text(page):
         return ""
 
 
-def save_debug(page, account_name, suffix):
+def save_debug(page, account_name, suffix, reason=""):
     folder = DEBUG_FOLDER / account_name
     folder.mkdir(parents=True, exist_ok=True)
     try:
         page.screenshot(path=str(folder / f"{suffix}.png"), full_page=True)
         (folder / f"{suffix}.html").write_text(page.content(), encoding="utf-8")
-        (folder / f"{suffix}.txt").write_text(f"URL: {page.url}\n\n{body_text(page)[:15000]}", encoding="utf-8")
+        note = f"Error: {reason}\n" if reason else ""
+        (folder / f"{suffix}.txt").write_text(f"{note}URL: {page.url}\n\n{body_text(page)[:15000]}", encoding="utf-8")
         print("Diagnostic files saved:", folder)
     except Exception as error:
         print("Could not save diagnostics:", error)
@@ -923,7 +961,10 @@ def dismiss_popups(page, rounds=3):
     except Exception:
         pass
     try:
-        if page.locator(".modal.show, .modal.in, .swal2-container, [role='dialog']:visible").count():
+        if KIND != "kai" and page.locator(".modal.show, .modal.in, .swal2-container, [role='dialog']:visible").count():
+            # Escape while a page is still loading stops it (and its requests),
+            # so only press it once the page has finished loading.
+            page.wait_for_load_state("load", timeout=15000)
             page.keyboard.press("Escape")
     except Exception:
         pass
@@ -1107,12 +1148,36 @@ def login_allbills(page, account):
 
 def login_kai(page, account):
     """kairecharge.in: LOGIN tab (not OTP), Mobile Number / Password, LOGIN."""
-    page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
-    page.locator("input[name='UserName']").wait_for(state="visible", timeout=30000)
-    page.wait_for_timeout(1500)  # let the page read the browser location
-    page.locator("input[name='UserName']").fill(account["username"])
-    page.locator("input[name='Password']").fill(account["password"])
-    page.locator("button[type=submit]").filter(has_text=re.compile(r"^\s*LOGIN\s*$", re.I)).first.click()
+    try:
+        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+    except Exception as error:
+        print(f"{LABEL} login page was slow to load ({error}); continuing.")
+    user_box = page.locator("input[name='UserName']").first
+    pass_box = page.locator("input[name='Password']").first
+    page.wait_for_timeout(3000)
+    if not on_login_page(page):
+        print(f"Already signed in to {LABEL}; reusing the session:", page.url)
+        return
+    user_box.wait_for(state="attached", timeout=60000)
+    page.wait_for_timeout(2500)  # let the page settle and read the browser location
+    # The site's form fields (React) sometimes drop a value set too early, so
+    # type it in and check it stuck; try a few times before giving up.
+    for attempt in range(1, 5):
+        for box, value in ((user_box, account["username"]), (pass_box, account["password"])):
+            box.click(timeout=15000, force=True)
+            box.press("Control+A")
+            box.press("Delete")
+            box.press_sequentially(value, delay=40)
+        page.wait_for_timeout(500)
+        if user_box.input_value() == account["username"] and pass_box.input_value() == account["password"]:
+            break
+        print(f"{LABEL} login fields did not keep the typed values (try {attempt}); retrying.")
+        page.wait_for_timeout(1500)
+    else:
+        save_debug(page, account["name"], "login_fields_not_filled")
+        raise RuntimeError(f"{LABEL} login fields would not accept the Mobile Number / Password. "
+                           "Check the KAI login in Settings (Mobile Number is 10 digits).")
+    page.locator("button[type=submit]").filter(has_text=re.compile(r"^\s*LOGIN\s*$", re.I)).first.click(force=True)
     try:
         page.wait_for_url(lambda url: "/login" not in url.lower(), timeout=45000)
     except Exception:
@@ -1122,7 +1187,16 @@ def login_kai(page, account):
             raise RuntimeError(f"{LABEL} asked for an OTP after login. Send the debug screenshot.")
         raise RuntimeError(f"{LABEL} login did not complete. Page says: " + text[:200])
     print(f"Signed in to {LABEL}:", page.url)
+    # Let the dashboard finish loading before touching anything: KaiRecharge
+    # signs out if any of its requests is interrupted (e.g. by Escape).
+    try:
+        page.wait_for_load_state("networkidle", timeout=30000)
+    except Exception:
+        pass
     page.wait_for_timeout(2000)
+    if on_login_page(page):
+        save_debug(page, account["name"], "signed_out_after_login")
+        raise RuntimeError(f"{LABEL} signed out by itself right after login.")
     dismiss_popups(page)
 
 
@@ -1257,12 +1331,53 @@ def login_rpay(page, account):
     except Exception as error:
         if "ERR_BLOCKED_BY_CLIENT" not in str(error):
             raise
+        # Chrome first tries the https:// address of a plain http:// site (HTTPS
+        # upgrade). This site has no https, so that attempt is "blocked" and
+        # Chrome falls back to http:// on its own a moment later, or shows a
+        # warning page with "Continue to site".
+        proceeded = False
+        print(f"Chrome tried the https:// address of {LABEL}; waiting for it to fall back to http://.")
+        for _ in range(3):
+            for _ in range(10):
+                page.wait_for_timeout(1000)
+                try:
+                    if page.locator("#txtUsername").count() > 0 or re.search(r"Report", body_text(page)):
+                        proceeded = True
+                        break
+                except Exception:
+                    pass
+            if proceeded:
+                break
+            try:
+                page.goto(LOGIN_URL, wait_until="commit", timeout=30000)
+            except Exception:
+                pass
+        if proceeded:
+            return _login_rpay_form(page, account)
+        try:
+            page.wait_for_timeout(1500)
+            button = page.locator("#proceed-button, button:has-text('Continue to site')").first
+            if button.count():
+                print("Chrome showed its 'not secure' warning; clicking Continue to site.")
+                button.click(timeout=10000)
+                page.wait_for_load_state("domcontentloaded", timeout=60000)
+                page.wait_for_timeout(2000)
+                proceeded = page.locator("#txtUsername").count() > 0 or bool(re.search(r"Report", body_text(page)))
+        except Exception as proceed_error:
+            print("Could not continue past Chrome's warning:", str(proceed_error).splitlines()[0])
+        if proceeded:
+            return _login_rpay_form(page, account)
         extensions = chrome_extension_names(page)
         print("Extensions running in the bot's Chrome:", ", ".join(extensions) or "none found")
         raise RuntimeError(
             f"The bot's Chrome window (opened by run.bat) blocked {LABEL}. This is usually an extension "
             "or a Chrome policy in that window, not the site. Extensions seen: "
-            + (", ".join(extensions) or "none") + ". Allow rechargepayapi.in there (or turn the blocker off) and run again.")
+            + (", ".join(extensions) or "none") + ". In that window open chrome://settings/security, turn off "
+            "'Always use secure connections', and run again.")
+    return _login_rpay_form(page, account)
+
+
+def _login_rpay_form(page, account):
     page.wait_for_timeout(2000)
     if page.locator("#txtUsername").count() == 0 and re.search(r"Report", body_text(page)):
         print(f"Already signed in to {LABEL}; reusing the session.")
@@ -1287,7 +1402,31 @@ def login_rpay(page, account):
     dismiss_popups(page)
 
 
+def login_jri(page, account):
+    """corpuser.justrechargeit.com: Email Id / Password, Login (opens #Dashboard/Landing)."""
+    page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+    user_box = page.locator("#txtUserid")
+    user_box.wait_for(state="visible", timeout=30000)
+    page.wait_for_timeout(1000)
+    user_box.fill(account["username"])
+    page.locator("#txtPassword").fill(account["password"])
+    page.locator("#btnLogin").click()
+    try:
+        page.wait_for_url(lambda url: "/corporate/login" not in url.lower(), timeout=45000)
+        page.locator("a, li, span").filter(has_text=re.compile(r"^\s*Corporate Card\s*$", re.I)).first.wait_for(
+            state="visible", timeout=30000)
+    except Exception:
+        text = re.sub(r"\s+", " ", body_text(page))
+        save_debug(page, account["name"], "login_failed")
+        raise RuntimeError(f"{LABEL} login did not complete (wrong Email Id/Password shows a browser alert). "
+                           "Page says: " + text[:200])
+    print(f"Signed in to {LABEL}:", page.url)
+    page.wait_for_timeout(1500)
+
+
 def login(page, account):
+    if KIND == "jri":
+        return login_jri(page, account)
     if KIND == "rpay":
         return login_rpay(page, account)
     if KIND == "rex":
@@ -1297,7 +1436,13 @@ def login(page, account):
     if KIND == "o2pay":
         return login_o2pay(page, account)
     if KIND == "kai":
-        return login_kai(page, account)
+        try:
+            return login_kai(page, account)
+        except RuntimeError as error:
+            if "signed out by itself" not in str(error):
+                raise
+            print(f"{LABEL} signed out right after login; signing in once more.")
+            return login_kai(page, account)
     if KIND == "allbills":
         return login_allbills(page, account)
     if KIND == "rpee":
@@ -1755,15 +1900,46 @@ def pick_mui_date(page, label, target, account_name):
 
 def open_kai_report(page, account_name, date_from, date_to):
     """Report > Recharge Report, From/To dates, Export Type EXCEL."""
+    from_box = page.locator("input[name='FromDate']").first
+
+    def report_open(seconds):
+        try:
+            from_box.wait_for(state="visible", timeout=seconds * 1000)
+            return True
+        except Exception:
+            return False
+
+    page.wait_for_timeout(2000)  # the dashboard builds its menu after login
+    opened = False
+    # 1) The visible side menu: Report > Recharge Report.
     try:
-        page.get_by_text("Report", exact=True).first.click(timeout=10000)
-        page.wait_for_timeout(600)
-        page.get_by_text("Recharge Report", exact=True).first.click(timeout=10000)
-        page.wait_for_load_state("domcontentloaded", timeout=60000)
-    except Exception:
-        print("Menu click did not work; opening Recharge Report directly.")
-        page.goto(REPORT_URL, wait_until="domcontentloaded", timeout=60000)
-    page.locator("input[name='FromDate']").first.wait_for(state="visible", timeout=30000)
+        report_menu = _first_visible(page.get_by_text("Report", exact=True))
+        if report_menu is not None:
+            report_menu.click(timeout=10000)
+            page.wait_for_timeout(800)
+        item = _first_visible(page.get_by_text("Recharge Report", exact=True))
+        if item is not None:
+            item.click(timeout=10000)
+            opened = report_open(20)
+    except Exception as error:
+        print("Menu click did not work:", str(error).splitlines()[0])
+    # 2) The menu's own link, clicked inside the page (keeps the signed-in session).
+    if not opened and on_login_page(page) is False:
+        clicked = page.evaluate("""() => {
+            const link = [...document.querySelectorAll('a[href]')].find(a => /\\/Recharge\\/?$/i.test(a.getAttribute('href')));
+            if (link) { link.click(); return true; }
+            history.pushState({}, '', '/Recharge');
+            window.dispatchEvent(new PopStateEvent('popstate', {state: {}}));
+            return false;
+        }""")
+        print("Opening Recharge Report inside the site" + (" (menu link)." if clicked else " (page route)."))
+        opened = report_open(20)
+    if not opened:
+        if on_login_page(page):
+            save_debug(page, account_name, "report_not_opened")
+            raise RuntimeError(f"{LABEL} went back to its login page while opening Recharge Report.")
+        save_debug(page, account_name, "report_not_opened")
+        raise RuntimeError(f"Could not open {LABEL} Report > Recharge Report from the dashboard.")
     page.wait_for_timeout(1500)
     dismiss_popups(page)
     if on_login_page(page):
@@ -2377,7 +2553,139 @@ def rpay_export(page, account_name, folder):
     return raw
 
 
+JRI_SET_DATE_JS = r"""
+([el, text]) => {
+  el.removeAttribute('readonly');
+  el.value = text;
+  const $ = window.jQuery;
+  if ($) {
+    const picker = $(el).data('daterangepicker');
+    if (picker) { picker.setStartDate(text); picker.setEndDate(text); el.value = text; }
+    $(el).trigger('change');
+  } else {
+    el.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+  return el.value;
+}
+"""
+
+# Picks an option of the (bootstrap-select) drop-down that offers it, e.g. Success or Withdrawals.
+JRI_SELECT_JS = r"""
+(pattern) => {
+  const re = new RegExp(pattern, 'i');
+  for (const select of document.querySelectorAll('select')) {
+    const option = [...select.options].find(o => re.test((o.textContent || '').trim()));
+    if (!option) continue;
+    select.value = option.value;
+    option.selected = true;
+    const $ = window.jQuery;
+    if ($) {
+      if ($.fn.selectpicker) { try { $(select).selectpicker('refresh'); } catch (e) {} }
+      $(select).trigger('change');
+    } else {
+      select.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+    return (option.textContent || '').trim();
+  }
+  return null;
+}
+"""
+
+JRI_DATE_RE = re.compile(r"^\d{2}/\d{2}/\d{4}\s+\d{1,2}:\d{2}\s*[AP]M$", re.I)
+
+
+def _jri_date_boxes(page):
+    boxes = []
+    inputs = page.locator("input[type=text]:visible, input:not([type]):visible")
+    for index in range(inputs.count()):
+        box = inputs.nth(index)
+        try:
+            if JRI_DATE_RE.match((box.input_value() or "").strip()):
+                boxes.append(box)
+        except Exception:
+            continue
+    return boxes
+
+
+def _jri_open_menu(page, item, account_name):
+    link = _first_visible(page.locator("a").filter(has_text=re.compile(rf"^\s*{item}\s*$", re.I)))
+    if link is None:
+        save_debug(page, account_name, "menu_not_found")
+        raise RuntimeError(f"The {item} menu was not found on {LABEL}.")
+    link.click()
+    for _ in range(40):
+        page.wait_for_timeout(500)
+        if len(_jri_date_boxes(page)) >= 2 and _first_visible(page.locator("button, a, input[type=button]").filter(
+                has_text=re.compile(r"^\s*Search\s*$", re.I))) is not None:
+            return
+    save_debug(page, account_name, "page_not_ready")
+    raise RuntimeError(f"The {item} page on {LABEL} did not show its date boxes and Search button.")
+
+
+def _jri_search(page, account_name, item, date_from, date_to, choice):
+    """Open a side-menu page, set the two date-time boxes, pick the drop-down choice, Search."""
+    _jri_open_menu(page, item, account_name)
+    start_text = f"{date_from:%d/%m/%Y} 12:00 AM"
+    end_text = f"{date_to:%d/%m/%Y} 11:59 PM"
+    boxes = _jri_date_boxes(page)
+    page.evaluate(JRI_SET_DATE_JS, [boxes[0].element_handle(), start_text])
+    page.evaluate(JRI_SET_DATE_JS, [boxes[1].element_handle(), end_text])
+    page.keyboard.press("Escape")
+    picked = page.evaluate(JRI_SELECT_JS, rf"^{choice}$")
+    if picked is None:
+        # Drop-down without a hidden <select>: open it and click the entry.
+        toggle = _first_visible(page.locator("button.dropdown-toggle, .dropdown-toggle"))
+        if toggle is not None:
+            toggle.click()
+            page.wait_for_timeout(500)
+            entry = _first_visible(page.locator("li a, li span, .dropdown-menu a").filter(
+                has_text=re.compile(rf"^\s*{choice}\s*$", re.I)))
+            if entry is not None:
+                entry.click()
+                picked = choice
+    if picked is None:
+        save_debug(page, account_name, "choice_not_found")
+        raise RuntimeError(f"Could not choose {choice} on {LABEL} {item}.")
+    print(f"{item}: {start_text} to {end_text}, {picked}; clicking Search.")
+    _first_visible(page.locator("button, a, input[type=button]").filter(
+        has_text=re.compile(r"^\s*Search\s*$", re.I))).click()
+    try:
+        page.wait_for_load_state("networkidle", timeout=60000)
+    except Exception:
+        pass
+    page.wait_for_timeout(2500)
+    shown = [(box.input_value() or "").strip() for box in _jri_date_boxes(page)[:2]]
+    if shown != [start_text, end_text]:
+        save_debug(page, account_name, "date_range_not_applied")
+        raise RuntimeError(f"{LABEL} {item} shows {' to '.join(shown) or 'no dates'} after Search, "
+                           f"not {start_text} to {end_text}.")
+
+
+def _jri_export(page, account_name, item, folder):
+    button = None
+    for _ in range(60):
+        button = _first_visible(page.locator("button, a").filter(has_text=re.compile(r"^\s*Export\s*$", re.I)))
+        if button is not None:
+            break
+        page.wait_for_timeout(1000)
+    if button is None:
+        save_debug(page, account_name, "export_not_found")
+        raise RuntimeError(f"The Export button did not appear on {LABEL} {item} (maybe no rows for this date).")
+    print(f"Clicking Export on {item}.")
+    return catch_file(page, button, folder, timeout_seconds=300)
+
+
+def jri_card_export(page, account_name, date_from, date_to):
+    """Corporate Card > dates > Withdrawals > Search > Export."""
+    folder = account_folder(account_name)
+    folder.mkdir(parents=True, exist_ok=True)
+    _jri_search(page, account_name, "Corporate Card", date_from, date_to, "Withdrawals")
+    return _jri_export(page, account_name, "Corporate Card", folder)
+
+
 def open_report_and_search(page, account_name, date_from, date_to):
+    if KIND == "jri":
+        return _jri_search(page, account_name, "Transactions", date_from, date_to, "Success")
     if KIND == "rpay":
         return open_rpay_report(page, account_name, date_from, date_to)
     if KIND == "rex":
@@ -2477,15 +2785,33 @@ def rpee_export(page, account_name, folder):
     return destination
 
 
+def api_name_of(account_name):
+    """The API name of one ID (e.g. NE Airtel A2Z SB Multi); its login if unknown."""
+    for account in LOADED_ACCOUNTS:
+        if account.get("name") == account_name:
+            return account.get("api_name") or account.get("username") or account_name
+    return account_name
+
+
+# The portal's own download is only an input: it is kept out of the reports
+# folder (in Windows' temp folder), so <Portal>_Reports holds just the final
+# files, <API name> <date>.xlsx, with no per-ID folders.
+RAW_ROOT = Path(tempfile.gettempdir()) / "RupeeBiz_API_downloads"
+
+
 def account_folder(account_name):
-    """<Portal>_Reports/<ID name>/ - the ID name, not Account_01."""
-    return BASE_FOLDER / id_folder_name(LOADED_ACCOUNTS, account_name)
+    """Where one ID's raw portal download goes (temp, not the reports folder)."""
+    return RAW_ROOT / PORTAL_KEY / safe_file_name(api_name_of(account_name))
 
 
-def name_raw_file(raw_file, account, date_from, date_to):
-    """Rename one ID's downloaded file to <ID name> <Portal> 06-12-2026.<ext>."""
+def name_raw_file(raw_file, account, date_from, date_to, label=None):
+    """Rename one ID's downloaded file to <API name> 06-12-2026.<ext>
+    (or <API name> Corporate Card 06-12-2026.<ext> when label says so)."""
     raw_file = Path(raw_file)
-    target = raw_file.with_name(f"{safe_file_name(account['username'])} {LABEL} {date_label(date_from, date_to)}{raw_file.suffix}")
+    name = account.get("api_name") or account["username"]
+    if label:
+        name = f"{name} {label}"
+    target = raw_file.with_name(f"{safe_file_name(name)} {date_label(date_from, date_to)}{raw_file.suffix}")
     if target == raw_file:
         return raw_file
     if target.exists():
@@ -2500,6 +2826,8 @@ def name_raw_file(raw_file, account, date_from, date_to):
 def export_report(page, account_name):
     folder = account_folder(account_name)
     folder.mkdir(parents=True, exist_ok=True)
+    if KIND == "jri":
+        return _jri_export(page, account_name, "Transactions", folder)
     dismiss_popups(page)
     if KIND == "nexora":
         download = nexora_export(page, account_name)
@@ -2707,7 +3035,7 @@ def nexora_export(page, account_name, wait_minutes=10):
 def process_account(browser, account, date_from, date_to):
     """Download one account's portal file. The combined workbook is built in main()."""
     name = account["name"]
-    isolated = (KIND in ("recharge_search", "rr_report", "nexora", "rpee", "allbills", "kai", "o2pay", "rdp", "rex", "rpay")
+    isolated = (KIND in ("recharge_search", "rr_report", "nexora", "rpee", "allbills", "kai", "o2pay", "rdp", "rex", "rpay", "jri")
                 and not SHARED_SESSION) or not browser.contexts
     # Kohinoor/A2Z: reuse Chrome's own profile (its security check expects a
     # normal Chrome session). Multi-account portals: a fresh context per
@@ -2725,26 +3053,63 @@ def process_account(browser, account, date_from, date_to):
     page = context.new_page()
     if isolated:
         # Close any extra tab a portal opens (for example a WhatsApp chat link).
-        if KIND not in ("nexora", "rpee", "allbills", "kai", "o2pay", "rdp", "rex", "rpay"):
+        if KIND not in ("nexora", "rpee", "allbills", "kai", "o2pay", "rdp", "rex", "rpay", "jri"):
             context.on("page", lambda extra: extra.close() if extra is not page else None)
     # Browser alert()/confirm() boxes: log and accept so the run never freezes.
     page.on("dialog", lambda dialog: (print(f"Browser alert closed: {dialog.message[:120]}"), dialog.accept()))
+    # Requests the site's own pages make that fail or are refused: some sites
+    # (KaiRecharge) sign out as soon as one fails, so keep them for the debug file.
+    network_problems = []
+
+    def note_response(response):
+        try:
+            if response.status >= 400 and response.request.resource_type in ("xhr", "fetch", "document"):
+                network_problems.append(f"{response.status} {response.request.method} {response.url[:160]}")
+        except Exception:
+            pass
+
+    def note_failed(request):
+        try:
+            if request.resource_type in ("xhr", "fetch", "document"):
+                network_problems.append(f"FAILED {request.method} {request.url[:160]} ({request.failure})")
+        except Exception:
+            pass
+
+    page.on("response", note_response)
+    page.on("requestfailed", note_failed)
     try:
         page.bring_to_front()
-        minimize_window(page)  # headed Chrome, kept minimized
+        if KIND == "kai":
+            # KaiRecharge sends the browser location with every request and signs
+            # out when one fails; a minimized window may delay the location, so
+            # its Chrome window stays on screen while it runs.
+            print(f"Keeping the {LABEL} window on screen while it runs.")
+        else:
+            minimize_window(page)  # headed Chrome, kept minimized
         login(page, account)
         open_report_and_search(page, name, date_from, date_to)
         raw_file = name_raw_file(export_report(page, name), account, date_from, date_to)
         rows = len(read_export(raw_file)[1])
         print(f"{name}: {rows} rows downloaded.")
+        extra_file = ""
+        if KIND == "jri":
+            card_file = name_raw_file(jri_card_export(page, name, date_from, date_to), account,
+                                      date_from, date_to, label="Corporate Card")
+            print(f"{name}: {len(read_export(card_file)[1])} Corporate Card rows downloaded.")
+            extra_file = str(card_file)
         return {"account": name, "status": "SUCCESS", "rows": rows, "filename": raw_file.name,
-                "file_path": str(raw_file), "id_name": account["username"], "error": "", "details": ""}
+                "file_path": str(raw_file), "id_name": account["username"], "api_name": account.get("api_name", ""), "error": "", "details": "",
+                "extra_file": extra_file}
     except Exception as error:
         print(f"\nFAILED: {name}\nReason: {error}")
+        if network_problems:
+            print("Site requests that failed:", "; ".join(network_problems[-5:]))
         if not page.is_closed():
-            save_debug(page, name, "automation_error")
+            save_debug(page, name, "automation_error",
+                       str(error) + ("\nSite requests that failed:\n" + "\n".join(network_problems[-20:])
+                                     if network_problems else ""))
         return {"account": name, "status": "FAILED", "rows": "", "filename": "",
-                "file_path": "", "id_name": account["username"], "error": str(error), "details": ""}
+                "file_path": "", "id_name": account["username"], "api_name": account.get("api_name", ""), "error": str(error), "details": ""}
     finally:
         try:
             page.close()
@@ -2765,32 +3130,28 @@ def safe_name(text):
 
 
 def finish(results, date_from, date_to):
-    """Build one workbook for the portal from every successful account
-    (or one workbook per account when the portal keeps IDs separate)."""
-    items = [(Path(r["file_path"]), r["id_name"]) for r in results if r["status"] == "SUCCESS"]
-    if not items:
+    """Build the portal's workbook(s), named after the API names in Settings.
+    Every ID gets its own workbook, <API name> <date>.xlsx (no "Centralized")."""
+    successes = [r for r in results if r["status"] == "SUCCESS"]
+    if not successes:
         return None
-    if SEPARATE_WORKBOOKS:
-        last = None
-        for r in results:
-            if r["status"] != "SUCCESS":
-                continue
-            output, rows, data_from, data_to = build_combined_workbook(
-                [(Path(r["file_path"]), r["id_name"])], date_from, date_to, name_part=safe_file_name(r["id_name"]))
-            details = f"Data dates {data_from:%d %b %Y} to {data_to:%d %b %Y}" if data_from else "No dated rows returned"
-            r["filename"] = output.name
-            r["details"] = details
-            print(f"Workbook for {r['account']}: {output} ({rows} rows). {details}.")
-            last = output
-        return last
-    output, rows, data_from, data_to = build_combined_workbook(items, date_from, date_to)
-    details = f"Data dates {data_from:%d %b %Y} to {data_to:%d %b %Y}" if data_from else "No dated rows returned"
-    for r in results:
-        if r["status"] == "SUCCESS":
-            r["filename"] = output.name
-            r["details"] = details
-    print(f"Workbook: {output} ({rows} rows). {details}.")
-    return output
+    last = None
+    for r in successes:
+        api = safe_file_name(r.get("api_name") or r["id_name"])
+        if r.get("extra_file"):
+            # JRI: Corporate Card withdrawals in their own file.
+            card_output, card_rows, _, _ = build_combined_workbook(
+                [(Path(r["extra_file"]), r["id_name"])], date_from, date_to,
+                report=f"{api} Corporate Card", centralized=False)
+            print(f"Workbook for {r['account']}: {card_output} ({card_rows} rows).")
+        output, rows, data_from, data_to = build_combined_workbook(
+            [(Path(r["file_path"]), r["id_name"])], date_from, date_to, report=api, centralized=False)
+        details = f"Data dates {data_from:%d %b %Y} to {data_to:%d %b %Y}" if data_from else "No dated rows returned"
+        r["filename"] = output.name
+        r["details"] = details
+        print(f"Workbook for {r['account']}: {output} ({rows} rows). {details}.")
+        last = output
+    return last
 
 
 def main():
@@ -2822,10 +3183,10 @@ def main():
             raw = latest_raw_file(account["name"])
             if raw is None:
                 results.append({"account": account["name"], "status": "FAILED", "rows": "", "filename": "",
-                                "file_path": "", "id_name": account["username"], "error": "No downloaded file found."})
+                                "file_path": "", "id_name": account["username"], "api_name": account.get("api_name", ""), "error": "No downloaded file found."})
                 continue
             results.append({"account": account["name"], "status": "SUCCESS", "rows": len(read_export(raw)[1]),
-                            "filename": raw.name, "file_path": str(raw), "id_name": account["username"], "error": ""})
+                            "filename": raw.name, "file_path": str(raw), "id_name": account["username"], "api_name": account.get("api_name", ""), "error": ""})
         finish(results, date_from, date_to)
         save_provider_progress(results)
     else:

@@ -75,8 +75,8 @@ def date_label(day_from, day_to=None):
 
 
 def centralized_name(report, day_from, day_to=None, suffix=".xlsx"):
-    """Centralized Purchase 06-12-2026.xlsx"""
-    return f"Centralized {report} {date_label(day_from, day_to)}{suffix}"
+    """Purchase 06-12-2026.xlsx - the combined workbook (no "Centralized" in the name)."""
+    return f"{report} {date_label(day_from, day_to)}{suffix}"
 
 
 def id_file_name(id_name, report, day_from, day_to=None, suffix=""):
