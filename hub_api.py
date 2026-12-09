@@ -8,6 +8,7 @@ import threading
 import time
 from tempfile import mkdtemp
 import os
+import re
 import sys
 import uuid
 import logging
@@ -15,7 +16,7 @@ import logging
 BASE = Path(__file__).resolve().parent
 sys.path.append(str(BASE / "hub_deps"))
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 load_dotenv(BASE / ".env")
 sys.path.append(str(BASE / "Playwright" / "DailyReport"))
@@ -33,8 +34,13 @@ from starlette.background import BackgroundTask
 
 from hdfc_dashboard import BANK_TODAY_MAX_BYTES, MAX_BYTES, generate_main_report
 from provider_credentials import (
+    _API_PORTAL_SLOTS,
+    add_api_account,
+    api_portal_slots,
+    api_row_state,
     delete_provider_account,
     read_provider_credentials,
+    set_api_account_archived,
     save_provider_credentials,
 )
 from report_database import (
@@ -317,6 +323,18 @@ class ProviderCredentialUnlockRequest(BaseModel):
     password: str
 
 
+class ApiAccountAddRequest(BaseModel):
+    group: str
+    name: str
+    username: str = ""
+    password: str = ""
+
+
+def _api_download_key(env_prefix: str) -> str:
+    """'ALLBILLS' -> 'allbills', the key the APIs page buttons use."""
+    return "rr" if env_prefix == "RRRECHARGE" else env_prefix.lower()
+
+
 @app.middleware("http")
 async def local_upload_guard(request: Request, call_next):
     if request.method == "POST":
@@ -378,6 +396,88 @@ def require_apis_access(password: str | None) -> None:
 def unlock_apis_page(payload: ProviderCredentialUnlockRequest):
     require_apis_access(payload.password)
     return JSONResponse({"unlocked": True}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/providers/apis/added-ids")
+def list_added_api_ids(
+    password: str | None = Header(default=None, alias="X-Apis-Password"),
+):
+    """IDs added in Settings, so the APIs page can give each one its own button.
+    Names and ID numbers only, never logins."""
+    require_apis_access(password)
+    try:
+        values = dotenv_values(PROVIDER_ENV_FILE) if PROVIDER_ENV_FILE.is_file() else {}
+    except OSError:
+        values = {}
+    slots = api_portal_slots(values)
+    added, hidden = [], []
+    for row, (name, slot) in sorted(slots.items()):
+        prefix, number = slot.rsplit("_", 1)
+        provider = _api_download_key(prefix)
+        if provider not in PROVIDER_TRANSACTION_JOBS:
+            continue
+        if api_row_state(values, row) != "active":
+            # Archived or deleted: no button on the APIs page.
+            if row in _API_PORTAL_SLOTS:
+                hidden.append({"provider": provider, "account": number})
+            continue
+        if row not in _API_PORTAL_SLOTS:
+            added.append({"name": name, "provider": provider, "account": number})
+    return JSONResponse({"added": added, "hidden": hidden}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/settings/provider-credentials/apis/accounts")
+def add_api_id(
+    payload: ApiAccountAddRequest,
+    password: str | None = Header(
+        default=None, alias="X-Provider-Credentials-Password"
+    ),
+):
+    require_provider_credentials_access(password)
+    try:
+        added = add_api_account(
+            PROVIDER_ENV_FILE, payload.group, payload.name, payload.username, payload.password
+        )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except FileNotFoundError:
+        raise HTTPException(
+            503, "Provider credentials are unavailable. Check the provider .env file."
+        ) from None
+    except OSError:
+        logger.exception("Could not add an API ID.")
+        raise HTTPException(500, "Could not save the new ID to the provider .env file.") from None
+    return JSONResponse(
+        {"detail": f"{added['name']} added. It downloads with the next run.", "account_id": added["account_id"]},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/settings/provider-credentials/apis/accounts/{account_id}/{action}")
+def archive_or_restore_api_id(
+    account_id: str,
+    action: str,
+    password: str | None = Header(
+        default=None, alias="X-Provider-Credentials-Password"
+    ),
+):
+    require_provider_credentials_access(password)
+    if action not in ("archive", "restore"):
+        raise HTTPException(404, "Unknown action.")
+    try:
+        name = set_api_account_archived(PROVIDER_ENV_FILE, account_id, action == "archive")
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except FileNotFoundError:
+        raise HTTPException(
+            503, "Provider credentials are unavailable. Check the provider .env file."
+        ) from None
+    except OSError:
+        logger.exception("Could not archive or restore an API ID.")
+        raise HTTPException(500, "Could not update the provider .env file.") from None
+    detail = (f"{name} moved to the Archive. It is not downloaded until you restore it."
+              if action == "archive" else f"{name} restored. It downloads with the next run.")
+    return JSONResponse({"detail": detail}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/settings/provider-credentials/unlock")
@@ -867,11 +967,14 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
     return max(new_reports, key=lambda path: path.stat().st_mtime_ns) if new_reports else None
 
 
-def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file):
+def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file, account=""):
     timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60}[operation]
     started_ns = time.time_ns()
     script_env = os.environ.copy()
     script_env["RUPEEBIZ_PROGRESS_FILE"] = str(progress_file)
+    script_env.pop("RUPEEBIZ_API_ACCOUNT", None)
+    if account:
+        script_env["RUPEEBIZ_API_ACCOUNT"] = account  # download only this ID
     if operation in ("purchase", "transactions"):
         script_env["RUPEEBIZ_REPORT_DATE_FROM"] = date_from.isoformat()
         script_env["RUPEEBIZ_REPORT_DATE_TO"] = date_to.isoformat()
@@ -943,11 +1046,16 @@ def start_provider_download(
     business_date: date | None = Form(None),
     date_from: date | None = Form(None),
     date_to: date | None = Form(None),
+    account: str | None = Form(None),
     apis_password: str | None = Header(default=None, alias="X-APIs-Password"),
 ):
     job = _provider_download_config(provider, operation)
     if operation == "transactions":
         require_apis_access(apis_password)  # APIs page is password protected
+    # One ID of a multi-ID API (its slot number, e.g. "02"); empty = every ID.
+    account = (account or "").strip()
+    if account and (operation != "transactions" or not re.fullmatch(r"\d{2}", account)):
+        raise HTTPException(400, "Invalid account slot.")
     if not PLAYWRIGHT_PYTHON.is_file():
         raise HTTPException(
             503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}."
@@ -996,6 +1104,7 @@ def start_provider_download(
                 date_from,
                 date_to,
                 progress_file,
+                account,
             ),
             daemon=True,
         )

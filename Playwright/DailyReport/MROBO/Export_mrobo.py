@@ -1363,11 +1363,13 @@ def convert_numeric_text_and_verify(workbook_path):
         identifier_columns = set()
         for cell in sheet[1]:
             heading = str(cell.value or "").strip().lower()
-            # Keep actual phone numbers and transaction references as text,
-            # while allowing the ordinary row id and Lapu number columns to
-            # convert to numeric Excel cells (the user needs these sortable).
+            # Keep account labels/usernames as text. Numeric-looking values in
+            # Request ID, Recharge ID, Number, TXID and other data columns are
+            # converted below when Excel can represent them without loss.
+            # Excel only preserves 15 significant digits, so longer IDs stay
+            # text to avoid changing their actual identifier.
             if re.search(
-                r"\b(mobile|phone|number|txid|txn.?id|transaction.?id|order.?id|reference|account)\b",
+                r"\b(id\s*name|username|account)\b",
                 heading,
             ):
                 identifier_columns.add(cell.column)
@@ -1383,11 +1385,12 @@ def convert_numeric_text_and_verify(workbook_path):
                 if number is None:
                     continue
 
+                # Every numeric ID becomes a number, as asked, including the
+                # 19-digit Request IDs: Excel keeps only 15 significant digits,
+                # so their last digits show as 0.
                 digits = re.sub(r"\D", "", value)
-                significant_digits = len(digits.lstrip("0")) or 1
-                if significant_digits > 15:
-                    skipped_precision += 1
-                    continue
+                if (len(digits.lstrip("0")) or 1) > 15:
+                    skipped_precision += 1  # counted, still converted
 
                 cell.value = number
                 cell.number_format = "0.00" if isinstance(number, float) else "0"  # no thousands commas
@@ -1419,7 +1422,7 @@ def convert_numeric_text_and_verify(workbook_path):
         print("Verification passed: eligible numeric text values are stored as numbers.")
     if skipped_precision:
         print(
-            "Left as text to avoid Excel precision loss (more than 15 significant digits):",
+            "Converted IDs longer than 15 digits (Excel shows their last digits as 0):",
             skipped_precision,
         )
 

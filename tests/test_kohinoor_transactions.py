@@ -123,6 +123,36 @@ class KohinoorWorkbookTests(unittest.TestCase):
             kohinoor.load_accounts({"KOHINOOR_01_USERNAME": "u"})
 
 
+class AddedApiIdTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_id_added_in_settings_is_downloaded_under_its_name(self):
+        kohinoor.use_portal("allbills")
+        env = {"ALLBILLS_01_USERNAME": "a", "ALLBILLS_01_PASSWORD": "p",
+               "ALLBILLS_05_USERNAME": "new", "ALLBILLS_05_PASSWORD": "p",
+               "APIS_35_SLOT": "ALLBILLS_05", "APIS_35_NAME": "Roam All Allbill New_77"}
+        accounts = kohinoor.load_accounts(env)
+        self.assertEqual([a["name"] for a in accounts], ["Account_01", "Account_05"])
+        self.assertEqual(accounts[1]["api_name"], "Roam All Allbill New_77")
+        only = kohinoor.load_accounts({**env, "RUPEEBIZ_API_ACCOUNT": "05"})
+        self.assertEqual([a["username"] for a in only], ["new"])
+
+    def test_archived_ids_are_not_downloaded(self):
+        kohinoor.use_portal("allbills")
+        env = {"ALLBILLS_01_USERNAME": "a", "ALLBILLS_01_PASSWORD": "p",
+               "ALLBILLS_02_USERNAME": "b", "ALLBILLS_02_PASSWORD": "p", "APIS_09_STATE": "archived"}
+        self.assertEqual([a["username"] for a in kohinoor.load_accounts(env)], ["a"])
+        with self.assertRaisesRegex(RuntimeError, "Archive"):
+            kohinoor.load_accounts({**env, "RUPEEBIZ_API_ACCOUNT": "02"})
+
+    def test_unregistered_extra_logins_are_not_downloaded(self):
+        kohinoor.use_portal("newbansal")
+        accounts = kohinoor.load_accounts({"NEWBANSAL_01_USERNAME": "a", "NEWBANSAL_01_PASSWORD": "p",
+                                           "NEWBANSAL_02_USERNAME": "old", "NEWBANSAL_02_PASSWORD": "p"})
+        self.assertEqual([a["username"] for a in accounts], ["a"])
+
+
 class A2ZPortalTests(unittest.TestCase):
     def tearDown(self):
         kohinoor.use_portal("kohinoor")
@@ -629,7 +659,7 @@ class JRITests(unittest.TestCase):
                 kohinoor.BASE_FOLDER, kohinoor.API_MASTER_FOLDER, kohinoor.RAW_ROOT = old
         self.assertEqual(names, ["API 08-12-2026.xlsx"])
         sheets = book.sheetnames
-        self.assertEqual(sheets[0], "Roam Airtels Allbill Vendolite ")  # 31-character limit
+        self.assertEqual(sheets[0], "Roam Airtels Allbill Vendolite")  # 31-character limit, no trailing space
         self.assertEqual(sheets[sheets.index("Roam All JRI") + 1], "Roam All JRI Corporate Card")
         self.assertEqual(book["Roam All JRI"]["B2"].value, "LAWXI1")
         self.assertEqual(book["Roam All JRI"]["E2"].number_format, "0.00##")
@@ -801,3 +831,50 @@ class KohinoorHubTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExcelOpenTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_sheet_waits_then_goes_in_with_next_download(self):
+        from unittest import mock
+        kohinoor.use_portal("jri")
+        with tempfile.TemporaryDirectory() as folder:
+            old = (kohinoor.BASE_FOLDER, kohinoor.API_MASTER_FOLDER, kohinoor.RAW_ROOT, kohinoor.EXCEL_WAIT_SECONDS)
+            kohinoor.BASE_FOLDER = kohinoor.API_MASTER_FOLDER = Path(folder)
+            kohinoor.RAW_ROOT = Path(folder) / "raw"
+            kohinoor.EXCEL_WAIT_SECONDS = 0
+            try:
+                def make(number, api):
+                    txn = Path(folder) / f"t{number}.csv"
+                    txn.write_text("Order No.,Order Date,Mobile/ DTH No.,Amount\nL1,07/12/2026 11:59:50 PM,7879111581,69\n", encoding="utf-8")
+                    return [{"account": f"Account_0{number}", "status": "SUCCESS", "file_path": str(txn),
+                             "id_name": f"u{number}", "api_name": api}]
+                # Excel has the day's workbook open: the sheet is kept, not lost.
+                blocked = make(1, "Roam VI Friends MJ")
+                real_move = kohinoor.shutil.move
+                with mock.patch.object(kohinoor.shutil, "move", side_effect=lambda s, d: (_ for _ in ()).throw(PermissionError("in use")) if d.endswith("API 08-12-2026.xlsx") else real_move(s, d)):
+                    kohinoor.finish(blocked, date(2026, 12, 8), date(2026, 12, 8))
+                self.assertEqual(blocked[0]["status"], "NOT SAVED - EXCEL OPEN")
+                self.assertIn("open in Excel", blocked[0]["error"])
+                self.assertFalse((Path(folder) / "API 08-12-2026.xlsx").exists())
+                # Excel closed: the next API download saves both sheets.
+                done = make(2, "Roam All JRI")
+                kohinoor.finish(done, date(2026, 12, 8), date(2026, 12, 8))
+                book = load_workbook(Path(folder) / "API 08-12-2026.xlsx")
+                pending_left = list((kohinoor.RAW_ROOT / "pending").rglob("*.*"))
+                no_lock_in_reports = [p.name for p in Path(folder).glob("*.lock")]
+            finally:
+                kohinoor.BASE_FOLDER, kohinoor.API_MASTER_FOLDER, kohinoor.RAW_ROOT, kohinoor.EXCEL_WAIT_SECONDS = old
+        self.assertEqual(done[0]["status"], "SUCCESS")
+        self.assertEqual(book["Roam VI Friends MJ"].max_row, 2)
+        self.assertEqual(book["Roam All JRI"].max_row, 2)
+        self.assertEqual(pending_left, [])
+        self.assertEqual(no_lock_in_reports, [])
+
+    def test_old_sheet_with_trailing_space_is_replaced_not_duplicated(self):
+        book = Workbook()
+        book.active.title = "Roam Airtels Allbill Vendolite "
+        self.assertEqual(kohinoor._find_sheet(book, kohinoor.sheet_title("Roam Airtels Allbill Vendolite Kumbeshwar")),
+                         "Roam Airtels Allbill Vendolite ")

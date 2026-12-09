@@ -61,6 +61,10 @@ document.getElementById("apisUnlockForm")?.addEventListener("submit", async even
             throw new Error(payload.detail || "Could not unlock the APIs page.");
         }
         const password = input.value;
+        apisAccessPassword = password;
+        status.textContent = "Loading APIs…";
+        await addApiIdPanels(password);
+        setupApisBatch();
         setApisLocked(false);
         apisAccessPassword = password;
         status.textContent = "";
@@ -71,6 +75,43 @@ document.getElementById("apisUnlockForm")?.addEventListener("submit", async even
         button.disabled = false;
     }
 });
+
+
+// IDs added in Settings > Provider Credentials get their own panel (a copy of
+// the API's existing panel) so each can be downloaded on its own.
+async function addApiIdPanels(password) {
+    let added = [], hidden = [];
+    try {
+        const response = await fetch("/api/providers/apis/added-ids", {
+            cache: "no-store", headers: { "X-Apis-Password": password }
+        });
+        if (response.ok) ({ added = [], hidden = [] } = await response.json());
+    } catch {}
+    for (const item of added) {
+        const selector = `#apisContent [data-transactions-provider="${CSS.escape(item.provider)}"]`;
+        const existing = [...document.querySelectorAll(selector)];
+        if (!existing.length || existing.some(b => b.dataset.transactionsAccount === item.account)) continue;
+        // A single-ID API's button now downloads only its own (first) ID.
+        existing.forEach(b => { if (!b.dataset.transactionsAccount) b.dataset.transactionsAccount = "01"; });
+        const lastPanel = existing[existing.length - 1].closest(".panel");
+        const panel = lastPanel.cloneNode(true);
+        panel.querySelector("h2").textContent = item.name;
+        panel.dataset.addedId = "true";
+        const status = panel.querySelector('[role="status"]');
+        if (status) status.textContent = "";
+        const button = panel.querySelector("[data-transactions-provider]");
+        button.dataset.transactionsAccount = item.account;
+        button.disabled = false;
+        button.addEventListener("click", () => onProviderOperationClick(button));
+        lastPanel.after(panel);
+    }
+    // IDs moved to the Archive in Settings have no button here.
+    for (const item of hidden) {
+        const buttons = [...document.querySelectorAll(`#apisContent [data-transactions-provider="${CSS.escape(item.provider)}"]`)];
+        const match = buttons.find(b => (b.dataset.transactionsAccount || "01") === item.account);
+        match?.closest(".panel")?.remove();
+    }
+}
 
 
 /* ---------- REPORT CONFIGURATION ---------- */
@@ -556,9 +597,20 @@ function renderProviderCredentialsUnlockForm() {
 
 
 function confirmProviderCredentialDeletion(providerLabel, accountId) {
+    return confirmCredentialAction({
+        title: "Delete this account?",
+        message: `Delete ${providerLabel} Account ${accountId}? Its username and password will be cleared. Other account numbers will not change.`,
+        action: "Delete account",
+    });
+}
+
+
+function confirmCredentialAction({ title, message, action, tone = "danger" }) {
     const dialog = document.getElementById("providerCredentialConfirmDialog");
-    dialog.querySelector("[data-credential-confirm-message]").textContent =
-        `Delete ${providerLabel} Account ${accountId}? Its username and password will be cleared. Other account numbers will not change.`;
+    dialog.querySelector("#providerCredentialConfirmTitle").textContent = title;
+    dialog.querySelector("[data-credential-confirm-message]").textContent = message;
+    dialog.querySelector("[data-credential-confirm-delete]").textContent = action;
+    dialog.dataset.tone = tone;
 
     return new Promise(resolve => {
         dialog.addEventListener(
@@ -635,8 +687,8 @@ function renderProviderCredentialRow(provider, account, isSaved) {
     const isConfigured = Boolean(account.username && account.password_configured);
     const status = isConfigured ? "Configured" : isSaved ? "Incomplete" : "Not saved";
     return `
-        <tr data-credential-account="${accountId}" data-credential-saved="${isSaved}">
-            <th scope="row">${account.name ? escapeHTML(account.name) : "Account " + accountId}</th>
+        <tr data-credential-account="${accountId}" data-credential-saved="${isSaved}"${account.added ? ' data-credential-added="true"' : ""}>
+            <th scope="row">${account.name ? escapeHTML(account.name) : "Account " + accountId}${account.added ? ' <span class="credential-added-tag">Added</span>' : ""}</th>
             <td><input class="form-select credential-input" type="text" data-credential-username value="${escapeHTML(account.username || "")}" autocomplete="username" aria-label="${escapeHTML(provider.label)} Account ${accountId} username"></td>
             <td><input class="form-select credential-input" type="password" data-credential-password autocomplete="new-password" placeholder="${account.password_configured ? "Leave blank to keep saved password" : "Enter password"}" aria-label="${escapeHTML(provider.label)} Account ${accountId} new password"></td>
             <td><span class="credential-state">${status}</span></td>
@@ -646,11 +698,199 @@ function renderProviderCredentialRow(provider, account, isSaved) {
 }
 
 
+function renderApiAddIdPanel(provider) {
+    if (!provider.groups) return "";
+    const options = provider.groups
+        .map(group => `<option value="${escapeHTML(group.id)}">${escapeHTML(group.label)}</option>`).join("");
+    return `
+        <div class="api-add-id" data-api-add hidden>
+            <div class="api-add-id-head">
+                <h3>Add a new ID</h3>
+                <p>It is listed under its API, gets its own button on the APIs page and its own sheet in the day's workbook.</p>
+            </div>
+            <div class="api-add-id-grid">
+                <label><span>API</span><select class="form-select" data-add-group><option value="">Choose API…</option>${options}</select></label>
+                <label><span>ID name</span><input class="form-select" type="text" maxlength="60" data-add-name placeholder="e.g. Roam All Allbill New_77" autocomplete="off"></label>
+                <label><span>Username</span><input class="form-select" type="text" data-add-username autocomplete="off"></label>
+                <label><span>Password</span><input class="form-select" type="password" data-add-password autocomplete="new-password"></label>
+            </div>
+            <div class="api-add-id-actions">
+                <button class="primary-button" type="button" data-add-save>Add ID</button>
+                <button class="secondary-button" type="button" data-add-cancel>Cancel</button>
+            </div>
+        </div>`;
+}
+
+
+function openApiAddIdPanel(form, groupId = "") {
+    const panel = form.querySelector("[data-api-add]");
+    if (!panel) return;
+    panel.hidden = false;
+    if (groupId) panel.querySelector("[data-add-group]").value = groupId;
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    panel.querySelector(groupId ? "[data-add-name]" : "[data-add-group]").focus();
+}
+
+
+async function saveApiAddId(form, button) {
+    const panel = form.querySelector("[data-api-add]");
+    const value = selector => panel.querySelector(selector).value;
+    const body = {
+        group: value("[data-add-group]"),
+        name: value("[data-add-name]").trim(),
+        username: value("[data-add-username]").trim(),
+        password: value("[data-add-password]"),
+    };
+    if (!body.group || !body.name || !body.username || !body.password) {
+        setProviderCredentialsStatus("Choose the API and enter the ID name, username and password.", "error");
+        return;
+    }
+    button.disabled = true;
+    setProviderCredentialsStatus(`Adding ${body.name}…`, "pending");
+    try {
+        const response = await fetch("/api/settings/provider-credentials/apis/accounts", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-Provider-Credentials-Password": providerCredentialsAccessPassword,
+            },
+            body: JSON.stringify(body),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            if (response.status === 401) {
+                providerCredentialsAccessPassword = "";
+                renderProviderCredentialsUnlockForm();
+            }
+            throw new Error(payload.detail || "Could not add the ID.");
+        }
+        await loadProviderCredentials();
+        const row = document.querySelector(`[data-provider-credential-form="apis"] [data-credential-account="${CSS.escape(payload.account_id || "")}"]`);
+        row?.classList.add("credential-row-new");
+        row?.scrollIntoView({ behavior: "smooth", block: "center" });
+        setProviderCredentialsStatus(payload.detail || "ID added.", "success");
+    } catch (error) {
+        setProviderCredentialsStatus(error.message || "Could not add the ID.", "error");
+    } finally {
+        button.disabled = false;
+    }
+}
+
+
+// APIs: a heading with the API's name, then each of its IDs underneath.
+function groupApiAccounts(accounts) {
+    const groups = new Map();
+    accounts.forEach(account => {
+        const group = account.group || "Other";
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(account);
+    });
+    return [...groups.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([group, items]) => [group, items.sort((a, b) => Number(a.account_id) - Number(b.account_id))]);
+}
+
+
+// APIs: deleted IDs wait here, by API, with Restore and Delete.
+function renderApiArchive(provider) {
+    if (!provider.groups) return "";
+    const archived = provider.accounts.filter(account => account.state === "archived");
+    const body = archived.length
+        ? groupApiAccounts(archived).map(([group, items]) => `
+            <tr class="credential-group-row"><th colspan="4"><span class="credential-group-name">${escapeHTML(group)}</span><span class="credential-group-count">${items.length} ID${items.length === 1 ? "" : "s"}</span></th></tr>
+            ${items.map(account => `
+            <tr data-archived-account="${escapeHTML(account.account_id)}" data-archived-name="${escapeHTML(account.name || "")}">
+                <th scope="row">${escapeHTML(account.name || "Account " + account.account_id)}${account.added ? ' <span class="credential-added-tag">Added</span>' : ""}</th>
+                <td class="archive-username">${escapeHTML(account.username || "–")}</td>
+                <td><span class="archive-state">Archived · not downloaded</span></td>
+                <td class="archive-actions">
+                    <button class="action-button archive-restore-button" type="button" data-archive-restore>Restore</button>
+                    <button class="action-button danger credential-delete-button" type="button" data-archive-delete>Delete</button>
+                </td>
+            </tr>`).join("")}`).join("")
+        : '<tr><td colspan="4" class="archive-empty">No archived IDs. Deleting an ID above moves it here, so it can be restored.</td></tr>';
+    return `
+        <section class="credential-archive">
+            <div class="credential-archive-head">
+                <h3>Archive</h3>
+                <span class="credential-group-count">${archived.length} ID${archived.length === 1 ? "" : "s"}</span>
+                <p>Archived IDs keep their login but are not downloaded. Restore puts one back; Delete removes it for good.</p>
+            </div>
+            <div class="table-responsive">
+                <table>
+                    <thead><tr><th>ID</th><th>USERNAME</th><th>STATUS</th><th>ACTION</th></tr></thead>
+                    <tbody>${body}</tbody>
+                </table>
+            </div>
+        </section>`;
+}
+
+
+async function apiArchiveAction(form, row, button, action) {
+    const name = row.dataset.archivedName
+        || row.querySelector("th")?.childNodes[0]?.textContent.trim() || "this ID";
+    const accountId = row.dataset.archivedAccount || row.dataset.credentialAccount;
+    const prompts = {
+        archive: { title: "Move to Archive?", message: `${name} moves to the Archive. Its login is kept, but it is not downloaded until you restore it.`, action: "Move to Archive", tone: "neutral" },
+        delete: { title: "Delete for good?", message: `${name} and its login are removed permanently. This cannot be undone. Sheets already saved are kept.`, action: "Delete permanently" },
+    };
+    if (prompts[action] && !await confirmCredentialAction(prompts[action])) return;
+    button.disabled = true;
+    const busy = { archive: "Moving to Archive", restore: "Restoring", delete: "Deleting" }[action];
+    setProviderCredentialsStatus(`${busy} ${name}…`, "pending");
+    try {
+        const url = action === "delete"
+            ? `/api/settings/provider-credentials/apis/${encodeURIComponent(accountId)}`
+            : `/api/settings/provider-credentials/apis/accounts/${encodeURIComponent(accountId)}/${action}`;
+        const response = await fetch(url, {
+            method: action === "delete" ? "DELETE" : "POST",
+            headers: { "X-Provider-Credentials-Password": providerCredentialsAccessPassword },
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            if (response.status === 401) {
+                providerCredentialsAccessPassword = "";
+                renderProviderCredentialsUnlockForm();
+            }
+            throw new Error(payload.detail || "Could not update the ID.");
+        }
+        await loadProviderCredentials();
+        const detail = action === "delete" ? `${name} deleted permanently.` : payload.detail;
+        setProviderCredentialsStatus(detail || "Done.", "success");
+        showToast(detail || "Done.");
+    } catch (error) {
+        setProviderCredentialsStatus(error.message || "Could not update the ID.", "error");
+    } finally {
+        button.disabled = false;
+    }
+}
+
+
+function renderProviderCredentialRows(provider) {
+    const accounts = provider.accounts
+        .filter(account => account.state !== "archived")
+        .filter(account => account.name || account.username || account.password_configured);
+    const row = account => renderProviderCredentialRow(provider, account,
+        Boolean(account.username || account.password_configured));
+    if (!accounts.some(account => account.group)) return accounts.map(row).join("");
+    return groupApiAccounts(accounts)
+        .map(([group, items]) => `
+            <tr class="credential-group-row"><th colspan="5"><span class="credential-group-name">${escapeHTML(group)}</span><span class="credential-group-count">${items.length} ID${items.length === 1 ? "" : "s"}</span></th></tr>
+            ${items.map(row).join("")}`)
+        .join("");
+}
+
+
 function updateProviderCredentialCapacity(form) {
     const accountLimit = Number(form.dataset.accountLimit);
     const visibleAccounts = form.querySelectorAll("[data-credential-account]").length;
     const count = form.querySelector("[data-account-count]");
     const addButton = form.querySelector("[data-add-account]");
+    if (form.dataset.providerCredentialForm === "apis") {
+        count.textContent = `${visibleAccounts} IDs`;
+        addButton.disabled = false;
+        return;
+    }
     count.textContent = `${visibleAccounts} / ${accountLimit} account slots`;
     addButton.disabled = visibleAccounts >= accountLimit;
 }
@@ -710,6 +950,10 @@ function addProviderCredentialAccount(form) {
 
 async function deleteProviderCredentialAccount(form, row, button) {
     const accountId = row.dataset.credentialAccount;
+    if (form.dataset.providerCredentialForm === "apis") {
+        await apiArchiveAction(form, row, button, "archive");
+        return;
+    }
     if (row.dataset.credentialSaved !== "true") {
         row.remove();
         updateProviderCredentialCapacity(form);
@@ -771,29 +1015,33 @@ function renderProviderCredentialForms(providers) {
                 </div>
             </div>
             <div class="credential-account-actions">
-                <button class="secondary-button" type="button" data-add-account${provider.id === "apis" ? " hidden" : ""}>Add account</button>
+                <button class="secondary-button" type="button" data-add-account>${provider.id === "apis" ? "+ Add API ID" : "Add account"}</button>
                 <span class="credential-state" data-account-count></span>
             </div>
+            ${renderApiAddIdPanel(provider)}
             <div class="table-responsive">
                 <table>
                     <thead>
                         <tr><th>ACCOUNT</th><th>USERNAME</th><th>PASSWORD</th><th>STATUS</th><th>ACTION</th></tr>
                     </thead>
                     <tbody>
-                        ${provider.accounts
-                            .filter(account => account.name || account.username || account.password_configured)
-                            .map(account => renderProviderCredentialRow(provider, account,
-                                Boolean(account.username || account.password_configured)))
-                            .join("")}
+                        ${renderProviderCredentialRows(provider)}
                     </tbody>
                 </table>
             </div>
             <button class="primary-button full-button" type="submit">Save ${escapeHTML(provider.label)} credentials</button>
+            ${renderApiArchive(provider)}
         </form>
     `).join("");
 
     container.querySelectorAll("[data-provider-credential-form]").forEach(form => {
         updateProviderCredentialCapacity(form);
+        // Enter in the Add ID fields adds the ID instead of saving the whole table.
+        form.querySelector("[data-api-add]")?.addEventListener("keydown", event => {
+            if (event.key !== "Enter" || event.target instanceof HTMLButtonElement) return;
+            event.preventDefault();
+            saveApiAddId(form, form.querySelector("[data-add-save]"));
+        });
         form.addEventListener("submit", event => {
             event.preventDefault();
             saveProviderCredentialForm(form);
@@ -802,7 +1050,34 @@ function renderProviderCredentialForms(providers) {
             const target = event.target instanceof Element ? event.target : null;
             const addButton = target?.closest("[data-add-account]");
             if (addButton) {
-                addProviderCredentialAccount(form);
+                if (form.querySelector("[data-api-add]")) openApiAddIdPanel(form);
+                else addProviderCredentialAccount(form);
+                return;
+            }
+            const groupAdd = target?.closest("[data-add-to-group]");
+            if (groupAdd) {
+                openApiAddIdPanel(form, groupAdd.dataset.addToGroup);
+                return;
+            }
+            const restore = target?.closest("[data-archive-restore]");
+            if (restore) {
+                apiArchiveAction(form, restore.closest("[data-archived-account]"), restore, "restore");
+                return;
+            }
+            const archiveDelete = target?.closest("[data-archive-delete]");
+            if (archiveDelete) {
+                apiArchiveAction(form, archiveDelete.closest("[data-archived-account]"), archiveDelete, "delete");
+                return;
+            }
+            const addSave = target?.closest("[data-add-save]");
+            if (addSave) {
+                saveApiAddId(form, addSave);
+                return;
+            }
+            if (target?.closest("[data-add-cancel]")) {
+                const panel = form.querySelector("[data-api-add]");
+                panel.querySelectorAll("input").forEach(input => input.value = "");
+                panel.hidden = true;
                 return;
             }
 
@@ -1077,9 +1352,11 @@ async function runProviderAction(operation, button, panel, status, standalone = 
     }
 }
 
-async function downloadProviderTransactions(button, panel, status) {
+async function downloadProviderTransactions(button, panel, status, { saveFile = true } = {}) {
     const provider = button.dataset.transactionsProvider;
-    const label = { kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
+    const account = button.dataset.transactionsAccount || "";  // one ID of a multi-ID API
+    const panelName = account ? (panel.querySelector("h2")?.textContent || "") : "";
+    const label = panelName || { kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
     // The APIs page has one shared date for every portal (To date = From date).
     const fromDate = (panel.querySelector("input[name=date_from]") || document.getElementById("apis-from"))?.value || "";
     const toDate = (panel.querySelector("input[name=date_to]") || document.getElementById("apis-to"))?.value || fromDate;
@@ -1099,23 +1376,129 @@ async function downloadProviderTransactions(button, panel, status) {
     }
     button.disabled = true;
     status.textContent = "";
+    let liveAccounts = [];
+    const onLive = event => { liveAccounts = event.detail || []; };
+    panel.addEventListener("api-live", onLive);
     try {
         const file = await runProviderDownloadJob(
             provider,
             "transactions",
-            { date_from: fromDate, date_to: toDate },
+            account ? { date_from: fromDate, date_to: toDate, account } : { date_from: fromDate, date_to: toDate },
             panel,
             status
         );
-        downloadReport({ name: file.name, blob: file });
+        if (saveFile) downloadReport({ name: file.name, blob: file });
         status.textContent = "";  // no success line: the results table shows each account
+        showApiSavedPopup(panel.querySelector("h2")?.textContent || label, liveAccounts);
         addAudit("Transaction History Download", label + " · " + formatIsoDateForDisplay(fromDate)
             + " to " + formatIsoDateForDisplay(toDate));
+        return file;
     } catch (error) {
         status.textContent = error.message;
+        return null;
     } finally {
+        panel.removeEventListener("api-live", onLive);
         button.disabled = false;
     }
+}
+
+
+// Collects the per-account rows a provider job reports while it runs. With
+// popupLabel set (MROBO / RealROBO), each account gets its own pop-up as it finishes.
+function watchJobAccounts(panel, popupLabel = "") {
+    const watch = { accounts: [], seen: new Set() };
+    watch.update = accounts => {
+        watch.accounts = accounts || [];
+        if (!popupLabel) return;
+        watch.accounts.forEach(account => {
+            const key = String(account.account || "");
+            if (!key || watch.seen.has(key) || !String(account.status || "").trim()) return;
+            watch.seen.add(key);
+            showIdPopup(popupLabel, account);
+        });
+    };
+    watch.onLive = event => watch.update(event.detail);
+    panel.addEventListener("api-live", watch.onLive);
+    watch.stop = () => panel.removeEventListener("api-live", watch.onLive);
+    return watch;
+}
+
+
+function showIdPopup(label, account) {
+    const status = String(account.status || "").toUpperCase();
+    const ok = ["SUCCESS", "CLICKED", "SAVED", "COMPLETED"].includes(status) && !account.error;
+    const rows = Number(account.rows) || 0;
+    // The ID name is the heading; the report and result go underneath.
+    showPopupCard(
+        `${account.account} · ${ok ? "Done" : "Failed"}`,
+        label + (ok
+            ? (rows ? ` · ${rows.toLocaleString("en-IN")} rows` : " · Saved")
+            : ` · ${account.error || status.toLowerCase() || "not saved"}`),
+        !ok
+    );
+}
+
+
+// Last pop-up of a MROBO / RealROBO run: every ID done and the centralized file made.
+function showCentralizedPopup(label, accounts, fileName = "") {
+    const total = accounts.length;
+    const good = accounts.filter(a => ["SUCCESS", "CLICKED", "SAVED", "COMPLETED"]
+        .includes(String(a.status || "").toUpperCase()) && !a.error).length;
+    showPopupCard(
+        `${label} · Completed`,
+        (total ? `${good} of ${total} IDs saved and centralized` : "Centralized")
+            + (fileName ? ` · ${fileName}` : ""),
+        total > 0 && good < total,
+        true
+    );
+}
+
+
+// A pop-up for each sheet or report saved (they stack during a bulk download).
+function showApiSavedPopup(name, accounts = [], savedTitle = "Sheet saved", unit = "ID") {
+    const rows = accounts.reduce((sum, a) => sum + (Number(a.rows) || 0), 0);
+    const problems = accounts.filter(a => a.error);
+    showPopupCard(
+        problems.length ? savedTitle + " with problems" : savedTitle,
+        name + (rows ? ` · ${rows.toLocaleString("en-IN")} rows` : "")
+            + (problems.length ? ` · ${problems.length} ${unit}${problems.length === 1 ? "" : "s"} failed` : ""),
+        problems.length > 0
+    );
+}
+
+
+function showPopupCard(heading, detail, warn = false, final = false) {
+    let stack = document.getElementById("apiPopups");
+    if (!stack) {
+        stack = document.createElement("div");
+        stack.id = "apiPopups";
+        stack.className = "api-popups";
+        stack.setAttribute("aria-live", "polite");
+        document.body.append(stack);
+    }
+    const popup = document.createElement("div");
+    popup.className = "api-popup" + (warn ? " api-popup-warn" : "") + (final ? " api-popup-final" : "");
+    popup.setAttribute("role", "status");
+    const icon = document.createElement("span");
+    icon.className = "api-popup-icon";
+    icon.textContent = warn ? "!" : "✓";
+    const text = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = heading;
+    const line = document.createElement("span");
+    line.textContent = detail;
+    text.append(title, line);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "api-popup-close";
+    close.setAttribute("aria-label", "Close");
+    close.textContent = "×";
+    const dismiss = () => { popup.classList.add("leaving"); setTimeout(() => popup.remove(), 250); };
+    close.addEventListener("click", dismiss);
+    popup.append(icon, text, close);
+    stack.append(popup);
+    while (stack.children.length > 6) stack.firstElementChild.remove();
+    setTimeout(dismiss, final ? 12000 : 7000);
 }
 
 function setupUploadMode(page, container) {
@@ -1419,7 +1802,7 @@ async function saveProviderPurchaseSummary(label, accounts) {
 }
 
 async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
-    const providerName = { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
+    const providerName = (payload.account && panel.querySelector("h2")?.textContent) || { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
     const reportName = {
         stat: "Statistics Report",
         purchase: "Purchase Report",
@@ -1457,6 +1840,8 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
             started.job_id,
             resultTitle
         );
+        // Live rows for the APIs page bulk summary table.
+        panel.dispatchEvent(new CustomEvent("api-live", { detail: Array.isArray(job.accounts) ? job.accounts : [] }));
         // Provider pages show only the results table while running (no progress line).
         status.textContent = panel.closest(".provider-page") ? "" : resultTitle + " in progress. "
             + (job.completed_accounts || 0) + " account result(s) received.";
@@ -1506,6 +1891,7 @@ async function downloadPurchaseReport(button, mode, status) {
     buttons.forEach(item => item.disabled = true);
     status.hidden = false;
     status.textContent = "";
+    const watch = watchJobAccounts(mode, label + " Purchase Report");
     try {
         const file = await runProviderDownloadJob(
             provider,
@@ -1517,9 +1903,11 @@ async function downloadPurchaseReport(button, mode, status) {
         downloadReport({ name: file.name, blob: file });
         status.textContent = "";  // no success line: the results table shows each account
         addAudit("Purchase Report Download", label + " · " + formatIsoDateForDisplay(fromDate));
+        showCentralizedPopup(label + " Purchase Report", watch.accounts, file.name);
     } catch (error) {
         status.textContent = error.message;
     } finally {
+        watch.stop();
         buttons.forEach(item => item.disabled = false);
     }
 }
@@ -1546,6 +1934,8 @@ async function runProviderPurchaseUpdate(button, panel, status) {
         providerUpdateResultColumns
     );
     status.textContent = "";
+    const watch = watchJobAccounts(panel, label + " Purchase Update");
+    watch.stop();  // fed from the polling below, not from live events
     try {
         const startResponse = await fetch("/api/providers/purchase-update/" + provider, {
             method: "POST",
@@ -1575,6 +1965,7 @@ async function runProviderPurchaseUpdate(button, panel, status) {
                 resultTitle,
                 providerUpdateResultColumns
             );
+            watch.update(Array.isArray(job.accounts) ? job.accounts : []);
             if (job.status === "running") {
                 // No running progress line under the button; the results table shows progress.
                 status.textContent = "";
@@ -1584,6 +1975,7 @@ async function runProviderPurchaseUpdate(button, panel, status) {
             if (job.status === "completed") {
                 status.textContent = "";
                 addAudit("Provider Purchase Update", label + " · finished");
+                showCentralizedPopup(label + " Purchase Update", Array.isArray(job.accounts) ? job.accounts : []);
                 break;
             }
             throw new Error(job.detail || (label + " purchase updater failed."));
@@ -1634,6 +2026,7 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
     ) + 1;
     let fetchedCount = 0;
     let currentDate = requestStart;
+    const watch = watchJobAccounts(panel, label + " " + (isDataExport ? "Export" : "Statistics"));
     try {
         while (true) {
             status.textContent = standalone ? "" : "Starting " + (isDataExport ? "Export Report" : "Statistics") + " for "
@@ -1664,6 +2057,9 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
 
             downloadReport({ name: file.name, blob: file });
             addAudit(isDataExport ? "Provider export fetched" : "Provider Statistics fetched", label + " · " + file.name);
+            showCentralizedPopup(`${label} ${isDataExport ? "Export" : "Statistics"} ${formatIsoDateForDisplay(currentDate)}`,
+                watch.accounts, file.name);
+            watch.seen.clear();  // the next date's accounts pop up again
             fetchedCount += 1;
             if (currentDate === requestEnd) break;
             currentDate = new Date(Date.parse(currentDate + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
@@ -1677,6 +2073,7 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
             ? "Fetched " + fetchedCount + " of " + totalDates + " reports before stopping. " + error.message
             : error.message;
     } finally {
+        watch.stop();
         statButtons.forEach(item => item.disabled = false);
     }
 }
@@ -2784,16 +3181,290 @@ setupCustomDatePickers(document);
 
 /* Dedicated provider workspaces */
 let providerWorkspaceBusy = false;
-document.querySelectorAll('[data-provider-operation]').forEach(button => {
-    button.addEventListener('click', async () => {
-        if (workspaceRole() !== 'employee' || providerWorkspaceBusy) return;
-        const panel = button.closest('.provider-update-actions, .panel');
-        const status = panel.querySelector('[role="status"]');
-        const operation = button.dataset.providerOperation;
-        if (operation === 'update' && !window.confirm('Run the purchase update for this provider?')) return;
-        providerWorkspaceBusy = true;
-        try {
-            await runProviderAction(operation, button, panel, status, true);
-        } finally { providerWorkspaceBusy = false; }
+
+/* APIs page: tick several APIs and download them one after another.
+   Built once, after the page is unlocked and any added IDs have their panels. */
+let apisBatchReady = false;
+function setupApisBatch() {
+    if (apisBatchReady) return;
+    apisBatchReady = true;
+    const list = document.getElementById("apisBatchList");
+    const run = document.getElementById("apisBatchRun");
+    const status = document.getElementById("apisBatchStatus");
+    const summary = document.getElementById("apisBatchSummary");
+    const counter = document.getElementById("apisBatchCount");
+    const dateLine = document.getElementById("apisBatchDate");
+    const filters = document.getElementById("apisFilters");
+    const search = document.getElementById("apisSearch");
+    const dateInput = document.getElementById("apis-from");
+    if (!list || !run || !status || !summary || !filters) return;
+    const storageKey = "rupeebiz-apis-selected";
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem(storageKey) || "[]"); } catch {}
+    const buttons = [...document.querySelectorAll("#apisContent [data-transactions-provider]")];
+    // Each ID has its own tile: "rdp:02" for one ID of a multi-ID API, "kai" for single-ID APIs.
+    const apiKey = button => button.dataset.transactionsProvider
+        + (button.dataset.transactionsAccount ? ":" + button.dataset.transactionsAccount : "");
+    const apiName = button => button.closest(".panel")?.querySelector("h2")?.textContent || apiKey(button);
+    const apiReport = button => button.closest(".panel")?.querySelector("p")?.textContent || "";
+    const operators = [
+        { id: "airtel", label: "Airtel", color: "#e11d48", test: name => /\bAirtels?\b/i.test(name) },
+        { id: "vi", label: "Vi", color: "#7c3aed", test: name => /\bVI\b/.test(name) },
+        { id: "jio", label: "Jio", color: "#2563eb", test: name => /\bJio\b/i.test(name) },
+        { id: "bsnl", label: "BSNL", color: "#0891b2", test: name => /\bBSNL\b/i.test(name) },
+        { id: "utility", label: "Utility", color: "#0d9488", test: name => /^Utility\b/i.test(name) },
+        { id: "all", label: "Multi-operator", color: "#d97706", test: () => true },
+    ];
+    const operatorOf = name => operators.find(op => op.test(name));
+    const check = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2 5 8.6l4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+    // One tile per API ID, A to Z.
+    const opRank = { airtel: 0, vi: 1, jio: 2, bsnl: 3, all: 4, utility: 5 };
+    const tiles = [...buttons].sort((a, b) =>
+        (opRank[operatorOf(apiName(a)).id] - opRank[operatorOf(apiName(b)).id])
+        || apiName(a).localeCompare(apiName(b))).map(button => {
+        const op = operatorOf(apiName(button));
+        const tile = document.createElement("label");
+        tile.className = "apis-tile";
+        tile.dataset.op = op.id;
+        tile.dataset.search = apiName(button).toLowerCase();
+        tile.style.setProperty("--op-color", op.color);
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = apiKey(button);
+        box.checked = saved.includes(box.value)
+            || (button.dataset.transactionsAccount === "01" && saved.includes(button.dataset.transactionsProvider));
+        const top = document.createElement("span");
+        top.className = "apis-tile-top";
+        const badge = document.createElement("span");
+        badge.className = "apis-op";
+        badge.textContent = op.label;
+        const mark = document.createElement("span");
+        mark.className = "apis-check";
+        mark.innerHTML = check;
+        top.append(badge, mark);
+        const name = document.createElement("span");
+        name.className = "apis-tile-name";
+        name.textContent = apiName(button);
+        const sub = document.createElement("span");
+        sub.className = "apis-tile-sub";
+        sub.textContent = apiReport(button);
+        tile.append(box, top, name, sub);
+        list.append(tile);
+        return tile;
     });
+    const empty = document.createElement("div");
+    empty.className = "apis-empty";
+    empty.textContent = "No API matches your search.";
+    empty.hidden = true;
+    list.append(empty);
+
+    // Operator filter pills (with how many are ticked in each).
+    let activeFilter = "any";
+    const pillFor = (id, label, color) => {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "apis-filter";
+        pill.dataset.filter = id;
+        pill.setAttribute("role", "tab");
+        if (color) pill.style.setProperty("--op-color", color);
+        pill.innerHTML = (color ? '<span class="apis-dot"></span>' : "") + `<span></span><span class="apis-filter-count"></span>`;
+        pill.children[color ? 1 : 0].textContent = label;
+        pill.addEventListener("click", () => { activeFilter = id; applyView(); });
+        filters.append(pill);
+    };
+    pillFor("any", "All");
+    ["airtel", "vi", "jio", "bsnl", "all", "utility"].map(id => operators.find(op => op.id === id))
+        .filter(op => tiles.some(tile => tile.dataset.op === op.id))
+        .forEach(op => pillFor(op.id, op.label, op.color));
+
+    const boxes = () => tiles.map(tile => tile.querySelector("input"));
+    const visibleTiles = () => tiles.filter(tile => !tile.hidden);
+    const applyView = () => {
+        const term = (search?.value || "").trim().toLowerCase();
+        tiles.forEach(tile => {
+            tile.hidden = (activeFilter !== "any" && tile.dataset.op !== activeFilter)
+                || (term && !tile.dataset.search.includes(term));
+        });
+        empty.hidden = visibleTiles().length > 0;
+        filters.querySelectorAll(".apis-filter").forEach(pill =>
+            pill.setAttribute("aria-selected", String(pill.dataset.filter === activeFilter)));
+        refresh();
+    };
+    const refresh = () => {
+        const ticked = boxes().filter(b => b.checked);
+        filters.querySelectorAll(".apis-filter").forEach(pill => {
+            const inGroup = tiles.filter(tile => pill.dataset.filter === "any" || tile.dataset.op === pill.dataset.filter);
+            const on = inGroup.filter(tile => tile.querySelector("input").checked).length;
+            pill.querySelector(".apis-filter-count").textContent = on ? `${on}/${inGroup.length}` : String(inGroup.length);
+        });
+        if (counter) counter.textContent = ticked.length
+            ? `${ticked.length} API${ticked.length === 1 ? "" : "s"} selected`
+            : "No APIs selected";
+        if (dateLine) dateLine.textContent = dateInput?.value
+            ? "Report date: " + formatIsoDateForDisplay(dateInput.value)
+            : "Choose the report date above";
+        if (!providerWorkspaceBusy) {
+            run.textContent = ticked.length ? `Download ${ticked.length} API${ticked.length === 1 ? "" : "s"}` : "Download selected";
+            run.disabled = !ticked.length;
+        }
+        try { localStorage.setItem(storageKey, JSON.stringify(ticked.map(b => b.value))); } catch {}
+    };
+    list.addEventListener("change", refresh);
+    search?.addEventListener("input", applyView);
+    dateInput?.addEventListener("change", refresh);
+    document.getElementById("apisSelectAll")?.addEventListener("click", () => {
+        visibleTiles().forEach(tile => tile.querySelector("input").checked = true);
+        refresh();
+    });
+    document.getElementById("apisSelectNone")?.addEventListener("click", () => {
+        boxes().forEach(b => b.checked = false);
+        refresh();
+    });
+    applyView();
+
+    // Single / Bulk switch: Single shows every API with its own button; Bulk shows
+    // the tile picker and the live summary instead.
+    const content = document.getElementById("apisContent");
+    const modeButtons = [...document.querySelectorAll("[data-apis-mode]")];
+    const setMode = mode => {
+        if (providerWorkspaceBusy) return;  // keep the view while a download runs
+        content.dataset.mode = mode;
+        modeButtons.forEach(b => b.setAttribute("aria-selected", String(b.dataset.apisMode === mode)));
+        try { localStorage.setItem("rupeebiz-apis-mode", mode); } catch {}
+    };
+    modeButtons.forEach(b => b.addEventListener("click", () => setMode(b.dataset.apisMode)));
+    let savedMode = "single";
+    try { savedMode = localStorage.getItem("rupeebiz-apis-mode") || "single"; } catch {}
+    setMode(savedMode === "bulk" ? "bulk" : "single");
+
+    // Live summary: progress bar plus one row per chosen API, updated while it runs.
+    const statusText = { waiting: "Waiting", running: "Downloading", saved: "Saved", failed: "Not saved" };
+    const renderSummary = (rows, finished = false) => {
+        const done = rows.filter(r => r.state === "saved").length;
+        const bad = rows.filter(r => r.state === "failed").length;
+        const head = document.createElement("div");
+        head.className = "apis-summary-head";
+        const title = document.createElement("h3");
+        title.textContent = finished ? "Download summary" : "Live summary";
+        const stats = document.createElement("div");
+        stats.className = "apis-summary-stats";
+        stats.innerHTML = `<span><b>${done}</b> saved</span><span><b>${bad}</b> not saved</span><span><b>${rows.length - done - bad}</b> to go</span>`;
+        head.append(title, stats);
+        const bar = document.createElement("div");
+        bar.className = "apis-progress";
+        const fill = document.createElement("span");
+        fill.style.width = (rows.length ? Math.round(((done + bad) / rows.length) * 100) : 0) + "%";
+        bar.append(fill);
+        const table = document.createElement("table");
+        table.className = "apis-summary-table";
+        table.innerHTML = "<thead><tr><th>#</th><th>API</th><th>Status</th><th>Rows</th><th>Details</th></tr></thead>";
+        const body = document.createElement("tbody");
+        rows.forEach((row, index) => {
+            const tr = document.createElement("tr");
+            tr.dataset.state = row.state;
+            const cells = [String(index + 1), row.name, null, row.rows || "–", row.details || ""];
+            cells.forEach(value => {
+                const td = document.createElement("td");
+                if (value === null) {
+                    const pill = document.createElement("span");
+                    pill.className = "apis-pill";
+                    pill.dataset.state = row.state;
+                    pill.textContent = statusText[row.state] || row.state;
+                    td.append(pill);
+                } else {
+                    td.textContent = value;
+                }
+                tr.append(td);
+            });
+            body.append(tr);
+        });
+        table.append(body);
+        summary.replaceChildren(head, bar, table);
+        summary.hidden = false;
+    };
+
+    run.addEventListener("click", async () => {
+        if (workspaceRole() !== "employee") return;
+        status.hidden = false;
+        if (providerWorkspaceBusy) {
+            status.textContent = "Another download is still running.";
+            return;
+        }
+        const chosen = boxes().filter(b => b.checked).map(b => b.value);
+        if (!chosen.length) {
+            status.textContent = "Select at least one API.";
+            return;
+        }
+        if (!dateInput?.value) {
+            status.textContent = "Choose the report date first.";
+            return;
+        }
+        const rows = chosen.map(key => {
+            const button = buttons.find(b => apiKey(b) === key);
+            return { key, button, name: button ? apiName(button) : key, state: "waiting", rows: "", details: "" };
+        });
+        renderSummary(rows);
+        summary.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        providerWorkspaceBusy = true;
+        run.disabled = true;
+        list.querySelectorAll("input").forEach(b => b.disabled = true);
+        let workbook = null;
+        try {
+            for (const [index, row] of rows.entries()) {
+                if (!row.button) { row.state = "failed"; row.details = "Not found on this page."; continue; }
+                const panel = row.button.closest(".panel");
+                const panelStatus = panel.querySelector('[role="status"]');
+                status.textContent = `${index + 1} of ${rows.length}: ${row.name}`;
+                run.textContent = "Downloading…";
+                row.state = "running";
+                renderSummary(rows);
+                const onLive = event => {
+                    const accounts = event.detail || [];
+                    const total = accounts.reduce((sum, a) => sum + (Number(a.rows) || 0), 0);
+                    row.rows = total ? total.toLocaleString("en-IN") : "";
+                    row.details = accounts.map(a => a.error || a.details || a.status).filter(Boolean).join("; ");
+                    renderSummary(rows);
+                };
+                panel.addEventListener("api-live", onLive);
+                const file = await downloadProviderTransactions(row.button, panel, panelStatus, { saveFile: false });
+                panel.removeEventListener("api-live", onLive);
+                if (file) {
+                    row.state = "saved";
+                    row.details = row.details || "Saved on its sheet";
+                    workbook = file;
+                } else {
+                    row.state = "failed";
+                    row.details = panelStatus?.textContent || row.details || "Download failed.";
+                }
+                renderSummary(rows);
+            }
+        } finally {
+            providerWorkspaceBusy = false;
+            list.querySelectorAll("input").forEach(b => b.disabled = false);
+            refresh();
+        }
+        // One copy of the day's workbook at the end (it holds every API's sheet).
+        if (workbook) downloadReport({ name: workbook.name, blob: workbook });
+        renderSummary(rows, true);
+        const savedCount = rows.filter(r => r.state === "saved").length;
+        status.textContent = `Finished: ${savedCount} of ${rows.length} saved.`;
+        showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved in the day's workbook`,
+            savedCount < rows.length, true);
+    });
+
+}
+async function onProviderOperationClick(button) {
+    if (workspaceRole() !== 'employee' || providerWorkspaceBusy) return;
+    const panel = button.closest('.provider-update-actions, .panel');
+    const status = panel.querySelector('[role="status"]');
+    const operation = button.dataset.providerOperation;
+    if (operation === 'update' && !window.confirm('Run the purchase update for this provider?')) return;
+    providerWorkspaceBusy = true;
+    try {
+        await runProviderAction(operation, button, panel, status, true);
+    } finally { providerWorkspaceBusy = false; }
+}
+document.querySelectorAll('[data-provider-operation]').forEach(button => {
+    button.addEventListener('click', () => onProviderOperationClick(button));
 });

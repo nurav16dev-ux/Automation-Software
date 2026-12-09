@@ -359,9 +359,10 @@ def use_portal(key):
     ENV_PREFIX = portal["env_prefix"]
     # Nothing per API on the Desktop: downloads are worked on in Windows' temp
     # folder and only the day's workbook (API_Reports/API <date>.xlsx) is kept.
-    # Problem screenshots, when a download fails, go to API_Reports/Debug.
+    # Problem screenshots, when a download fails, go to Automation/.runtime/api-debug,
+    # so API_Reports holds nothing but the day's workbooks.
     BASE_FOLDER = RAW_ROOT / key
-    DEBUG_FOLDER = REPORTS_ROOT / "API_Reports" / "Debug"
+    DEBUG_FOLDER = Path(__file__).resolve().parents[3] / ".runtime" / "api-debug"
     OUTPUT_PREFIX = portal["output_prefix"]
     SEPARATE_WORKBOOKS = portal.get("separate_workbooks", False)
     SHARED_SESSION = portal.get("shared_session", False)
@@ -437,24 +438,58 @@ def requested_dates():
     return date_from, date_to
 
 
-def _api_names():
+def _api_names(environ=None):
     """'A2Z_01' -> 'NE Airtel A2Z SB Multi': the API names shown in Settings
     (provider_credentials.py). Files and folders are named after them."""
     try:
         root = str(Path(__file__).resolve().parents[3])
         if root not in _sys.path:
             _sys.path.append(root)
-        from provider_credentials import _API_PORTAL_SLOTS
-        return {prefix: name for name, prefix in _API_PORTAL_SLOTS.values()}
+        from provider_credentials import api_portal_slots
+        # Includes IDs added in Settings (APIS_NN_SLOT / APIS_NN_NAME in .env).
+        return {prefix: name for name, prefix in api_portal_slots(os.environ if environ is None else environ).values()}
     except Exception:
         return {}
 
 
+def _slot_numbers(environ):
+    """The portal's own IDs, plus any ID added for it in Settings (APIS_NN_SLOT)."""
+    numbers = set(range(1, MAX_ACCOUNT_SLOTS + 1))
+    for key, value in environ.items():
+        match = re.fullmatch(r"APIS_\d{2}_SLOT", key or "")
+        slot = re.fullmatch(rf"{re.escape(ENV_PREFIX)}_(\d{{2}})", (value or "").strip().upper())
+        if match and slot and (environ.get(key.replace("_SLOT", "_NAME")) or "").strip():
+            numbers.add(int(slot.group(1)))
+    return sorted(numbers)
+
+
+def _inactive_slots(environ):
+    """IDs moved to the Archive (or deleted) in Settings are not downloaded."""
+    try:
+        root = str(Path(__file__).resolve().parents[3])
+        if root not in _sys.path:
+            _sys.path.append(root)
+        from provider_credentials import inactive_api_slots
+        return inactive_api_slots(environ)
+    except Exception:
+        return set()
+
+
 def load_accounts(environ=None):
     environ = os.environ if environ is None else environ
+    # The hub can ask for one ID only (RUPEEBIZ_API_ACCOUNT=02): its own button.
+    only = (environ.get("RUPEEBIZ_API_ACCOUNT") or "").strip()
     accounts, skipped = [], []
-    for number in range(1, MAX_ACCOUNT_SLOTS + 1):
+    archived = _inactive_slots(environ)
+    for number in _slot_numbers(environ):
         account_id = f"{number:02d}"
+        if only and account_id != only:
+            continue
+        if f"{ENV_PREFIX}_{account_id}" in archived:
+            if only:
+                raise RuntimeError(f"{LABEL} Account_{only} is in the Archive. Restore it in Settings > Provider Credentials first.")
+            print(f"Skipped {LABEL} Account_{account_id}: it is in the Archive.")
+            continue
         username = (environ.get(f"{ENV_PREFIX}_{account_id}_USERNAME") or "").strip()
         password = (environ.get(f"{ENV_PREFIX}_{account_id}_PASSWORD") or "").strip()
         if not username and not password:
@@ -462,9 +497,11 @@ def load_accounts(environ=None):
             continue
         if not username or not password:
             raise RuntimeError(f"{LABEL} Account_{account_id} needs both a username and password.")
-        api_name = _api_names().get(f"{ENV_PREFIX}_{account_id}") or username
+        api_name = _api_names(environ).get(f"{ENV_PREFIX}_{account_id}") or username
         accounts.append({"name": f"Account_{account_id}", "username": username, "password": password,
                          "api_name": api_name})
+    if only and not accounts:
+        raise RuntimeError(f"{LABEL} Account_{only} has no username and password saved in Settings > Provider Credentials.")
     if skipped:
         print(f"Skipped {LABEL} account slots with no credentials:", ", ".join(skipped))
     LOADED_ACCOUNTS[:] = accounts
@@ -850,7 +887,15 @@ API_MASTER_FOLDER = REPORTS_ROOT / "API_Reports"
 
 def sheet_title(name):
     """A valid Excel sheet name: no []:*?/\\ and at most 31 characters."""
-    return re.sub(r"[\[\]:*?/\\]", " ", str(name)).strip()[:31] or "Sheet"
+    return re.sub(r"[\[\]:*?/\\]", " ", str(name)).strip()[:31].strip() or "Sheet"
+
+
+def _find_sheet(book, title):
+    """The sheet called <title>, also when an older run saved it with a trailing space."""
+    for name in book.sheetnames:
+        if name.strip() == title:
+            return name
+    return None
 
 
 def api_master_path(date_from, date_to):
@@ -859,7 +904,8 @@ def api_master_path(date_from, date_to):
 
 def _master_lock(path, wait_seconds=600):
     """Several APIs can finish at once; only one writes the day's workbook at a time."""
-    lock = path.with_name(f".{path.name}.lock")
+    RAW_ROOT.mkdir(parents=True, exist_ok=True)
+    lock = RAW_ROOT / f"{path.name}.lock"  # kept out of API_Reports
     deadline = time.time() + wait_seconds
     while True:
         try:
@@ -905,68 +951,156 @@ def hide_number_as_text_warnings(xlsx_path):
     shutil.move(str(temporary), str(xlsx_path))
 
 
-def add_to_api_master(sheet_name, built_file, date_from, date_to, after=None):
-    """Copy one ID's Transactions sheet into API <date>.xlsx as the sheet
-    <sheet_name>, replacing that sheet if it is already there."""
-    API_MASTER_FOLDER.mkdir(parents=True, exist_ok=True)
-    master_path = api_master_path(date_from, date_to)
+class WorkbookOpenInExcel(RuntimeError):
+    """API <date>.xlsx is open in Excel, so Windows will not let it be replaced."""
+
+
+def _pending_folder(master_path):
+    # Sheets waiting for Excel to close the day's workbook (Windows' temp folder).
+    return RAW_ROOT / "pending" / master_path.stem
+
+
+def _pending_items(master_path):
+    import json
+    folder = _pending_folder(master_path)
+    items = []
+    for info in sorted(folder.glob("*.json")) if folder.exists() else []:
+        try:
+            data = json.loads(info.read_text(encoding="utf-8"))
+            built = info.with_suffix(".xlsx")
+            if built.is_file():
+                items.append((data["sheet_name"], built, data.get("after"), info))
+        except (OSError, ValueError, KeyError):
+            continue
+    return items
+
+
+def _keep_pending(master_path, sheet_name, built_file, after):
+    import json
+    folder = _pending_folder(master_path)
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    shutil.copy2(str(built_file), str(folder / f"{stem}.xlsx"))
+    (folder / f"{stem}.json").write_text(json.dumps({"sheet_name": sheet_name, "after": after}), encoding="utf-8")
+
+
+def _copy_sheet(master, sheet_name, built_file, after=None):
     title = sheet_title(sheet_name)
-    lock = _master_lock(master_path)
+    position = None
+    existing = _find_sheet(master, title)
+    if existing:
+        position = master.sheetnames.index(existing)
+        master.remove(master[existing])
+    elif after and _find_sheet(master, sheet_title(after)):
+        position = master.sheetnames.index(_find_sheet(master, sheet_title(after))) + 1
+    target = master.create_sheet(title, position)
+    source_book = load_workbook(built_file)
+    source = source_book["Transactions"] if "Transactions" in source_book.sheetnames else source_book.active
+    for row in source.iter_rows():
+        for cell in row:
+            new = target.cell(row=cell.row, column=cell.column, value=cell.value)
+            if cell.has_style:
+                new.number_format = cell.number_format
+                if cell.row == 1:
+                    new.font = cell.font.copy()
+                    new.fill = cell.fill.copy()
+                    new.alignment = cell.alignment.copy()
+    for letter, dimension in source.column_dimensions.items():
+        target.column_dimensions[letter].width = dimension.width
+    target.freeze_panes = "A2"
+    if source.auto_filter.ref:
+        target.auto_filter.ref = source.auto_filter.ref
+    source_book.close()
+    return title
+
+
+def _write_master(master_path, items):
+    """Put every (sheet_name, built_file, after) into the day's workbook in one save."""
+    if master_path.exists():
+        master = load_workbook(master_path)
+    else:
+        master = Workbook()
+        master.remove(master.active)
+        for name in API_SHEET_ORDER:  # every API gets its sheet, in your order
+            master.create_sheet(sheet_title(name))
+    for sheet_name, built_file, after in items:
+        _copy_sheet(master, sheet_name, built_file, after)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    # Work file in Windows' temp folder, so nothing half-written shows on the Desktop.
+    RAW_ROOT.mkdir(parents=True, exist_ok=True)
+    temporary = RAW_ROOT / f"{master_path.stem}_{stamp}.tmp.xlsx"
+    master.save(temporary)
     try:
-        if master_path.exists():
-            master = load_workbook(master_path)
-        else:
-            master = Workbook()
-            master.remove(master.active)
-            for name in API_SHEET_ORDER:  # every API gets its sheet, in your order
-                master.create_sheet(sheet_title(name))
-        position = None
-        if title in master.sheetnames:
-            position = master.sheetnames.index(title)
-            master.remove(master[title])
-        elif after and sheet_title(after) in master.sheetnames:
-            position = master.sheetnames.index(sheet_title(after)) + 1
-        target = master.create_sheet(title, position)
-        source_book = load_workbook(built_file)
-        source = source_book["Transactions"] if "Transactions" in source_book.sheetnames else source_book.active
-        for row in source.iter_rows():
-            for cell in row:
-                new = target.cell(row=cell.row, column=cell.column, value=cell.value)
-                if cell.has_style:
-                    new.number_format = cell.number_format
-                    if cell.row == 1:
-                        new.font = cell.font.copy()
-                        new.fill = cell.fill.copy()
-                        new.alignment = cell.alignment.copy()
-        for letter, dimension in source.column_dimensions.items():
-            target.column_dimensions[letter].width = dimension.width
-        target.freeze_panes = "A2"
-        if source.auto_filter.ref:
-            target.auto_filter.ref = source.auto_filter.ref
-        source_book.close()
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        # Work file in Windows' temp folder, so nothing half-written shows on the Desktop.
-        RAW_ROOT.mkdir(parents=True, exist_ok=True)
-        temporary = RAW_ROOT / f"{master_path.stem}_{stamp}.tmp.xlsx"
-        master.save(temporary)
         hide_number_as_text_warnings(temporary)
         try:
             shutil.move(str(temporary), str(master_path))
-        except PermissionError:
-            raise RuntimeError(f"{master_path.name} is open in Excel. Close it and download {sheet_name} again.")
-        finally:
-            if temporary.exists():
-                try:
-                    temporary.unlink()
-                except OSError:
-                    pass
+        except PermissionError as error:
+            raise WorkbookOpenInExcel(str(error)) from error
     finally:
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+
+
+EXCEL_WAIT_SECONDS = 180
+
+
+def add_to_api_master(sheet_name, built_file, date_from, date_to, after=None, on_wait=None, wait=True):
+    """Copy one ID's Transactions sheet into API <date>.xlsx as the sheet
+    <sheet_name>, replacing that sheet if it is already there. Sheets that had
+    to wait for Excel earlier are added in the same save.
+    If the workbook is open in Excel, wait up to 3 minutes for it to be closed;
+    after that the sheet is kept and added by the next API download for that date."""
+    API_MASTER_FOLDER.mkdir(parents=True, exist_ok=True)
+    master_path = api_master_path(date_from, date_to)
+    title = sheet_title(sheet_name)
+    deadline = time.time() + (EXCEL_WAIT_SECONDS if wait else 0)
+    warned = False
+    while True:
+        lock = _master_lock(master_path)
         try:
-            lock.unlink()
-        except OSError:
-            pass
-    print(f"Saved to sheet '{title}' in {master_path}")
-    return master_path
+            pending = _pending_items(master_path)
+            items = [(name, built, after_name) for name, built, after_name, _ in pending]
+            if built_file is not None:
+                items.append((sheet_name, built_file, after))
+            if not items:
+                return master_path
+            try:
+                _write_master(master_path, items)
+            except WorkbookOpenInExcel:
+                if time.time() >= deadline:
+                    if built_file is not None:
+                        _keep_pending(master_path, sheet_name, built_file, after)
+                    raise WorkbookOpenInExcel(
+                        f"{master_path.name} is open in Excel, so the {title} sheet could not be added. "
+                        f"Close {master_path.name}; the sheet is kept and goes in with the next API download "
+                        f"for this date (or download {sheet_name} again).") from None
+                if not warned:
+                    print(f"{master_path.name} is open in Excel. Close it and the {title} sheet will be saved "
+                          f"(waiting up to {EXCEL_WAIT_SECONDS // 60} minutes)...")
+                    if on_wait:
+                        on_wait(f"Close {master_path.name} in Excel to save this sheet")
+                    warned = True
+            else:
+                for _, built, _, info in pending:
+                    for leftover in (built, info):
+                        try:
+                            leftover.unlink()
+                        except OSError:
+                            pass
+                for name, _, _, _ in pending:
+                    print(f"Also saved the waiting sheet '{sheet_title(name)}'.")
+                if built_file is not None:
+                    print(f"Saved to sheet '{title}' in {master_path}")
+                return master_path
+        finally:
+            try:
+                lock.unlink()
+            except OSError:
+                pass
+        time.sleep(5)
 
 
 # =========================================================
@@ -3270,27 +3404,49 @@ def safe_name(text):
 
 def finish(results, date_from, date_to):
     """Put every downloaded ID into the day's workbook, API_Reports/API <date>.xlsx,
-    each on its own sheet named after the API name in Settings."""
+    each on its own sheet named after the API name in Settings. All IDs of this
+    run (and any sheets still waiting for Excel) are written in ONE save, so
+    opening the workbook halfway through can no longer leave an ID out."""
     successes = [r for r in results if r["status"] == "SUCCESS"]
     if not successes:
         return None
     built_folder = RAW_ROOT / PORTAL_KEY / "built"
-    master = None
+    master_path = api_master_path(date_from, date_to)
+    summaries = []
     for r in successes:
         api_name = r.get("api_name") or r["id_name"]
         api = safe_file_name(api_name)
         output, rows, data_from, data_to = build_combined_workbook(
             [(Path(r["file_path"]), r["id_name"])], date_from, date_to, output_folder=built_folder,
             report=api, centralized=False)
-        master = add_to_api_master(api_name, output, date_from, date_to)
+        _keep_pending(master_path, api_name, output, None)
         if r.get("extra_file"):
             # JRI: Corporate Card withdrawals on their own sheet, next to the ID's sheet.
             card_output, card_rows, _, _ = build_combined_workbook(
                 [(Path(r["extra_file"]), r["id_name"])], date_from, date_to, output_folder=built_folder,
                 report=f"{api} Corporate Card", centralized=False)
-            add_to_api_master(f"{api_name} Corporate Card", card_output, date_from, date_to, after=api_name)
+            _keep_pending(master_path, f"{api_name} Corporate Card", card_output, api_name)
             print(f"{r['account']}: {card_rows} Corporate Card rows.")
         details = f"Data dates {data_from:%d %b %Y} to {data_to:%d %b %Y}" if data_from else "No dated rows returned"
+        summaries.append((r, api_name, rows, details))
+
+    def waiting(message):
+        for r, _, _, _ in summaries:
+            r["details"] = message
+        save_provider_progress(results)
+
+    try:
+        master = add_to_api_master("", None, date_from, date_to, on_wait=waiting)
+    except WorkbookOpenInExcel:
+        message = (f"{master_path.name} is open in Excel, so this download could not be added. "
+                   f"Close {master_path.name}; the sheet is kept and goes in with the next API download for this date.")
+        for r, _, _, _ in summaries:
+            r["status"] = "NOT SAVED - EXCEL OPEN"
+            r["error"] = message
+            r["details"] = ""
+        print(message)
+        return None
+    for r, api_name, rows, details in summaries:
         r["filename"] = master.name
         r["details"] = details
         print(f"{r['account']}: {rows} rows on sheet '{sheet_title(api_name)}'. {details}.")
@@ -3319,6 +3475,13 @@ def main():
     print(f"Requested: {date_from:%d %b %Y} to {date_to:%d %b %Y}")
     print("Accounts:", len(accounts))
     print("Saving to:", api_master_path(date_from, date_to))
+    # Sheets that waited earlier because Excel had the workbook open go in now.
+    if _pending_items(api_master_path(date_from, date_to)):
+        try:
+            add_to_api_master("", None, date_from, date_to, wait=False)
+        except WorkbookOpenInExcel:
+            print(f"{api_master_path(date_from, date_to).name} is still open in Excel; "
+                  "the waiting sheets will be added once it is closed.")
 
     results = []
     if args.rebuild_latest:
@@ -3351,6 +3514,9 @@ def main():
     succeeded = sum(r["status"] == "SUCCESS" for r in results)
     print(f"\nFinished: {succeeded}/{len(results)} accounts.")
     if not succeeded:
+        blocked = [r["error"] for r in results if r["status"] == "NOT SAVED - EXCEL OPEN"]
+        if blocked:
+            print(blocked[0], file=_sys.stderr)
         raise SystemExit(1)
 
 

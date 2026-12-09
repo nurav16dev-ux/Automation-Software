@@ -688,6 +688,7 @@ def consolidate(results):
     }
     column_widths = [len("ID Name")] + [len(header) for header in remaining_headers]
     total_rows = 1
+    skipped_precision = 0
     for result, path, header_row, file_headers in usable_files:
         row_count = 0
         for row in iter_export_rows(path, header_row, file_headers):
@@ -699,11 +700,13 @@ def consolidate(results):
                     if candidate is not None:
                         digits = re.sub(r"\D", "", value)
                         significant_digits = len(digits.lstrip("0")) or 1
-                        if heading in numeric_identifier_headers:
-                            if significant_digits <= 15:
-                                value = candidate
-                        elif heading not in protected_headers and significant_digits <= 15:
+                        # Every numeric ID becomes a number, as asked, including
+                        # 19-digit Request IDs: Excel keeps 15 significant digits,
+                        # so their last digits show as 0.
+                        if heading in numeric_identifier_headers or heading not in protected_headers:
                             value = candidate
+                            if significant_digits > 15:
+                                skipped_precision += 1  # counted, still converted
                 values.append(value)
 
             cells = []
@@ -737,6 +740,11 @@ def consolidate(results):
         print("Central workbook was locked; saved a timestamped copy:", output)
     print("Centralized workbook:", output)
     print("Consolidated data rows:", f"{total_rows - 1:,}")
+    if skipped_precision:
+        print(
+            "Converted IDs longer than 15 digits (Excel shows their last digits as 0):",
+            f"{skipped_precision:,}",
+        )
     return output
 
 

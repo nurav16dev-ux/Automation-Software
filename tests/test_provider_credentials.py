@@ -7,8 +7,10 @@ from fastapi import HTTPException
 
 import hub_api
 from provider_credentials import (
+    add_api_account,
     delete_provider_account,
     read_provider_credentials,
+    set_api_account_archived,
     save_provider_credentials,
 )
 
@@ -207,6 +209,102 @@ class ProviderCredentialAccessTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as error:
             hub_api.require_provider_credentials_access("test-passcode")
         self.assertEqual(error.exception.status_code, 503)
+
+
+class AddApiIdTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.env_file = Path(self.temporary_directory.name) / ".env"
+        self.env_file.write_text(
+            "ALLBILLS_01_USERNAME=u1\nALLBILLS_01_PASSWORD=p1\n"
+            "NEWBANSAL_02_USERNAME=old\nNEWBANSAL_02_PASSWORD=old\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.temporary_directory.cleanup()
+
+    def apis(self):
+        result = read_provider_credentials(self.env_file)
+        return next(p for p in result["providers"] if p["id"] == "apis")
+
+    def test_added_id_gets_next_number_and_shows_under_its_api(self):
+        added = add_api_account(self.env_file, "allbills", " Roam All  Allbill New_77 ", "new-user", "new-pass")
+        self.assertEqual(added, {"account_id": "35", "slot": "ALLBILLS_05", "name": "Roam All Allbill New_77"})
+        values = dotenv_values(self.env_file)
+        self.assertEqual(values["ALLBILLS_05_USERNAME"], "new-user")
+        self.assertEqual(values["ALLBILLS_05_PASSWORD"], "new-pass")
+        apis = self.apis()
+        row = next(a for a in apis["accounts"] if a["account_id"] == "35")
+        self.assertEqual((row["name"], row["group"], row["username"], row["added"]),
+                         ("Roam All Allbill New_77", "Allbill", "new-user", True))
+        self.assertIn({"id": "ALLBILLS", "label": "Allbill"}, apis["groups"])
+        self.assertNotIn("new-pass", repr(apis))
+
+    def test_added_id_skips_numbers_already_holding_a_login(self):
+        added = add_api_account(self.env_file, "NEWBANSAL", "Roam All Bansal II", "u", "p")
+        self.assertEqual(added["slot"], "NEWBANSAL_03")
+        second = add_api_account(self.env_file, "NEWBANSAL", "Roam All Bansal III", "u", "p")
+        self.assertEqual((second["account_id"], second["slot"]), ("36", "NEWBANSAL_04"))
+
+    def test_add_rejects_bad_input_without_changing_file(self):
+        before = self.env_file.read_text(encoding="utf-8")
+        for args in [("NOPE", "X", "u", "p"), ("ALLBILLS", "", "u", "p"), ("ALLBILLS", "X", "u", ""),
+                     ("ALLBILLS", "roam airtels allbill vendolite new_55", "u", "p"), ("ALLBILLS", "A\nB", "u", "p")]:
+            with self.assertRaises(ValueError):
+                add_api_account(self.env_file, *args)
+        self.assertEqual(self.env_file.read_text(encoding="utf-8"), before)
+
+    def test_added_id_can_be_saved_and_deleted(self):
+        add_api_account(self.env_file, "RDP", "Roam All RDP Pakhi III", "u", "p")
+        save_provider_credentials(self.env_file, "apis", [{"account_id": "35", "username": "u2", "password": ""}])
+        self.assertEqual(dotenv_values(self.env_file)["RDP_03_USERNAME"], "u2")
+        with self.assertRaisesRegex(ValueError, "Archive first"):
+            delete_provider_account(self.env_file, "apis", "35")
+        set_api_account_archived(self.env_file, "35", True)
+        delete_provider_account(self.env_file, "apis", "35")
+        values = dotenv_values(self.env_file)
+        self.assertEqual((values["RDP_03_USERNAME"], values["APIS_35_SLOT"], values["APIS_35_NAME"], values["APIS_35_STATE"]),
+                         ("", "", "", ""))
+        self.assertFalse(any(a["account_id"] == "35" for a in self.apis()["accounts"]))
+        # The row number is free again for the next added ID.
+        self.assertEqual(add_api_account(self.env_file, "RDP", "Roam All RDP Pakhi IV", "u", "p")["account_id"], "35")
+
+    def test_archive_keeps_login_and_restore_brings_it_back(self):
+        name = set_api_account_archived(self.env_file, "08", True)  # built-in Allbill 01
+        self.assertEqual(name, "Roam Airtels Allbill Vendolite New_55")
+        row = next(a for a in self.apis()["accounts"] if a["account_id"] == "08")
+        self.assertEqual((row["state"], row["username"], row["password_configured"]), ("archived", "u1", True))
+        with self.assertRaises(ValueError):
+            set_api_account_archived(self.env_file, "08", True)
+        set_api_account_archived(self.env_file, "08", False)
+        row = next(a for a in self.apis()["accounts"] if a["account_id"] == "08")
+        self.assertEqual(row["state"], "active")
+        self.assertEqual(dotenv_values(self.env_file)["ALLBILLS_01_PASSWORD"], "p1")
+
+    def test_built_in_id_deleted_from_archive_disappears(self):
+        self.env_file.write_text(self.env_file.read_text() + "RDP_01_USERNAME=r\nRDP_01_PASSWORD=r\n")
+        set_api_account_archived(self.env_file, "17", True)
+        delete_provider_account(self.env_file, "apis", "17")
+        values = dotenv_values(self.env_file)
+        self.assertEqual((values["RDP_01_USERNAME"], values["APIS_17_STATE"]), ("", "deleted"))
+        self.assertFalse(any(a["account_id"] == "17" for a in self.apis()["accounts"]))
+        with self.assertRaises(ValueError):
+            set_api_account_archived(self.env_file, "17", False)
+
+    def test_hub_lists_added_ids_for_the_apis_page(self):
+        add_api_account(self.env_file, "RRRECHARGE", "PB Airtel RRR II", "u", "p")
+        set_api_account_archived(self.env_file, "09", True)  # Allbill 02
+        original_file, original_password = hub_api.PROVIDER_ENV_FILE, hub_api.APIS_PAGE_PASSWORD
+        hub_api.PROVIDER_ENV_FILE, hub_api.APIS_PAGE_PASSWORD = self.env_file, "pw"
+        try:
+            response = hub_api.list_added_api_ids(password="pw")
+        finally:
+            hub_api.PROVIDER_ENV_FILE, hub_api.APIS_PAGE_PASSWORD = original_file, original_password
+        import json
+        body = json.loads(response.body)
+        self.assertEqual(body["added"], [{"name": "PB Airtel RRR II", "provider": "rr", "account": "02"}])
+        self.assertEqual(body["hidden"], [{"provider": "allbills", "account": "02"}])
 
 
 if __name__ == "__main__":
