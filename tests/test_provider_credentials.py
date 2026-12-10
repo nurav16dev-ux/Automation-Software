@@ -10,7 +10,9 @@ from provider_credentials import (
     add_api_account,
     delete_provider_account,
     read_provider_credentials,
+    reveal_provider_password,
     set_api_account_archived,
+    set_api_slot_active,
     save_provider_credentials,
 )
 
@@ -292,9 +294,30 @@ class AddApiIdTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             set_api_account_archived(self.env_file, "17", False)
 
+    def test_eye_button_reveals_one_saved_password(self):
+        self.assertEqual(reveal_provider_password(self.env_file, "apis", "08"), "p1")
+        self.assertEqual(reveal_provider_password(self.env_file, "apis", "09"), "")
+        with self.assertRaises(ValueError):
+            reveal_provider_password(self.env_file, "apis", "11")  # removed row
+        with self.assertRaises(ValueError):
+            reveal_provider_password(self.env_file, "nope", "01")
+
+    def test_inactive_ids_are_kept_but_listed_as_inactive(self):
+        self.assertEqual(set_api_slot_active(self.env_file, "ALLBILLS_01", False), "Roam Airtels Allbill Vendolite New_55")
+        row = next(a for a in self.apis()["accounts"] if a["account_id"] == "08")
+        self.assertEqual((row["state"], row["username"]), ("inactive", "u1"))
+        from provider_credentials import inactive_api_slots
+        self.assertIn("ALLBILLS_01", inactive_api_slots(dotenv_values(self.env_file)))
+        set_api_slot_active(self.env_file, "ALLBILLS_01", True)
+        self.assertEqual(next(a for a in self.apis()["accounts"] if a["account_id"] == "08")["state"], "active")
+        set_api_account_archived(self.env_file, "08", True)
+        with self.assertRaises(ValueError):
+            set_api_slot_active(self.env_file, "ALLBILLS_01", True)
+
     def test_hub_lists_added_ids_for_the_apis_page(self):
         add_api_account(self.env_file, "RRRECHARGE", "PB Airtel RRR II", "u", "p")
         set_api_account_archived(self.env_file, "09", True)  # Allbill 02
+        set_api_slot_active(self.env_file, "ALLBILLS_03", False)
         original_file, original_password = hub_api.PROVIDER_ENV_FILE, hub_api.APIS_PAGE_PASSWORD
         hub_api.PROVIDER_ENV_FILE, hub_api.APIS_PAGE_PASSWORD = self.env_file, "pw"
         try:
@@ -305,6 +328,7 @@ class AddApiIdTests(unittest.TestCase):
         body = json.loads(response.body)
         self.assertEqual(body["added"], [{"name": "PB Airtel RRR II", "provider": "rr", "account": "02"}])
         self.assertEqual(body["hidden"], [{"provider": "allbills", "account": "02"}])
+        self.assertEqual(body["inactive"], [{"provider": "allbills", "account": "03"}])
 
 
 if __name__ == "__main__":

@@ -96,7 +96,7 @@ def api_portal_slots(values: Mapping[str, str | None] | None = None) -> dict[str
 # a built-in row's login is cleared and it is marked APIS_<row>_STATE="deleted".
 def api_row_state(values: Mapping[str, str | None], row: str) -> str:
     state = (values.get(f"APIS_{row}_STATE") or "").strip().lower()
-    return state if state in ("archived", "deleted") else "active"
+    return state if state in ("archived", "deleted", "inactive") else "active"
 
 
 def inactive_api_slots(values: Mapping[str, str | None]) -> set[str]:
@@ -291,6 +291,39 @@ def delete_provider_account(
         elif key_prefix == "APIS":
             updates[f"APIS_{account_id}_STATE"] = "deleted"
         _write_updates_atomically(env_file, updates)
+
+
+def reveal_provider_password(env_file: Path, provider_id: str, account_id: str) -> str:
+    """One saved password, for the eye button in Settings (asked for one at a time)."""
+    if provider_id not in _PROVIDERS:
+        raise ValueError("Unknown provider.")
+    if not env_file.is_file():
+        raise FileNotFoundError("Provider credential file is missing.")
+    _, account_count, key_prefix = _PROVIDERS[provider_id]
+    if account_id not in {f"{number:02d}" for number in range(1, account_count + 1)}:
+        raise ValueError("An account identifier is invalid.")
+    with _credentials_lock:
+        values = dotenv_values(env_file)
+        slots = api_portal_slots(values)
+        if key_prefix == "APIS" and (account_id not in slots or api_row_state(values, account_id) == "deleted"):
+            raise ValueError("An account identifier is invalid.")
+        _, password_key = _credential_keys(key_prefix, account_id, slots)
+        return (values.get(password_key) or "").strip()
+
+
+def set_api_slot_active(env_file: Path, slot: str, active: bool) -> str:
+    """APIs page Active / Inactive switch for one ID ('RDP_02'). Inactive IDs keep
+    their login but are not downloaded. Returns the ID's name."""
+    if not env_file.is_file():
+        raise FileNotFoundError("Provider credential file is missing.")
+    with _credentials_lock:
+        values = dotenv_values(env_file)
+        row = next((row for row, (_, value) in api_portal_slots(values).items() if value == slot), "")
+        state = api_row_state(values, row) if row else "deleted"
+        if state not in ("active", "inactive"):
+            raise ValueError("This ID is archived or deleted. Restore it in Settings first.")
+        _write_updates_atomically(env_file, {f"APIS_{row}_STATE": "" if active else "inactive"})
+        return api_portal_slots(values)[row][0]
 
 
 def set_api_account_archived(env_file: Path, account_id: str, archived: bool) -> str:

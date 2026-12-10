@@ -730,8 +730,19 @@ class SafeNumberTests(unittest.TestCase):
 
 
 class ApisPasswordTests(unittest.TestCase):
+    def test_apis_page_opens_without_password_by_default(self):
+        saved = hub_api.APIS_PAGE_LOCKED, hub_api.APIS_PAGE_PASSWORD
+        try:
+            hub_api.APIS_PAGE_LOCKED, hub_api.APIS_PAGE_PASSWORD = False, ""
+            for anything in (None, "", "nope"):
+                hub_api.require_apis_access(anything)  # no error
+        finally:
+            hub_api.APIS_PAGE_LOCKED, hub_api.APIS_PAGE_PASSWORD = saved
+
     def test_apis_password_is_checked(self):
         saved = hub_api.APIS_PAGE_PASSWORD
+        saved_lock = hub_api.APIS_PAGE_LOCKED
+        hub_api.APIS_PAGE_LOCKED = True  # RUPEEBIZ_APIS_LOCK=on
         try:
             hub_api.APIS_PAGE_PASSWORD = "test-pass"
             hub_api.require_apis_access("test-pass")
@@ -745,6 +756,7 @@ class ApisPasswordTests(unittest.TestCase):
             self.assertEqual(caught.exception.status_code, 503)
         finally:
             hub_api.APIS_PAGE_PASSWORD = saved
+            hub_api.APIS_PAGE_LOCKED = saved_lock
 
 
 class FileNameTests(unittest.TestCase):

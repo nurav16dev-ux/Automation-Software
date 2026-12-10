@@ -60,7 +60,7 @@ def save_provider_progress(results):
             "status": result.get("status", ""),
             "rows": result.get("rows", ""),
             "filename": filename,
-            "error": result.get("error", ""),
+            "error": key_error(result["error"]) if result.get("error") else "",
             "details": details,
         })
 
@@ -83,3 +83,62 @@ def save_provider_progress(results):
     finally:
         if temporary_path and temporary_path.exists():
             temporary_path.unlink()
+
+
+def report_alert(title, message, level="error"):
+    """One alert for the hub to show as its own pop-up while the run goes on
+    (for example "Roam All Rech II Erech · Login refused"). level: error / warning / info."""
+    alert_path = os.environ.get("RUPEEBIZ_ALERT_FILE")
+    message = re.sub(r"\s+", " ", re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", str(message or ""))).strip()
+    title = re.sub(r"\s+", " ", str(title or "")).strip()
+    if not alert_path or not (title or message):
+        return
+    try:
+        path = Path(alert_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as file:
+            file.write(f"{level}\t{title[:120]}\t{message[:300]}\n")
+    except OSError:
+        pass
+
+
+# Known problems -> the one line a person needs (the full text stays in the run log).
+_KEY_ERRORS = (
+    (r"invalid\W*(user\W*-?\W*name|login|credential|password)|wrong\W*password|incorrect\W*(user|password)"
+     r"|authentication failed|user\W*name or password",
+     "Login refused: wrong username or password. Check this ID in Provider Credentials."),
+    (r"invalid\W*ip|ip\W*(and|&|/)\W*location|location (is )?not allowed",
+     "Login blocked by the portal: invalid IP / location."),
+    (r"captcha", "The portal asked for a captcha. Log in once by hand in the bot Chrome."),
+    (r"(account|user|id)\W+(is\W+)?(blocked|locked|suspended|disabled|deactivated)",
+     "This ID is blocked or locked on the portal."),
+    (r"\botp\b.*(invalid|wrong|expired|not accepted)|(invalid|wrong|expired)\W+otp",
+     "The OTP was wrong or expired."),
+    (r"net::ERR_|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|ERR_INTERNET|getaddrinfo|Name or service not known",
+     "The portal website could not be reached (internet down or site offline)."),
+    (r"connect_over_cdp|ECONNREFUSED.*92\d\d|127\.0\.0\.1:92\d\d",
+     "The bot Chrome is not open. Start it with run.bat and try again."),
+    (r"Target (page, context or browser|closed)|browser has been closed|Browser closed",
+     "The Chrome window was closed while the download was running."),
+    (r"is open in Excel|PermissionError|Permission denied",
+     "The Excel file is open. Close it and try again."),
+    (r"no credentials|username (is )?(missing|not set)|password (is )?(missing|not set)",
+     "No username or password saved for this ID in Provider Credentials."),
+    (r"Timeout \d+ms exceeded|timed out|TimeoutError",
+     "The portal took too long to respond."),
+    (r"UnicodeEncodeError|charmap",
+     "The portal's message had a character Windows could not print. Restart run.bat and try again."),
+)
+
+
+def key_error(error):
+    """The key reason for an error, in one short line, without technical detail."""
+    text = re.sub(r"[​-‏⁠﻿]", "", str(error or ""))
+    for pattern, message in _KEY_ERRORS:
+        if re.search(pattern, text, re.I):
+            return message
+    text = re.split(r"(?:Call log:|=====|Traceback)", text)[0]
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    line = lines[0] if lines else "Unknown error."
+    line = re.sub(r"^(?:[A-Za-z_.]+(?:Error|Exception)|FAILED|Error|Reason):\s*", "", line)
+    return line[:160] + ("…" if len(line) > 160 else "")

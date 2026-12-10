@@ -77,15 +77,29 @@ document.getElementById("apisUnlockForm")?.addEventListener("submit", async even
 });
 
 
+// The APIs page opens without a password (the hub only runs on this PC).
+async function openApisPage() {
+    const form = document.getElementById("apisUnlockForm");
+    if (form) form.hidden = true;
+    try {
+        await addApiIdPanels(apisAccessPassword);
+    } catch (error) {
+        console.warn("Could not load the added API IDs:", error);
+    }
+    setupApisBatch();
+    setApisLocked(false);
+}
+
+
 // IDs added in Settings > Provider Credentials get their own panel (a copy of
 // the API's existing panel) so each can be downloaded on its own.
 async function addApiIdPanels(password) {
-    let added = [], hidden = [];
+    let added = [], hidden = [], inactive = [];
     try {
         const response = await fetch("/api/providers/apis/added-ids", {
             cache: "no-store", headers: { "X-Apis-Password": password }
         });
-        if (response.ok) ({ added = [], hidden = [] } = await response.json());
+        if (response.ok) ({ added = [], hidden = [], inactive = [] } = await response.json());
     } catch {}
     for (const item of added) {
         const selector = `#apisContent [data-transactions-provider="${CSS.escape(item.provider)}"]`;
@@ -110,6 +124,215 @@ async function addApiIdPanels(password) {
         const buttons = [...document.querySelectorAll(`#apisContent [data-transactions-provider="${CSS.escape(item.provider)}"]`)];
         const match = buttons.find(b => (b.dataset.transactionsAccount || "01") === item.account);
         match?.closest(".panel")?.remove();
+    }
+    // Active / Inactive switch on every API panel; only Active IDs download.
+    const inactiveKeys = new Set(inactive.map(item => item.provider + ":" + item.account));
+    document.querySelectorAll("#apisContent [data-transactions-provider]").forEach((button, index) => {
+        const panel = button.closest(".panel");
+        if (!panel.dataset.apiPanel) {
+            panel.dataset.apiPanel = String(index);
+            const toggle = document.createElement("label");
+            toggle.className = "apis-active-switch";
+            toggle.innerHTML = '<input type="checkbox" data-api-active checked><span class="apis-switch-track" aria-hidden="true"></span><span class="apis-switch-label">Active</span>';
+            toggle.querySelector("input").addEventListener("change", event => toggleApiActive(panel, event.currentTarget));
+            panel.prepend(toggle);
+        }
+        const key = button.dataset.transactionsProvider + ":" + (button.dataset.transactionsAccount || "01");
+        setApiPanelActive(panel, !inactiveKeys.has(key));
+    });
+    arrangeApiSections();
+}
+
+
+const apisTiles = new Map();  // "rdp:02" -> its tile in Bulk
+
+function apiPanelKey(button) {
+    return button.dataset.transactionsProvider
+        + (button.dataset.transactionsAccount ? ":" + button.dataset.transactionsAccount : "");
+}
+
+
+function setApiPanelActive(panel, active) {
+    panel.dataset.inactive = String(!active);
+    const box = panel.querySelector("[data-api-active]");
+    if (box) box.checked = active;
+    const label = panel.querySelector(".apis-switch-label");
+    if (label) label.textContent = active ? "Active" : "Inactive";
+    const button = panel.querySelector("[data-transactions-provider]");
+    if (button && !providerWorkspaceBusy) button.disabled = !active;
+    const tile = button ? apisTiles.get(apiPanelKey(button)) : null;
+    if (tile) {
+        tile.classList.toggle("is-inactive", !active);
+        tile.dataset.state = active ? "active" : "inactive";
+
+        const tick = tile.querySelector("input");
+        tick.disabled = !active;
+        if (!active) tick.checked = false;
+        tick.dispatchEvent(new Event("change", { bubbles: true }));  // refresh the Bulk counts
+    }
+}
+
+
+// All / Active / Inactive pills (Single and Bulk share the choice). IDs stay
+// where they are; the pills only filter what is shown.
+let apisStateFilter = "all";
+try { apisStateFilter = localStorage.getItem("rupeebiz-apis-state") || "all"; } catch {}
+let apisBulkApplyView = null;  // set by the Bulk picker
+
+function stateFilterPills(container, counts) {
+    container.querySelectorAll(".apis-state-pill").forEach(pill => pill.remove());
+    [["all", "All"], ["active", "Active"], ["inactive", "Non-Active"]].forEach(([id, label]) => {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "apis-filter apis-state-pill";
+        pill.dataset.state = id;
+        pill.setAttribute("role", "tab");
+        pill.setAttribute("aria-selected", String(apisStateFilter === id));
+        pill.innerHTML = (id === "all" ? "" : '<span class="apis-dot"></span>') + '<span></span><span class="apis-filter-count"></span>';
+        pill.querySelector("span:not(.apis-dot)").textContent = label;
+        pill.querySelector(".apis-filter-count").textContent = String(counts[id]);
+        pill.addEventListener("click", () => {
+            apisStateFilter = id;
+            try { localStorage.setItem("rupeebiz-apis-state", id); } catch {}
+            arrangeApiSections();
+        });
+        container.append(pill);
+    });
+}
+
+const API_GROUP_NAMES = {
+    kohinoor: "Kohinoor", a2z: "A2Z", instant: "Instant Recharge", rr: "RRR Recharge", nexora: "Nexora",
+    rpee: "Rechargepee", allbills: "Allbill", newbansal: "Bansal", digitalbiz: "Digitalbiz", kai: "KAI",
+    marvalpay: "Marval Nixo", mrecharge: "Mrecharge", o2pay: "O2pay", rdp: "RDP Pakhi",
+    rex: "Recharge Exchange (Erech)", rpay: "Rechargepay", yepe: "Ye-Pe", allinone: "All In One (AOP SR Comm)",
+    ambika: "Ambika", friends: "Friends", brother: "Brothers", goyalpay: "Goyal", ytcpay: "YTC", jri: "JRI",
+};
+function apiGroupName(provider) {
+    return API_GROUP_NAMES[provider] || provider;
+}
+
+
+// Single page: one card per API (A to Z), each ID a row with its switch and button.
+function groupApiPanels(content) {
+    let wrap = document.getElementById("apisGroups");
+    if (!wrap) {
+        wrap = document.createElement("div");
+        wrap.id = "apisGroups";
+        wrap.className = "apis-groups";
+        wrap.innerHTML = '<div class="apis-table-head" aria-hidden="true"><span>ID name</span><span>Status</span><span>Download</span></div>';
+        (document.getElementById("apisActiveTitle") || document.getElementById("apisBatch"))?.after(wrap);
+    }
+    const panels = [...content.querySelectorAll(".panel[data-api-panel]")];
+    const byProvider = new Map();
+    panels.forEach(panel => {
+        const provider = panel.querySelector("[data-transactions-provider]").dataset.transactionsProvider;
+        if (!byProvider.has(provider)) byProvider.set(provider, []);
+        byProvider.get(provider).push(panel);
+    });
+    [...byProvider.entries()]
+        .sort(([a], [b]) => apiGroupName(a).localeCompare(apiGroupName(b)))
+        .forEach(([provider, items]) => {
+            let group = wrap.querySelector(`.apis-group[data-provider="${CSS.escape(provider)}"]`);
+            if (!group) {
+                group = document.createElement("section");
+                group.className = "apis-group";
+                group.dataset.provider = provider;
+                group.innerHTML = '<header class="apis-group-head"><h3></h3><span class="apis-group-count"></span></header><div class="apis-group-rows"></div>';
+                group.querySelector("h3").textContent = apiGroupName(provider);
+                group.dataset.search = apiGroupName(provider).toLowerCase();
+            }
+            wrap.append(group);  // keeps A to Z order
+            const rows = group.querySelector(".apis-group-rows");
+            items.sort((a, b) => (a.querySelector("[data-transactions-provider]").dataset.transactionsAccount || "01")
+                .localeCompare(b.querySelector("[data-transactions-provider]").dataset.transactionsAccount || "01"))
+                .forEach(panel => rows.append(panel));
+        });
+    return wrap;
+}
+
+function arrangeApiSections() {
+    const content = document.getElementById("apisContent");
+    if (!content) return;
+    let bar = document.getElementById("apisActiveTitle");
+    if (!bar) {
+        bar = document.createElement("div");
+        bar.id = "apisActiveTitle";
+        bar.className = "panel apis-section-title";
+        bar.setAttribute("role", "tablist");
+        document.getElementById("apisBatch")?.after(bar);
+    }
+    const term = (document.getElementById("apisSingleSearch")?.value || "").trim().toLowerCase();
+    const wrap = groupApiPanels(content);
+    const panels = [...document.querySelectorAll("#apisContent .panel[data-api-panel]")];
+    const inactive = panels.filter(panel => panel.dataset.inactive === "true").length;
+    const shows = panel => (apisStateFilter === "all"
+        || (apisStateFilter === "inactive") === (panel.dataset.inactive === "true"))
+        && (!term || (panel.closest(".apis-group")?.dataset.search || "").includes(term)
+            || (panel.querySelector("h2")?.textContent || "").toLowerCase().includes(term));
+    panels.forEach(panel => panel.classList.toggle("apis-row-hidden", !shows(panel)));
+    wrap.querySelectorAll(".apis-group").forEach(group => {
+        const rows = [...group.querySelectorAll(".panel[data-api-panel]")];
+        const visible = rows.filter(shows).length;
+        const off = rows.filter(panel => panel.dataset.inactive === "true").length;
+        group.hidden = !visible;
+        // The API name header shows only when the API has more than one ID.
+        group.classList.toggle("is-single", rows.length === 1);
+        group.dataset.search = (group.querySelector("h3")?.textContent || "").toLowerCase();
+        group.querySelector(".apis-group-count").textContent = `${rows.length} ID${rows.length === 1 ? "" : "s"}`
+            + (off ? ` · ${off} inactive` : "");
+    });
+    const counts = { all: panels.length, active: panels.length - inactive, inactive };
+    content.dataset.stateFilter = apisStateFilter;
+    stateFilterPills(bar, counts);
+    let finder = document.getElementById("apisSingleSearch");
+    if (!finder) {
+        const box = document.createElement("label");
+        box.className = "apis-single-search";
+        box.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input id="apisSingleSearch" type="search" placeholder="Search API or ID" aria-label="Search API or ID">';
+        bar.append(box);
+        finder = box.querySelector("input");
+        finder.addEventListener("input", arrangeApiSections);
+    } else {
+        bar.append(finder.parentElement);  // keep it after the pills
+    }
+
+    let empty = document.getElementById("apisStateEmpty");
+    if (!empty) {
+        empty = document.createElement("div");
+        empty.id = "apisStateEmpty";
+        empty.className = "panel apis-state-empty";
+        content.append(empty);
+    }
+    empty.textContent = apisStateFilter === "inactive" ? "No inactive IDs. Switch an ID off to make it Inactive." : "No active IDs.";
+    empty.textContent = term ? "No API or ID matches your search." : empty.textContent;
+    empty.hidden = panels.some(shows);
+    if (apisBulkApplyView) apisBulkApplyView();
+}
+
+
+async function toggleApiActive(panel, box) {
+    const button = panel.querySelector("[data-transactions-provider]");
+    const status = panel.querySelector('[role="status"]');
+    const active = box.checked;
+    box.disabled = true;
+    try {
+        const response = await fetch(
+            `/api/providers/apis/ids/${encodeURIComponent(button.dataset.transactionsProvider)}/${encodeURIComponent(button.dataset.transactionsAccount || "01")}/${active ? "activate" : "deactivate"}`,
+            { method: "POST", headers: { "X-Apis-Password": apisAccessPassword } }
+        );
+        const payload = await response.json().catch(() => ({}));
+        if (response.status === 404 && !payload.detail?.startsWith("Unknown API")) {
+            throw new Error("Close and restart run.bat once so the Hub can save Active / Inactive.");
+        }
+        if (!response.ok) throw new Error(payload.detail || "Could not change this ID.");
+        setApiPanelActive(panel, active);
+        arrangeApiSections();
+        showPopupCard(panel.querySelector("h2")?.textContent || "ID", active ? "Active · it will be downloaded" : "Inactive · it will not be downloaded", !active);
+    } catch (error) {
+        box.checked = !active;
+        if (status) { status.hidden = false; status.textContent = error.message; }
+    } finally {
+        box.disabled = false;
     }
 }
 
@@ -496,9 +719,7 @@ function navigateTo(page) {
         return;
     }
 
-    if (page !== "provider-apis" || !apisAccessPassword) {
-        setApisLocked(true);  // ask for the APIs password every time the page is opened
-    }
+    if (page === "provider-apis") openApisPage();  // no password: the page opens straight away
 
     if (page !== "credentials") {
         providerCredentialsAccessPassword = "";
@@ -568,6 +789,7 @@ function setProviderCredentialsStatus(message, state) {
 
 function renderProviderCredentialsUnlockForm() {
     const container = document.getElementById("providerCredentialsForms");
+    container.classList.remove("credential-tabbed");
     container.innerHTML = `
         <form class="panel credential-access-panel" id="providerCredentialsUnlockForm">
             <div class="credential-access-heading">
@@ -682,16 +904,61 @@ async function unlockProviderCredentials(form) {
 }
 
 
-function renderProviderCredentialRow(provider, account, isSaved) {
+const EYE_ICON = '<svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
+    + '<svg class="eye-closed" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.9 9.9 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+
+// The eye button: shows what is typed, or loads the saved password (one at a time).
+async function togglePasswordVisibility(form, button) {
+    const input = button.parentElement.querySelector("input");
+    const row = button.closest("[data-credential-account]");
+    const showing = input.type === "text";
+    if (showing) {
+        input.type = "password";
+        // A saved password that was only looked at goes back to "leave blank to keep".
+        if (input.dataset.revealed && input.value === input.dataset.revealed) input.value = "";
+        delete input.dataset.revealed;
+    } else {
+        if (!input.value && button.dataset.revealPassword === "saved") {
+            button.disabled = true;
+            try {
+                const response = await fetch(
+                    `/api/settings/provider-credentials/${encodeURIComponent(form.dataset.providerCredentialForm)}/${encodeURIComponent(row.dataset.credentialAccount)}/password`,
+                    { cache: "no-store", headers: { "X-Provider-Credentials-Password": providerCredentialsAccessPassword } }
+                );
+                const payload = await response.json().catch(() => ({}));
+                if (response.status === 404) throw new Error("Close and restart run.bat once so the Hub can show saved passwords.");
+                if (!response.ok) throw new Error(payload.detail || "Could not show the saved password.");
+                input.value = payload.password || "";
+                input.dataset.revealed = input.value;
+            } catch (error) {
+                setProviderCredentialsStatus(error.message, "error");
+                return;
+            } finally {
+                button.disabled = false;
+            }
+        }
+        input.type = "text";
+    }
+    button.classList.toggle("is-showing", !showing);
+    button.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+    button.title = showing ? "Show password" : "Hide password";
+}
+
+
+function renderProviderCredentialRow(provider, account, isSaved, rowClass = "") {
     const accountId = escapeHTML(account.account_id);
     const isConfigured = Boolean(account.username && account.password_configured);
-    const status = isConfigured ? "Configured" : isSaved ? "Incomplete" : "Not saved";
+    const status = account.state === "inactive" ? "Inactive"
+        : isConfigured ? "Configured" : isSaved ? "Incomplete" : "Not saved";
+    const statusKey = account.state === "inactive" ? "inactive"
+        : isConfigured ? "configured" : isSaved ? "incomplete" : "empty";
     return `
-        <tr data-credential-account="${accountId}" data-credential-saved="${isSaved}"${account.added ? ' data-credential-added="true"' : ""}>
-            <th scope="row">${account.name ? escapeHTML(account.name) : "Account " + accountId}${account.added ? ' <span class="credential-added-tag">Added</span>' : ""}</th>
+        <tr${rowClass ? ` class="${rowClass}"` : ""} data-credential-account="${accountId}" data-credential-saved="${isSaved}"${account.added ? ' data-credential-added="true"' : ""}>
+            ${provider.id === "apis" ? `<th scope="row">${account.name ? escapeHTML(account.name) : "Account " + accountId}${account.added ? ' <span class="credential-added-tag">Added</span>' : ""}</th>` : ""}
             <td><input class="form-select credential-input" type="text" data-credential-username value="${escapeHTML(account.username || "")}" autocomplete="username" aria-label="${escapeHTML(provider.label)} Account ${accountId} username"></td>
-            <td><input class="form-select credential-input" type="password" data-credential-password autocomplete="new-password" placeholder="${account.password_configured ? "Leave blank to keep saved password" : "Enter password"}" aria-label="${escapeHTML(provider.label)} Account ${accountId} new password"></td>
-            <td><span class="credential-state">${status}</span></td>
+            <td><div class="password-field"><input class="form-select credential-input" type="password" data-credential-password autocomplete="new-password" placeholder="${account.password_configured ? "Saved · type to change" : "Enter password"}" aria-label="${escapeHTML(provider.label)} Account ${accountId} new password"><button class="password-eye" type="button" data-reveal-password="${account.password_configured ? "saved" : ""}" aria-label="Show password" title="Show password">${EYE_ICON}</button></div></td>
+            <td><span class="credential-state" data-status="${statusKey}">${status}</span></td>
             <td><button class="action-button danger credential-delete-button" type="button" data-delete-account="${accountId}" aria-label="Delete ${escapeHTML(provider.label)} Account ${accountId}">Delete</button></td>
         </tr>
     `;
@@ -712,7 +979,7 @@ function renderApiAddIdPanel(provider) {
                 <label><span>API</span><select class="form-select" data-add-group><option value="">Choose API…</option>${options}</select></label>
                 <label><span>ID name</span><input class="form-select" type="text" maxlength="60" data-add-name placeholder="e.g. Roam All Allbill New_77" autocomplete="off"></label>
                 <label><span>Username</span><input class="form-select" type="text" data-add-username autocomplete="off"></label>
-                <label><span>Password</span><input class="form-select" type="password" data-add-password autocomplete="new-password"></label>
+                <label><span>Password</span><div class="password-field"><input class="form-select" type="password" data-add-password autocomplete="new-password"><button class="password-eye" type="button" data-reveal-password="" aria-label="Show password" title="Show password">${EYE_ICON}</button></div></label>
             </div>
             <div class="api-add-id-actions">
                 <button class="primary-button" type="button" data-add-save>Add ID</button>
@@ -808,7 +1075,7 @@ function renderApiArchive(provider) {
                     <button class="action-button danger credential-delete-button" type="button" data-archive-delete>Delete</button>
                 </td>
             </tr>`).join("")}`).join("")
-        : '<tr><td colspan="4" class="archive-empty">No archived IDs. Deleting an ID above moves it here, so it can be restored.</td></tr>';
+        : '<tr><td colspan="4" class="archive-empty">No archived IDs. Deleting an API ID moves it here, so it can be restored.</td></tr>';
     return `
         <section class="credential-archive">
             <div class="credential-archive-head">
@@ -870,13 +1137,17 @@ function renderProviderCredentialRows(provider) {
     const accounts = provider.accounts
         .filter(account => account.state !== "archived")
         .filter(account => account.name || account.username || account.password_configured);
-    const row = account => renderProviderCredentialRow(provider, account,
-        Boolean(account.username || account.password_configured));
-    if (!accounts.some(account => account.group)) return accounts.map(row).join("");
+    const row = (account, rowClass = "") => renderProviderCredentialRow(provider, account,
+        Boolean(account.username || account.password_configured), rowClass);
+    if (!accounts.some(account => account.group)) return accounts.map(account => row(account)).join("");
+    // Same as the APIs page: the API name header only for APIs with more than one ID.
     return groupApiAccounts(accounts)
-        .map(([group, items]) => `
-            <tr class="credential-group-row"><th colspan="5"><span class="credential-group-name">${escapeHTML(group)}</span><span class="credential-group-count">${items.length} ID${items.length === 1 ? "" : "s"}</span></th></tr>
-            ${items.map(row).join("")}`)
+        .map(([group, items]) => items.length === 1
+            ? row(items[0], "credential-single-row")
+            : `
+            <tr class="credential-group-row"><th colspan="5"><span class="credential-group-name">${escapeHTML(group)}</span><span class="credential-group-count">${items.length} IDs</span></th></tr>
+            ${items.map((account, index) => row(account,
+                "credential-grouped-row" + (index === items.length - 1 ? " credential-grouped-last" : ""))).join("")}`)
         .join("");
 }
 
@@ -920,6 +1191,7 @@ function addProviderCredentialAccount(form) {
     }
 
     const provider = {
+        id: form.dataset.providerCredentialForm,
         label: form.dataset.providerLabel,
     };
     const account = {
@@ -1006,8 +1278,22 @@ async function deleteProviderCredentialAccount(form, row, button) {
 
 function renderProviderCredentialForms(providers) {
     const container = document.getElementById("providerCredentialsForms");
-    container.innerHTML = providers.map(provider => `
-        <form class="panel provider-credential-form" data-provider-credential-form="${escapeHTML(provider.id)}" data-provider-label="${escapeHTML(provider.label)}" data-account-limit="${provider.accounts.length}">
+    const apis = providers.find(provider => provider.groups);
+    const archivedCount = apis ? apis.accounts.filter(account => account.state === "archived").length : 0;
+    // One page per provider (tabs), and the Archive behind its own button on the right.
+    const toolbar = `
+        <div class="credential-tabs-bar">
+            <div class="credential-tabs" role="tablist">
+                ${providers.map(provider => `<button type="button" role="tab" data-credential-tab="${escapeHTML(provider.id)}">${escapeHTML(provider.label)}<span class="credential-tab-count">${provider.accounts.filter(a => a.state !== "archived" && (a.name || a.username || a.password_configured)).length}</span></button>`).join("")}
+            </div>
+            ${apis ? `<button type="button" class="credential-archive-button" data-credential-tab="archive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v4H3zM5 8h14v12H5zM10 12h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>Archive<span class="credential-tab-count">${archivedCount}</span></button>` : ""}
+        </div>`;
+    const archivePanel = apis
+        ? `<div class="panel credential-archive-panel" data-credential-view="archive">${renderApiArchive(apis)}</div>`
+        : "";
+    container.classList.add("credential-tabbed");
+    container.innerHTML = toolbar + providers.map(provider => `
+        <form class="panel provider-credential-form" data-credential-view="${escapeHTML(provider.id)}" data-provider-credential-form="${escapeHTML(provider.id)}" data-provider-label="${escapeHTML(provider.label)}" data-account-limit="${provider.accounts.length}">
             <div class="panel-heading">
                 <div>
                     <h2>${escapeHTML(provider.label)}</h2>
@@ -1022,7 +1308,7 @@ function renderProviderCredentialForms(providers) {
             <div class="table-responsive">
                 <table>
                     <thead>
-                        <tr><th>ACCOUNT</th><th>USERNAME</th><th>PASSWORD</th><th>STATUS</th><th>ACTION</th></tr>
+                        <tr>${provider.id === "apis" ? "<th>ACCOUNT</th>" : ""}<th>USERNAME</th><th>PASSWORD</th><th>STATUS</th><th>ACTION</th></tr>
                     </thead>
                     <tbody>
                         ${renderProviderCredentialRows(provider)}
@@ -1030,9 +1316,29 @@ function renderProviderCredentialForms(providers) {
                 </table>
             </div>
             <button class="primary-button full-button" type="submit">Save ${escapeHTML(provider.label)} credentials</button>
-            ${renderApiArchive(provider)}
         </form>
-    `).join("");
+    `).join("") + archivePanel;
+
+    const views = [...container.querySelectorAll("[data-credential-view]")];
+    const tabs = [...container.querySelectorAll("[data-credential-tab]")];
+    const showView = id => {
+        if (!views.some(view => view.dataset.credentialView === id)) id = views[0]?.dataset.credentialView;
+        views.forEach(view => view.hidden = view.dataset.credentialView !== id);
+        tabs.forEach(tab => tab.setAttribute("aria-selected", String(tab.dataset.credentialTab === id)));
+        try { localStorage.setItem("rupeebiz-credentials-view", id); } catch {}
+    };
+    tabs.forEach(tab => tab.addEventListener("click", () => showView(tab.dataset.credentialTab)));
+    let savedView = "";
+    try { savedView = localStorage.getItem("rupeebiz-credentials-view") || ""; } catch {}
+    showView(savedView);
+
+    container.querySelector(".credential-archive-panel")?.addEventListener("click", event => {
+        const target = event.target instanceof Element ? event.target : null;
+        const restore = target?.closest("[data-archive-restore]");
+        const remove = target?.closest("[data-archive-delete]");
+        const button = restore || remove;
+        if (button) apiArchiveAction(null, button.closest("[data-archived-account]"), button, restore ? "restore" : "delete");
+    });
 
     container.querySelectorAll("[data-provider-credential-form]").forEach(form => {
         updateProviderCredentialCapacity(form);
@@ -1048,6 +1354,11 @@ function renderProviderCredentialForms(providers) {
         });
         form.addEventListener("click", event => {
             const target = event.target instanceof Element ? event.target : null;
+            const eye = target?.closest("[data-reveal-password]");
+            if (eye) {
+                togglePasswordVisibility(form, eye);
+                return;
+            }
             const addButton = target?.closest("[data-add-account]");
             if (addButton) {
                 if (form.querySelector("[data-api-add]")) openApiAddIdPanel(form);
@@ -1057,16 +1368,6 @@ function renderProviderCredentialForms(providers) {
             const groupAdd = target?.closest("[data-add-to-group]");
             if (groupAdd) {
                 openApiAddIdPanel(form, groupAdd.dataset.addToGroup);
-                return;
-            }
-            const restore = target?.closest("[data-archive-restore]");
-            if (restore) {
-                apiArchiveAction(form, restore.closest("[data-archived-account]"), restore, "restore");
-                return;
-            }
-            const archiveDelete = target?.closest("[data-archive-delete]");
-            if (archiveDelete) {
-                apiArchiveAction(form, archiveDelete.closest("[data-archived-account]"), archiveDelete, "delete");
                 return;
             }
             const addSave = target?.closest("[data-add-save]");
@@ -1389,7 +1690,9 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
         );
         if (saveFile) downloadReport({ name: file.name, blob: file });
         status.textContent = "";  // no success line: the results table shows each account
-        showApiSavedPopup(panel.querySelector("h2")?.textContent || label, liveAccounts);
+        // A single API run ends here, so its pop-up stays until closed; in a bulk run
+        // the "Bulk download · Completed" pop-up is the one that stays.
+        showApiSavedPopup(panel.querySelector("h2")?.textContent || label, liveAccounts, "Sheet saved", "ID", saveFile);
         addAudit("Transaction History Download", label + " · " + formatIsoDateForDisplay(fromDate)
             + " to " + formatIsoDateForDisplay(toDate));
         return file;
@@ -1455,19 +1758,20 @@ function showCentralizedPopup(label, accounts, fileName = "") {
 
 
 // A pop-up for each sheet or report saved (they stack during a bulk download).
-function showApiSavedPopup(name, accounts = [], savedTitle = "Sheet saved", unit = "ID") {
+function showApiSavedPopup(name, accounts = [], savedTitle = "Sheet saved", unit = "ID", final = false) {
     const rows = accounts.reduce((sum, a) => sum + (Number(a.rows) || 0), 0);
     const problems = accounts.filter(a => a.error);
     showPopupCard(
         problems.length ? savedTitle + " with problems" : savedTitle,
         name + (rows ? ` · ${rows.toLocaleString("en-IN")} rows` : "")
             + (problems.length ? ` · ${problems.length} ${unit}${problems.length === 1 ? "" : "s"} failed` : ""),
-        problems.length > 0
+        problems.length > 0,
+        final
     );
 }
 
 
-function showPopupCard(heading, detail, warn = false, final = false) {
+function showPopupCard(heading, detail, warn = false, final = false, duration = 0) {
     let stack = document.getElementById("apiPopups");
     if (!stack) {
         stack = document.createElement("div");
@@ -1497,8 +1801,22 @@ function showPopupCard(heading, detail, warn = false, final = false) {
     close.addEventListener("click", dismiss);
     popup.append(icon, text, close);
     stack.append(popup);
-    while (stack.children.length > 6) stack.firstElementChild.remove();
-    setTimeout(dismiss, final ? 12000 : 7000);
+    // Trim old pop-ups, but never a final (centralized / summary) one.
+    let extra = stack.children.length - 6;
+    for (const old of [...stack.children]) {
+        if (extra <= 0) break;
+        if (old !== popup && !old.classList.contains("api-popup-final")) { old.remove(); extra -= 1; }
+    }
+    // The final pop-up of a download or update stays until you close it with ×.
+    if (!final) setTimeout(dismiss, duration || 7000);
+}
+
+
+// One pop-up per error or warning the job reports, as it happens (errors stay 15 s).
+function showJobAlert(alert) {
+    const level = String(alert.level || "error");
+    showPopupCard(alert.title || "Error", alert.message || "", level !== "info", false,
+        level === "error" ? 15000 : 10000);
 }
 
 function setupUploadMode(page, container) {
@@ -1676,12 +1994,22 @@ function clearProviderAccountResults(panel) {
     resultsTarget.querySelector("[data-provider-account-results]")?.remove();
 }
 
+// Live summary for a provider job (MROBO, RealROBO and single API runs), in the
+// same style as the APIs bulk summary: counts, progress bar and a status pill per ID.
+function providerAccountState(account) {
+    const status = String(account.status || "").toUpperCase();
+    if (account.error || /FAIL|ERROR|NOT|MISSING|UNSUPPORTED|INVALID/.test(status)) return "failed";
+    if (["SUCCESS", "CLICKED", "SAVED", "COMPLETED", "DONE", "UPDATED", "DOWNLOADED"].includes(status)) return "saved";
+    return status ? "running" : "waiting";
+}
+
 function renderProviderAccountResults(
     panel,
     accounts,
     jobId = null,
     title = "Account results",
-    columns = providerDownloadResultColumns
+    columns = providerDownloadResultColumns,
+    jobState = "running"
 ) {
     const resultsTarget = getProviderAccountResultsTarget(panel);
     const isWideResultsTarget = resultsTarget !== panel;
@@ -1701,7 +2029,7 @@ function renderProviderAccountResults(
     let container = resultsTarget.querySelector("[data-provider-account-results]");
     if (!container) {
         container = document.createElement("section");
-        container.className = "provider-account-results";
+        container.className = "provider-account-results provider-live-summary";
         if (isWideResultsTarget) container.classList.add("provider-account-results-wide");
         container.dataset.providerAccountResults = "";
         container.setAttribute("aria-live", "polite");
@@ -1711,19 +2039,26 @@ function renderProviderAccountResults(
     container.hidden = false;
     container.replaceChildren();
     const savedAccounts = [...accountResults.values()];
+    const running = jobState === "running";
+    const states = savedAccounts.map(providerAccountState);
+    const good = states.filter(state => state === "saved").length;
+    const bad = states.filter(state => state === "failed").length;
+    container.dataset.running = String(running);
 
     const heading = document.createElement("div");
-    heading.className = "provider-account-results-heading";
+    heading.className = "apis-summary-head";
     const headingTitle = document.createElement("h3");
     headingTitle.textContent = title;
+    const chip = document.createElement("span");
+    chip.className = "provider-summary-chip";
+    chip.dataset.state = running ? "running" : (bad ? "failed" : "saved");
+    chip.textContent = running ? "Live summary" : "Finished";
+    headingTitle.append(" ", chip);
     const actions = document.createElement("div");
-    actions.className = "provider-account-results-actions";
-    const count = document.createElement("span");
-    count.textContent = savedAccounts.length
-        ? savedAccounts.length + (savedAccounts.length === 1 ? " result" : " results")
-        : "Waiting for account results…";
-    actions.append(count);
-    if (savedAccounts.length) {
+    actions.className = "apis-summary-stats";
+    actions.innerHTML = `<span><b>${good}</b> done</span><span><b>${bad}</b> failed</span>`
+        + `<span><b>${savedAccounts.length}</b> ID${savedAccounts.length === 1 ? "" : "s"} reported</span>`;
+    if (savedAccounts.length && !running) {
         const clearButton = document.createElement("button");
         clearButton.type = "button";
         clearButton.className = "secondary-button provider-account-results-clear";
@@ -1734,45 +2069,70 @@ function renderProviderAccountResults(
         actions.append(clearButton);
     }
     heading.append(headingTitle, actions);
-    container.append(heading);
 
+    // The total number of IDs is not known up front, so the bar moves while running
+    // and fills when the job ends (amber when an ID failed).
+    const bar = document.createElement("div");
+    bar.className = "apis-progress provider-progress-bar";
+    bar.dataset.state = running ? "running" : (bad ? "failed" : "saved");
+    const fill = document.createElement("span");
+    if (!running) fill.style.width = "100%";
+    bar.append(fill);
+    container.append(heading, bar);
+
+    if (!savedAccounts.length) {
+        const waiting = document.createElement("p");
+        waiting.className = "provider-account-results-empty";
+        waiting.textContent = running
+            ? "Starting… each ID appears here as soon as it finishes."
+            : "No ID results were reported.";
+        container.append(waiting);
+        return;
+    }
+
+    const statusText = { waiting: "Waiting", running: "Working", saved: "Done", failed: "Failed" };
     const tableWrap = document.createElement("div");
     tableWrap.className = "provider-account-results-table-wrap";
     const table = document.createElement("table");
-    table.className = "provider-account-results-table";
-    table.dataset.columnCount = String(columns.length);
+    table.className = "apis-summary-table provider-summary-table";
+    table.dataset.columnCount = String(columns.length + 1);
     const header = document.createElement("thead");
     const headerRow = document.createElement("tr");
-    for (const column of columns) {
+    ["#", ...columns.map(column => column.label)].forEach(label => {
         const cell = document.createElement("th");
         cell.scope = "col";
-        cell.textContent = column.label;
+        cell.textContent = label === "Username" ? "ID" : label;
         headerRow.append(cell);
-    }
+    });
     header.append(headerRow);
     const body = document.createElement("tbody");
-    for (const account of savedAccounts) {
+    savedAccounts.forEach((account, index) => {
         const row = document.createElement("tr");
+        row.dataset.state = states[index];
+        const number = document.createElement("td");
+        number.textContent = String(index + 1);
+        row.append(number);
         for (const column of columns) {
             const cell = document.createElement("td");
             const value = account[column.field];
-            cell.textContent = value === undefined || value === null || value === ""
-                ? "—"
-                : String(value);
+            if (column.field === "status") {
+                const pill = document.createElement("span");
+                pill.className = "apis-pill";
+                pill.dataset.state = states[index];
+                pill.textContent = statusText[states[index]];
+                cell.append(pill);
+            } else if (column.field === "rows" && value !== undefined && value !== null && value !== "") {
+                cell.textContent = Number(value).toLocaleString("en-IN");
+            } else {
+                cell.textContent = value === undefined || value === null || value === "" ? "–" : String(value);
+            }
             row.append(cell);
         }
         body.append(row);
-    }
+    });
     table.append(header, body);
-    if (savedAccounts.length) {
-        tableWrap.append(table);
-        container.append(tableWrap);
-    } else {
-        const waiting = document.createElement("p");
-        waiting.className = "provider-account-results-empty";
-        waiting.textContent = "Account summaries will appear here as each account finishes.";
-        container.append(waiting);
-    }
+    tableWrap.append(table);
+    container.append(tableWrap);
 }
 
 async function saveProviderPurchaseSummary(label, accounts) {
@@ -1827,6 +2187,7 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
     if (!started.job_id) throw new Error("The server did not return a download job ID.");
 
     const jobUrl = "/api/providers/downloads/jobs/" + encodeURIComponent(started.job_id);
+    let alertsShown = 0;
     while (true) {
         await new Promise(resolve => setTimeout(resolve, 900));
         const response = await fetch(jobUrl, { cache: "no-store" });
@@ -1838,15 +2199,25 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
             panel,
             Array.isArray(job.accounts) ? job.accounts : [],
             started.job_id,
-            resultTitle
+            resultTitle,
+            providerDownloadResultColumns,
+            job.status
         );
         // Live rows for the APIs page bulk summary table.
         panel.dispatchEvent(new CustomEvent("api-live", { detail: Array.isArray(job.accounts) ? job.accounts : [] }));
         // Provider pages show only the results table while running (no progress line).
         status.textContent = panel.closest(".provider-page") ? "" : resultTitle + " in progress. "
             + (job.completed_accounts || 0) + " account result(s) received.";
+        const alerts = Array.isArray(job.alerts) ? job.alerts : [];
+        alerts.slice(alertsShown).forEach(showJobAlert);
+        alertsShown = Math.max(alertsShown, alerts.length);
         if (job.status === "failed") {
-            throw new Error(job.detail || "The provider download failed.");
+            const detail = job.detail || "The provider download failed.";
+            // A failure the script did not report itself still gets its own pop-up.
+            if (!alerts.some(alert => alert.level === "error")) {
+                showJobAlert({ level: "error", title: providerName + " · failed", message: detail });
+            }
+            throw new Error(detail);
         }
         if (job.status === "completed") break;
         if (job.status !== "running") {
@@ -1963,7 +2334,8 @@ async function runProviderPurchaseUpdate(button, panel, status) {
                 Array.isArray(job.accounts) ? job.accounts : [],
                 jobId,
                 resultTitle,
-                providerUpdateResultColumns
+                providerUpdateResultColumns,
+                job.status
             );
             watch.update(Array.isArray(job.accounts) ? job.accounts : []);
             if (job.status === "running") {
@@ -3207,28 +3579,15 @@ function setupApisBatch() {
         + (button.dataset.transactionsAccount ? ":" + button.dataset.transactionsAccount : "");
     const apiName = button => button.closest(".panel")?.querySelector("h2")?.textContent || apiKey(button);
     const apiReport = button => button.closest(".panel")?.querySelector("p")?.textContent || "";
-    const operators = [
-        { id: "airtel", label: "Airtel", color: "#e11d48", test: name => /\bAirtels?\b/i.test(name) },
-        { id: "vi", label: "Vi", color: "#7c3aed", test: name => /\bVI\b/.test(name) },
-        { id: "jio", label: "Jio", color: "#2563eb", test: name => /\bJio\b/i.test(name) },
-        { id: "bsnl", label: "BSNL", color: "#0891b2", test: name => /\bBSNL\b/i.test(name) },
-        { id: "utility", label: "Utility", color: "#0d9488", test: name => /^Utility\b/i.test(name) },
-        { id: "all", label: "Multi-operator", color: "#d97706", test: () => true },
-    ];
-    const operatorOf = name => operators.find(op => op.test(name));
     const check = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2 5 8.6l4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-    // One tile per API ID, A to Z.
-    const opRank = { airtel: 0, vi: 1, jio: 2, bsnl: 3, all: 4, utility: 5 };
-    const tiles = [...buttons].sort((a, b) =>
-        (opRank[operatorOf(apiName(a)).id] - opRank[operatorOf(apiName(b)).id])
-        || apiName(a).localeCompare(apiName(b))).map(button => {
-        const op = operatorOf(apiName(button));
+    // One tile per API ID, A to Z (not grouped by operator).
+    const tiles = [...buttons].sort((a, b) => apiName(a).localeCompare(apiName(b))).map(button => {
+        const isActive = button.closest(".panel")?.dataset.inactive !== "true";
         const tile = document.createElement("label");
         tile.className = "apis-tile";
-        tile.dataset.op = op.id;
+        tile.dataset.state = isActive ? "active" : "inactive";
         tile.dataset.search = apiName(button).toLowerCase();
-        tile.style.setProperty("--op-color", op.color);
         const box = document.createElement("input");
         box.type = "checkbox";
         box.value = apiKey(button);
@@ -3238,19 +3597,25 @@ function setupApisBatch() {
         top.className = "apis-tile-top";
         const badge = document.createElement("span");
         badge.className = "apis-op";
-        badge.textContent = op.label;
+        badge.textContent = apiGroupName(button.dataset.transactionsProvider);
         const mark = document.createElement("span");
         mark.className = "apis-check";
         mark.innerHTML = check;
-        top.append(badge, mark);
+        top.append(mark);  // no API name badge on the tile
         const name = document.createElement("span");
         name.className = "apis-tile-name";
         name.textContent = apiName(button);
         const sub = document.createElement("span");
         sub.className = "apis-tile-sub";
         sub.textContent = apiReport(button);
-        tile.append(box, top, name, sub);
+        tile.append(box, top, name);  // no report line on the tile
         list.append(tile);
+        apisTiles.set(apiKey(button), tile);
+        if (button.closest(".panel")?.dataset.inactive === "true") {
+            tile.classList.add("is-inactive");
+            box.checked = false;
+            box.disabled = true;
+        }
         return tile;
     });
     const empty = document.createElement("div");
@@ -3259,45 +3624,27 @@ function setupApisBatch() {
     empty.hidden = true;
     list.append(empty);
 
-    // Operator filter pills (with how many are ticked in each).
-    let activeFilter = "any";
-    const pillFor = (id, label, color) => {
-        const pill = document.createElement("button");
-        pill.type = "button";
-        pill.className = "apis-filter";
-        pill.dataset.filter = id;
-        pill.setAttribute("role", "tab");
-        if (color) pill.style.setProperty("--op-color", color);
-        pill.innerHTML = (color ? '<span class="apis-dot"></span>' : "") + `<span></span><span class="apis-filter-count"></span>`;
-        pill.children[color ? 1 : 0].textContent = label;
-        pill.addEventListener("click", () => { activeFilter = id; applyView(); });
-        filters.append(pill);
-    };
-    pillFor("any", "All");
-    ["airtel", "vi", "jio", "bsnl", "all", "utility"].map(id => operators.find(op => op.id === id))
-        .filter(op => tiles.some(tile => tile.dataset.op === op.id))
-        .forEach(op => pillFor(op.id, op.label, op.color));
-
+    // All / Active / Inactive pills (shared with the Single view).
     const boxes = () => tiles.map(tile => tile.querySelector("input"));
     const visibleTiles = () => tiles.filter(tile => !tile.hidden);
     const applyView = () => {
         const term = (search?.value || "").trim().toLowerCase();
+        // Active IDs first, then Non-Active, each A to Z.
+        [...tiles].sort((a, b) => (a.dataset.state === "inactive") - (b.dataset.state === "inactive")
+            || a.dataset.search.localeCompare(b.dataset.search)).forEach(tile => list.insertBefore(tile, empty));
+        // All / Active / Non-Active. Non-Active tiles can't be ticked; switch them on the Single page.
         tiles.forEach(tile => {
-            tile.hidden = (activeFilter !== "any" && tile.dataset.op !== activeFilter)
+            tile.hidden = (apisStateFilter !== "all" && tile.dataset.state !== apisStateFilter)
                 || (term && !tile.dataset.search.includes(term));
         });
         empty.hidden = visibleTiles().length > 0;
-        filters.querySelectorAll(".apis-filter").forEach(pill =>
-            pill.setAttribute("aria-selected", String(pill.dataset.filter === activeFilter)));
         refresh();
     };
+    apisBulkApplyView = applyView;
     const refresh = () => {
         const ticked = boxes().filter(b => b.checked);
-        filters.querySelectorAll(".apis-filter").forEach(pill => {
-            const inGroup = tiles.filter(tile => pill.dataset.filter === "any" || tile.dataset.op === pill.dataset.filter);
-            const on = inGroup.filter(tile => tile.querySelector("input").checked).length;
-            pill.querySelector(".apis-filter-count").textContent = on ? `${on}/${inGroup.length}` : String(inGroup.length);
-        });
+        const inactiveCount = tiles.filter(tile => tile.dataset.state === "inactive").length;
+        stateFilterPills(filters, { all: tiles.length, active: tiles.length - inactiveCount, inactive: inactiveCount });
         if (counter) counter.textContent = ticked.length
             ? `${ticked.length} API${ticked.length === 1 ? "" : "s"} selected`
             : "No APIs selected";
@@ -3314,7 +3661,10 @@ function setupApisBatch() {
     search?.addEventListener("input", applyView);
     dateInput?.addEventListener("change", refresh);
     document.getElementById("apisSelectAll")?.addEventListener("click", () => {
-        visibleTiles().forEach(tile => tile.querySelector("input").checked = true);
+        visibleTiles().forEach(tile => {
+            const box = tile.querySelector("input");
+            if (!box.disabled) box.checked = true;  // Inactive IDs stay unticked
+        });
         refresh();
     });
     document.getElementById("apisSelectNone")?.addEventListener("click", () => {
@@ -3441,21 +3791,21 @@ function setupApisBatch() {
             }
         } finally {
             providerWorkspaceBusy = false;
-            list.querySelectorAll("input").forEach(b => b.disabled = false);
+            list.querySelectorAll("input").forEach(b => b.disabled = b.closest(".apis-tile")?.classList.contains("is-inactive"));
             refresh();
         }
-        // One copy of the day's workbook at the end (it holds every API's sheet).
-        if (workbook) downloadReport({ name: workbook.name, blob: workbook });
+        // Bulk saves into the day's workbook (API_Reports) only: no separate download.
         renderSummary(rows, true);
         const savedCount = rows.filter(r => r.state === "saved").length;
         status.textContent = `Finished: ${savedCount} of ${rows.length} saved.`;
-        showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved in the day's workbook`,
+        showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved as sheets in ${workbook ? workbook.name : "the day's workbook"} (API_Reports)`,
             savedCount < rows.length, true);
     });
 
 }
 async function onProviderOperationClick(button) {
     if (workspaceRole() !== 'employee' || providerWorkspaceBusy) return;
+    if (button.closest('.panel')?.dataset.inactive === 'true') return;  // Inactive IDs are not downloaded
     const panel = button.closest('.provider-update-actions, .panel');
     const status = panel.querySelector('[role="status"]');
     const operation = button.dataset.providerOperation;

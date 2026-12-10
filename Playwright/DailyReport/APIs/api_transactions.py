@@ -21,6 +21,7 @@ import csv
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 from datetime import date, datetime, timedelta
@@ -39,10 +40,27 @@ from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name, safe_file_name  # ID-name and Centralized file names
 LOADED_ACCOUNTS = []  # filled by load_accounts(); maps Account_NN to the ID name for folders
 try:
+    from provider_progress import key_error, report_alert
+except ImportError:  # pragma: no cover - allows importing from tests
+    def report_alert(title, message, level="error"):
+        return None
+
+    def key_error(error):
+        return str(error or "").strip().splitlines()[0][:160] if str(error or "").strip() else "Unknown error."
+
+# Portal text can hold characters (e.g. zero-width spaces) that the Windows
+# console cannot print; never let print() crash a download.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+try:
     from provider_progress import save_provider_progress
 except ImportError:  # pragma: no cover - allows importing from tests
     def save_provider_progress(results):
         return None
+import gmail_otp  # Recharge Exchange: read the login OTP from Gmail (read-only)
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -487,8 +505,8 @@ def load_accounts(environ=None):
             continue
         if f"{ENV_PREFIX}_{account_id}" in archived:
             if only:
-                raise RuntimeError(f"{LABEL} Account_{only} is in the Archive. Restore it in Settings > Provider Credentials first.")
-            print(f"Skipped {LABEL} Account_{account_id}: it is in the Archive.")
+                raise RuntimeError(f"{LABEL} Account_{only} is Inactive or in the Archive. Make it Active on the APIs page (or restore it in Settings) first.")
+            print(f"Skipped {LABEL} Account_{account_id}: it is Inactive or in the Archive.")
             continue
         username = (environ.get(f"{ENV_PREFIX}_{account_id}_USERNAME") or "").strip()
         password = (environ.get(f"{ENV_PREFIX}_{account_id}_PASSWORD") or "").strip()
@@ -1560,15 +1578,93 @@ def login_rex(page, account):
         page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
     page.locator("#txtUser").wait_for(state="visible", timeout=30000)
     page.wait_for_timeout(4000)  # let the page read the browser location first
+    _close_rex_ads(page)
     page.locator("#txtUser").fill(account["username"])
     page.locator("#txtPassword").fill(account["password"])
-    page.locator("#btnLogin").click()
+    # Note what is already in Gmail BEFORE the login click, so only a new OTP email is used.
+    watcher = None
+    if gmail_otp.enabled():
+        watcher = gmail_otp.GmailOtpWatcher(page.context)
+        if not watcher.start(opener_page=page):
+            print(f"Could not read Gmail for the {LABEL} OTP ({watcher.problem}); you can type it by hand.")
+            report_alert(f"{account.get('api_name') or account['name']} · Gmail",
+                         f"Could not read the OTP from Gmail ({watcher.problem}). Type the OTP in the Chrome window.", "warning")
+            watcher = None
+    try:
+        page.locator("#btnLogin").click()
+        _rex_wait_for_sign_in(page, account, watcher)
+    finally:
+        if watcher is not None:
+            watcher.close()
+    print(f"Signed in to {LABEL}:", page.url)
+    page.wait_for_timeout(2000)
+    dismiss_popups(page)
+
+
+def _close_rex_ads(page):
+    """Close the advert pop-up on the login page (its Close button only)."""
+    closed = dismiss_popups(page) or 0
+    try:
+        buttons = page.locator(".modal.show button, .modal[style*='display: block'] button").filter(
+            has_text=re.compile(r"^\s*(close|×|x)\s*$", re.I))
+        for index in range(buttons.count()):
+            if buttons.nth(index).is_visible():
+                buttons.nth(index).click(timeout=3000)
+                closed += 1
+                page.wait_for_timeout(400)
+    except Exception:
+        pass
+    if closed:
+        print(f"Closed {closed} {LABEL} advert pop-up(s).")
+
+
+def short_reason(error):
+    """The key reason for an error, for a pop-up (full text stays in the log)."""
+    return key_error(error)
+
+
+def _rex_enter_otp(page, code):
+    """Type the OTP from Gmail into the portal and press its Verify button."""
+    page.locator("#txtOTP").fill(code)
+    form = page.locator("#txtOTP").locator("xpath=ancestor::form[1]")
+    buttons = form.locator("button:visible, input[type=submit]:visible, input[type=button]:visible")
+    for index in range(buttons.count()):
+        button = buttons.nth(index)
+        label = (button.inner_text() or button.get_attribute("value") or "").strip()
+        if re.search(r"verify|submit|confirm|login|continue", label, re.I):
+            button.click()
+            return
+    page.locator("#txtOTP").press("Enter")
+
+
+def _rex_wait_for_sign_in(page, account, watcher):
     deadline = time.time() + 45
     told = False
+    tried_gmail = False
     while True:
         if "/user/" in page.url.lower():
             break
         if page.locator("#txtOTP:visible").count():
+            if watcher is not None and not tried_gmail:
+                tried_gmail = True
+                print(f"{LABEL} sent a login OTP for {account['name']}; reading it from Gmail (up to 90 seconds)…")
+                code = watcher.wait_for_code(90)
+                if code:
+                    _rex_enter_otp(page, code)
+                    for _ in range(25):  # up to 25 s for the portal to accept it
+                        page.wait_for_timeout(1000)
+                        if "/user/" in page.url.lower():
+                            break
+                    if "/user/" in page.url.lower():
+                        print(f"OTP from Gmail accepted for {account['name']}.")
+                        break
+                    print(f"The OTP from Gmail was not accepted for {account['name']}; type it by hand.")
+                    report_alert(f"{account.get('api_name') or account['name']} · OTP",
+                                 "The OTP from Gmail was not accepted. Type it in the Chrome window.", "warning")
+                else:
+                    print(f"No OTP found in Gmail for {account['name']} ({watcher.problem}); type it by hand.")
+                    report_alert(f"{account.get('api_name') or account['name']} · OTP",
+                                 f"No OTP found in Gmail ({watcher.problem}). Type it in the Chrome window.", "warning")
             if not told:
                 show_window(page)  # the OTP must be typed by you, so bring Chrome up
                 print(f"{LABEL} sent a login OTP for {account['name']} to that ID's email. Type it in the Chrome window and "
@@ -1586,9 +1682,6 @@ def login_rex(page, account):
             raise RuntimeError(f"{LABEL} says 'invalid ip and location'. Make sure Chrome may use this "
                                "PC's location for rechargeexchange.com (lock icon > Location > Allow).")
         page.wait_for_timeout(1000)
-    print(f"Signed in to {LABEL}:", page.url)
-    page.wait_for_timeout(2000)
-    dismiss_popups(page)
 
 
 def chrome_extension_names(page):
@@ -3374,6 +3467,7 @@ def process_account(browser, account, date_from, date_to):
                 "file_path": str(raw_file), "id_name": account["username"], "api_name": account.get("api_name", ""), "error": "", "details": "",
                 "extra_file": extra_file}
     except Exception as error:
+        report_alert(f"{account.get('api_name') or name} · not downloaded", short_reason(error))
         print(f"\nFAILED: {name}\nReason: {error}")
         if network_problems:
             print("Site requests that failed:", "; ".join(network_problems[-5:]))

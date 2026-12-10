@@ -21,6 +21,7 @@ from dotenv import dotenv_values, load_dotenv
 load_dotenv(BASE / ".env")
 sys.path.append(str(BASE / "Playwright" / "DailyReport"))
 from report_paths import REPORTS_ROOT  # dynamic save folder: this PC's Desktop, or RUPEEBIZ_REPORTS_DIR
+from provider_progress import key_error  # short, plain-English reason for a pop-up
 from report_paths import centralized_name  # Centralized <Report> <dd-mm-yyyy>.xlsx
 
 # Every bot started by the hub saves under the same folder.
@@ -40,7 +41,9 @@ from provider_credentials import (
     api_row_state,
     delete_provider_account,
     read_provider_credentials,
+    reveal_provider_password,
     set_api_account_archived,
+    set_api_slot_active,
     save_provider_credentials,
 )
 from report_database import (
@@ -92,6 +95,9 @@ DEFAULT_PLAYWRIGHT_PYTHON = Path(sys.executable)
 # Password for the APIs page (RUPEEBIZ_APIS_PASSWORD in .env). Kept out of the
 # bots' environment, never written in the code.
 APIS_PAGE_PASSWORD = os.environ.pop("RUPEEBIZ_APIS_PASSWORD", "")
+# The APIs page opens without a password. Set RUPEEBIZ_APIS_LOCK=on in .env to
+# ask for RUPEEBIZ_APIS_PASSWORD again.
+APIS_PAGE_LOCKED = os.environ.pop("RUPEEBIZ_APIS_LOCK", "").strip().lower() in {"1", "on", "true", "yes"}
 PLAYWRIGHT_PYTHON = Path(
     os.environ.get("RUPEEBIZ_PLAYWRIGHT_PYTHON", str(DEFAULT_PLAYWRIGHT_PYTHON))
 )
@@ -386,6 +392,8 @@ def require_provider_credentials_access(password: str | None) -> None:
 
 
 def require_apis_access(password: str | None) -> None:
+    if not APIS_PAGE_LOCKED:
+        return
     if not APIS_PAGE_PASSWORD:
         raise HTTPException(503, "The APIs page password is not set. Add RUPEEBIZ_APIS_PASSWORD to .env.")
     if not password or not hmac.compare_digest(password.encode("utf-8"), APIS_PAGE_PASSWORD.encode("utf-8")):
@@ -410,20 +418,54 @@ def list_added_api_ids(
     except OSError:
         values = {}
     slots = api_portal_slots(values)
-    added, hidden = [], []
+    added, hidden, inactive = [], [], []
     for row, (name, slot) in sorted(slots.items()):
         prefix, number = slot.rsplit("_", 1)
         provider = _api_download_key(prefix)
         if provider not in PROVIDER_TRANSACTION_JOBS:
             continue
-        if api_row_state(values, row) != "active":
+        state = api_row_state(values, row)
+        if state == "inactive":
+            inactive.append({"provider": provider, "account": number})
+        elif state != "active":
             # Archived or deleted: no button on the APIs page.
             if row in _API_PORTAL_SLOTS:
                 hidden.append({"provider": provider, "account": number})
             continue
         if row not in _API_PORTAL_SLOTS:
             added.append({"name": name, "provider": provider, "account": number})
-    return JSONResponse({"added": added, "hidden": hidden}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"added": added, "hidden": hidden, "inactive": inactive},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/providers/apis/ids/{provider}/{account}/{action}")
+def set_api_id_active(
+    provider: str,
+    account: str,
+    action: str,
+    password: str | None = Header(default=None, alias="X-Apis-Password"),
+):
+    """APIs page switch: only Active IDs are downloaded."""
+    require_apis_access(password)
+    if action not in ("activate", "deactivate") or not re.fullmatch(r"\d{2}", account):
+        raise HTTPException(404, "Unknown action.")
+    prefix = next((key.rsplit("_", 1)[0] for _, key in api_portal_slots().values()
+                   if _api_download_key(key.rsplit("_", 1)[0]) == provider), "")
+    if not prefix:
+        raise HTTPException(404, "Unknown API.")
+    try:
+        name = set_api_slot_active(PROVIDER_ENV_FILE, f"{prefix}_{account}", action == "activate")
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except FileNotFoundError:
+        raise HTTPException(
+            503, "Provider credentials are unavailable. Check the provider .env file."
+        ) from None
+    except OSError:
+        logger.exception("Could not change an API ID's Active setting.")
+        raise HTTPException(500, "Could not update the provider .env file.") from None
+    detail = f"{name} is Active." if action == "activate" else f"{name} is Inactive and will not be downloaded."
+    return JSONResponse({"detail": detail}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/settings/provider-credentials/apis/accounts")
@@ -478,6 +520,27 @@ def archive_or_restore_api_id(
     detail = (f"{name} moved to the Archive. It is not downloaded until you restore it."
               if action == "archive" else f"{name} restored. It downloads with the next run.")
     return JSONResponse({"detail": detail}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/settings/provider-credentials/{provider}/{account_id}/password")
+def show_provider_password(
+    provider: str,
+    account_id: str,
+    password: str | None = Header(
+        default=None, alias="X-Provider-Credentials-Password"
+    ),
+):
+    """The eye button: one saved password, only after the page password."""
+    require_provider_credentials_access(password)
+    try:
+        saved = reveal_provider_password(PROVIDER_ENV_FILE, provider, account_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except FileNotFoundError:
+        raise HTTPException(
+            503, "Provider credentials are unavailable. Check the provider .env file."
+        ) from None
+    return JSONResponse({"password": saved}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/settings/provider-credentials/unlock")
@@ -739,6 +802,8 @@ def fetch_provider_statistics(provider: str, business_date: date = Form(...)):
             )
         started_ns = time.time_ns()
         script_env = os.environ.copy()
+        script_env["PYTHONIOENCODING"] = "utf-8"  # portal text (e.g. zero-width spaces) must not crash print()
+        script_env["PYTHONUTF8"] = "1"
         script_env["RUPEEBIZ_REPORT_DATE"] = business_date.isoformat()
         try:
             result = subprocess.run(
@@ -813,6 +878,8 @@ def export_provider_data(provider: str, business_date: date = Form(...)):
             )
         started_ns = time.time_ns()
         script_env = os.environ.copy()
+        script_env["PYTHONIOENCODING"] = "utf-8"  # portal text (e.g. zero-width spaces) must not crash print()
+        script_env["PYTHONUTF8"] = "1"
         script_env["RUPEEBIZ_REPORT_DATE"] = business_date.isoformat()
         try:
             result = subprocess.run(
@@ -889,6 +956,8 @@ def export_purchase_report(provider: str, date_from: date = Form(...), date_to: 
     try:
         started_ns = time.time_ns()
         script_env = os.environ.copy()
+        script_env["PYTHONIOENCODING"] = "utf-8"  # portal text (e.g. zero-width spaces) must not crash print()
+        script_env["PYTHONUTF8"] = "1"
         script_env["RUPEEBIZ_REPORT_DATE_FROM"] = date_from.isoformat()
         script_env["RUPEEBIZ_REPORT_DATE_TO"] = date_to.isoformat()
         try:
@@ -967,11 +1036,48 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
     return max(new_reports, key=lambda path: path.stat().st_mtime_ns) if new_reports else None
 
 
+def _alert_file(progress_file):
+    return progress_file.with_suffix(".alerts")
+
+
+def _read_alerts(progress_file):
+    """Alerts a run reported so far, each shown as its own pop-up in the hub."""
+    try:
+        lines = _alert_file(progress_file).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    alerts = []
+    for line in lines:
+        level, _, rest = line.partition("\t")
+        title, _, message = rest.partition("\t")
+        if title or message:
+            alerts.append({"level": level or "error", "title": title, "message": message})
+    return alerts
+
+
+def _short_failure(label, operation, result, progress_file):
+    """One short line for a failed run: the key reason only, not the console output."""
+    errors = [alert for alert in _read_alerts(progress_file) if alert["level"] == "error"]
+    if errors:
+        first = errors[0]
+        more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
+        return f"{first['title']}: {first['message']}{more}"
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    reasons = re.findall(r"^Reason: (.+)$", output, re.M)
+    if reasons:
+        more = f" (+{len(reasons) - 1} more)" if len(reasons) > 1 else ""
+        return f"{label}: {key_error(reasons[0])}{more}"
+    return f"{label}: {key_error(output)}"
+
+
 def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file, account=""):
     timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60}[operation]
     started_ns = time.time_ns()
     script_env = os.environ.copy()
+    script_env["PYTHONIOENCODING"] = "utf-8"  # portal text (e.g. zero-width spaces) must not crash print()
+    script_env["PYTHONUTF8"] = "1"
     script_env["RUPEEBIZ_PROGRESS_FILE"] = str(progress_file)
+    script_env["RUPEEBIZ_ALERT_FILE"] = str(_alert_file(progress_file))
     script_env.pop("RUPEEBIZ_API_ACCOUNT", None)
     if account:
         script_env["RUPEEBIZ_API_ACCOUNT"] = account  # download only this ID
@@ -994,13 +1100,13 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
             timeout=timeout,
             check=False,
         )
+        log_file = progress_file.with_suffix(".log")
+        try:
+            log_file.write_text((result.stdout or "") + "\n" + (result.stderr or ""), encoding="utf-8")
+        except OSError:
+            pass
         if result.returncode != 0:
-            detail = (
-                result.stderr
-                or result.stdout
-                or "The provider script exited with an error."
-            ).strip()[-1800:]
-            raise RuntimeError(f"{job['label']} {operation} failed. {detail}")
+            raise RuntimeError(_short_failure(job["label"], operation, result, progress_file))
 
         report = _find_provider_download_report(
             job,
@@ -1153,6 +1259,7 @@ def provider_download_status(job_id: str):
         "detail": job_status["detail"],
         "accounts": accounts,
         "completed_accounts": len(accounts),
+        "alerts": _read_alerts(job_status["progress_file"]),
     }
 
 
@@ -1178,6 +1285,8 @@ def provider_download_file(job_id: str):
 
 def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
     script_env = os.environ.copy()
+    script_env["PYTHONIOENCODING"] = "utf-8"  # portal text (e.g. zero-width spaces) must not crash print()
+    script_env["PYTHONUTF8"] = "1"
     script_env["RUPEEBIZ_PROGRESS_FILE"] = str(progress_file)
     try:
         result = subprocess.run(
