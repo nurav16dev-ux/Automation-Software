@@ -38,6 +38,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name, safe_file_name  # ID-name and Centralized file names
+from provider_folders import api_folder  # Z:\1. Reports\<year>\<MM.Month>\API
 LOADED_ACCOUNTS = []  # filled by load_accounts(); maps Account_NN to the ID name for folders
 try:
     from provider_progress import key_error, report_alert
@@ -377,9 +378,9 @@ def use_portal(key):
     MAX_ACCOUNT_SLOTS = portal.get("max_slots", 1)
     ENV_PREFIX = portal["env_prefix"]
     # Nothing per API on the Desktop: downloads are worked on in Windows' temp
-    # folder and only the day's workbook (API_Reports/API <date>.xlsx) is kept.
+    # folder and only the day's workbook (Z:\1. Reports\<year>\<MM.Month>\API\API <date>.xlsx) is kept.
     # Problem screenshots, when a download fails, go to Automation/.runtime/api-debug,
-    # so API_Reports holds nothing but the day's workbooks.
+    # so the API folder holds nothing but the day's workbooks.
     BASE_FOLDER = RAW_ROOT / key
     DEBUG_FOLDER = Path(__file__).resolve().parents[3] / ".runtime" / "api-debug"
     OUTPUT_PREFIX = portal["output_prefix"]
@@ -885,7 +886,7 @@ def build_combined_workbook(items, requested_from, requested_to, output_folder=N
 
 
 # =========================================================
-# One workbook for the day: API_Reports/API <date>.xlsx, one sheet per API ID
+# One workbook for the day: Z:\1. Reports\<year>\<MM.Month>\API\API <date>.xlsx, one sheet per API ID
 # =========================================================
 # Sheet order and names (Excel allows at most 31 characters in a sheet name).
 API_SHEET_ORDER = [
@@ -901,7 +902,10 @@ API_SHEET_ORDER = [
     "Roam Airtel Rechargepee AXOM_922", "PB Airtel RRR", "Roam All Marval Nixo New", "Utility Marval Nixo New",
     "ROAM All Rechargepay Swamiraj", "Roam All RPAY", "Roam All JRI", "Roam All JRI New", "BH Airtel GlobalPE",
 ]
-API_MASTER_FOLDER = REPORTS_ROOT / "API_Reports"
+# The day's workbook lives on Z:, in the month of the From date:
+#   Z:\1. Reports\<year>\<MM>.<Month>\API\API <date>.xlsx  (see provider_folders.py)
+# Tests set API_MASTER_FOLDER to a temp folder; None means "use the Z: month folder".
+API_MASTER_FOLDER = None
 
 
 def sheet_title(name):
@@ -918,13 +922,16 @@ def _find_sheet(book, title):
 
 
 def api_master_path(date_from, date_to):
-    return API_MASTER_FOLDER / f"API {date_label(date_from, date_to)}.xlsx"
+    """Z:\\1. Reports\\2026\\12.December\\API\\API 07-12-2026.xlsx. Stops with a clear
+    error if Z: is missing or not writable: nothing is saved elsewhere."""
+    folder = Path(API_MASTER_FOLDER) if API_MASTER_FOLDER else api_folder(date_from)
+    return folder / f"API {date_label(date_from, date_to)}.xlsx"
 
 
 def _master_lock(path, wait_seconds=600):
     """Several APIs can finish at once; only one writes the day's workbook at a time."""
     RAW_ROOT.mkdir(parents=True, exist_ok=True)
-    lock = RAW_ROOT / f"{path.name}.lock"  # kept out of API_Reports
+    lock = RAW_ROOT / f"{path.name}.lock"  # kept out of the API folder
     deadline = time.time() + wait_seconds
     while True:
         try:
@@ -1072,8 +1079,8 @@ def add_to_api_master(sheet_name, built_file, date_from, date_to, after=None, on
     to wait for Excel earlier are added in the same save.
     If the workbook is open in Excel, wait up to 3 minutes for it to be closed;
     after that the sheet is kept and added by the next API download for that date."""
-    API_MASTER_FOLDER.mkdir(parents=True, exist_ok=True)
     master_path = api_master_path(date_from, date_to)
+    master_path.parent.mkdir(parents=True, exist_ok=True)
     title = sheet_title(sheet_name)
     deadline = time.time() + (EXCEL_WAIT_SECONDS if wait else 0)
     warned = False
@@ -3664,7 +3671,7 @@ def safe_name(text):
 
 
 def finish(results, date_from, date_to):
-    """Put every downloaded ID into the day's workbook, API_Reports/API <date>.xlsx,
+    """Put every downloaded ID into the day's workbook, Z:\\1. Reports\\<year>\\<MM.Month>\\API\\API <date>.xlsx,
     each on its own sheet named after the API name in Settings. All IDs of this
     run (and any sheets still waiting for Excel) are written in ONE save, so
     opening the workbook halfway through can no longer leave an ID out."""

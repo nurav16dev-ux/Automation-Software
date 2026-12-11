@@ -23,6 +23,7 @@ sys.path.append(str(BASE / "Playwright" / "DailyReport"))
 from report_paths import REPORTS_ROOT  # dynamic save folder: this PC's Desktop, or RUPEEBIZ_REPORTS_DIR
 from provider_progress import key_error  # short, plain-English reason for a pop-up
 from report_paths import centralized_name  # Centralized <Report> <dd-mm-yyyy>.xlsx
+from provider_folders import month_folder  # Z:\1. Reports\<year>\<MM.Month> (API day workbooks)
 
 # Every bot started by the hub saves under the same folder.
 os.environ["RUPEEBIZ_REPORTS_DIR"] = str(REPORTS_ROOT)
@@ -1042,10 +1043,11 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
             job["folder"].glob("*" + Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
         )
     elif operation == "transactions":
-        # Every API goes into the day's workbook: API_Reports/API <date>.xlsx,
-        # one sheet per API ID.
-        candidates = [path for path in (REPORTS_ROOT / "API_Reports").glob("API *.xlsx")
-                      if not path.name.startswith(".")]
+        # Every API goes into the day's workbook on Z:, one sheet per API ID:
+        # Z:\1. Reports\<year>\<MM.Month>\API\API <date>.xlsx (month of the From date).
+        api_folder = month_folder(date_from or business_date or date.today()) / "API"
+        candidates = [path for path in api_folder.glob("API *.xlsx")
+                      if not path.name.startswith(".")] if api_folder.is_dir() else []
     else:
         output_name = Path(centralized_name(job["label"] + " Purchase", date_from, date_to)).stem
         candidates = list(job["folder"].glob("*" + output_name + "*.xlsx"))
