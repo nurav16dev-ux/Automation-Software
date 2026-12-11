@@ -210,7 +210,7 @@ def find_date_controls(page):
         return found["from"], found["to"]
     # Keep account-specific page evidence so a custom calendar control can be
     # matched precisely if this website build doesn't expose editable inputs.
-    diagnostic = OUTPUT_DIR / "Debug" / "Purchase_Date_Controls"
+    diagnostic = Path(__file__).resolve().parents[3] / ".runtime" / "debug" / "RealROBO Purchase" / "Purchase_Date_Controls"
     diagnostic.mkdir(parents=True, exist_ok=True)
     try:
         (diagnostic / "visible_inputs.json").write_text(
@@ -496,12 +496,7 @@ def consolidate(results: list[dict[str, Any]], output_file: Path) -> Path:
         data_sheet.append([username, *(values.get(heading) for heading in headers)])
     style_sheet(data_sheet)
 
-    summary = workbook.create_sheet("Summary")
-    summary.append(["Account", "ID Name", "Status", "Rows", "Downloaded file", "Error"])
-    for item in results:
-        summary.append([item["account"], item["username"], item["status"], item.get("rows", 0),
-                        Path(item["file_path"]).name if item.get("file_path") else "", item.get("error", "")])
-    style_sheet(summary)
+    # One sheet only: each ID's status and errors are shown in the hub and the run log.
 
     output_file.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -598,12 +593,10 @@ def main() -> None:
             standard = OUTPUT_DIR / centralized_name("RealROBO Purchase", DATE_FROM, DATE_TO)  # Centralized RealROBO Purchase 06-12-2026.xlsx
             output = consolidate(results, single_id.output_path(standard))
             output = single_id.finish(output, standard, results)
-    summary_file = save_summary_csv(results)
     successful = sum(item["status"] == "SUCCESS" for item in results)
     print(f"Centralized workbook: {output}")
     print(f"Accounts downloaded: {successful}/{len(results)}")
-    print(f"Summary CSV: {summary_file}")
-    print("Per-account results are included in both the workbook Summary sheet and the CSV.")
+    print("Per-account results and errors are in the hub and this log.")
     for item in results:
         suffix = f" — {item['error']}" if item.get("error") else ""
         print(f"{item['account']} ({item['username']}): {item['status']}, {item.get('rows', 0)} rows{suffix}")

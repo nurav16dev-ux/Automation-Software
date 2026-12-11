@@ -1612,14 +1612,7 @@ def login_rex(page, account):
         pass
     page.wait_for_timeout(4000)
     _close_rex_ads(page)
-    # Type like a person (key by key, then Tab), so the page's own field checks run.
-    for selector, value in (("#txtUser", account["username"]), ("#txtPassword", account["password"])):
-        box = page.locator(selector)
-        box.click()
-        box.fill("")
-        box.press_sequentially(value, delay=80)
-        box.press("Tab")
-        page.wait_for_timeout(700)
+    _rex_fill_login(page, account)
     try:
         page.wait_for_load_state("networkidle", timeout=10000)
     except Exception:
@@ -1658,6 +1651,18 @@ def login_rex(page, account):
     print(f"Signed in to {LABEL}:", page.url)
     page.wait_for_timeout(2000)
     dismiss_popups(page)
+
+
+def _rex_fill_login(page, account):
+    """Type the ID and the hub's password key by key, then Tab, like a person.
+    (Chrome's own saved-password list cannot be picked by the bot: Chrome keeps it out of reach.)"""
+    for selector, value in (("#txtUser", account["username"]), ("#txtPassword", account["password"])):
+        box = page.locator(selector)
+        box.click()
+        box.fill("")
+        box.press_sequentially(value, delay=80)
+        box.press("Tab")
+        page.wait_for_timeout(700)
 
 
 _REX_GEO_PROBE = """(() => {
@@ -1818,8 +1823,8 @@ def _rex_wait_for_sign_in(page, account, watcher):
             raise RuntimeError(f"{LABEL} login did not complete. Page says: " + text[:200])
         if not told and re.search(r"invalid ip|invalid location", body_text(page), re.I):
             save_debug(page, account["name"], "invalid_ip_location")
-            raise RuntimeError(f"{LABEL} says 'invalid ip and location'. Make sure Chrome may use this "
-                               "PC's location for rechargeexchange.com (lock icon > Location > Allow).")
+            raise RuntimeError(f"{LABEL} says 'invalid ip and location'. This portal also shows this when "
+                               "the saved password is wrong: check this ID's password in the hub's credentials.")
         page.wait_for_timeout(1000)
 
 

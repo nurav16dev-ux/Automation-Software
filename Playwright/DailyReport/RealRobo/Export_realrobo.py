@@ -42,11 +42,16 @@ LOCATION_ACCURACY = 50
 MAX_ACCOUNT_SLOTS = 30
 
 BASE_FOLDER = REPORTS_ROOT / "RealRobo_Reports"
-DEBUG_FOLDER = BASE_FOLDER / "Debug"
+# Only the centralized workbook stays in RealRobo_Reports: per-ID downloads and the
+# summary are working files in a temp folder removed after the run.
+import atexit as _atexit, shutil as _shutil, tempfile as _tempfile  # noqa: E401
+WORK_FOLDER = Path(_tempfile.mkdtemp(prefix="realrobo-export-"))
+_atexit.register(_shutil.rmtree, WORK_FOLDER, True)
+DEBUG_FOLDER = Path(__file__).resolve().parents[3] / ".runtime" / "debug" / "RealROBO Export"
 BASE_FOLDER.mkdir(parents=True, exist_ok=True)
 DEBUG_FOLDER.mkdir(parents=True, exist_ok=True)
 
-SUMMARY_FILE = BASE_FOLDER / "realrobo_export_summary.csv"
+SUMMARY_FILE = WORK_FOLDER / "realrobo_export_summary.csv"  # working file only
 
 # Keep the date passed by the portal before loading .env, because the portal's
 # date should take precedence over any date stored in that file.
@@ -135,7 +140,7 @@ def body_text(page):
 
 
 def account_folder(account_name):
-    folder = BASE_FOLDER / id_folder_name(ACCOUNTS, account_name)  # ID name, not Account_01
+    folder = WORK_FOLDER / id_folder_name(ACCOUNTS, account_name)  # temporary: removed after the run
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -759,7 +764,7 @@ def existing_export_results():
     supported = {".csv", ".xlsx", ".xlsm"}
     for account in ACCOUNTS:
         name = account["name"]
-        folder = BASE_FOLDER / id_folder_name(ACCOUNTS, name)
+        folder = WORK_FOLDER / id_folder_name(ACCOUNTS, name)
         candidates = [
             path for path in folder.glob("*")
             if path.is_file()

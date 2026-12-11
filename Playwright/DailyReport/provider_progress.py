@@ -108,7 +108,7 @@ _KEY_ERRORS = (
      r"|authentication failed|user\W*name or password",
      "Login refused: wrong username or password. Check this ID in Provider Credentials."),
     (r"invalid\W*ip|ip\W*(and|&|/)\W*location|location (is )?not allowed",
-     "Login blocked by the portal: invalid IP / location."),
+     "Login blocked by the portal: invalid IP / location. Also check the saved password for this ID."),
     (r"captcha", "The portal asked for a captcha. Log in once by hand in the bot Chrome."),
     (r"(account|user|id)\W+(is\W+)?(blocked|locked|suspended|disabled|deactivated)",
      "This ID is blocked or locked on the portal."),

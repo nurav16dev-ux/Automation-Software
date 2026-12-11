@@ -196,11 +196,7 @@ def centralize(results: list[dict[str, Any]], output: Path) -> Path:
         data.append([username, *(no_comma_number(row.get(heading, "")) for heading in headers)])
     style(data)
 
-    summary = workbook.create_sheet("Summary")
-    summary.append(["Account", "ID Name", "Status", "Rows in selected dates", "Error"])
-    for item in results:
-        summary.append([item["account"], item["username"], item["status"], item["rows"], item["error"]])
-    style(summary)
+    # One sheet only: each ID's status and errors are shown in the hub and the run log.
 
     output.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -253,7 +249,7 @@ def main() -> None:
     print(f"Centralized workbook: {output}")
     print(f"Rows in selected date range: {sum(item['rows'] for item in results)}")
     print(f"Accounts with data: {successes}/{len(results)}")
-    print("Per-account results and errors are on the Summary sheet.")
+    print("Per-account results and errors are in the hub and this log.")
 
 
 if __name__ == "__main__":

@@ -61,13 +61,18 @@ MAX_ACCOUNT_SLOTS = 30
 
 BASE_FOLDER = REPORTS_ROOT / "MRobotics_Reports"
 
-DEBUG_FOLDER = BASE_FOLDER / "Debug"
+# Only the centralized workbook stays in MRobotics_Reports: per-ID downloads and the
+# summary are working files in a temp folder removed after the run.
+import atexit as _atexit, shutil as _shutil, tempfile as _tempfile  # noqa: E401
+WORK_FOLDER = Path(_tempfile.mkdtemp(prefix="mrobo-export-"))
+_atexit.register(_shutil.rmtree, WORK_FOLDER, True)
+DEBUG_FOLDER = Path(__file__).resolve().parents[3] / ".runtime" / "debug" / "MROBO Export"
 
 BASE_FOLDER.mkdir(parents=True, exist_ok=True)
 
 DEBUG_FOLDER.mkdir(parents=True, exist_ok=True)
 
-SUMMARY_FILE = BASE_FOLDER / "mrobotics_export_summary.csv"
+SUMMARY_FILE = WORK_FOLDER / "mrobotics_export_summary.csv"  # working file only
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -197,7 +202,7 @@ def save_debug(page, account_name, filename):
 
 def account_download_folder(account_name):
 
-    folder = BASE_FOLDER / id_folder_name(ACCOUNTS, account_name)  # ID name, not Account_01
+    folder = WORK_FOLDER / id_folder_name(ACCOUNTS, account_name)  # temporary: removed after the run
 
     folder.mkdir(parents=True, exist_ok=True)
 
