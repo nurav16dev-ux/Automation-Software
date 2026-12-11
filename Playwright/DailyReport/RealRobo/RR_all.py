@@ -17,6 +17,8 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from retry_failed import retry_failed_once  # failed IDs run once more after the loop
+import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
 try:
@@ -45,12 +47,18 @@ MAX_ACCOUNT_SLOTS = 30
 REPORT_NAME = "Statistics"
 
 BASE_FOLDER = REPORTS_ROOT / "RealRobo_Reports"
-DEBUG_BASE_FOLDER = REPORTS_ROOT / "RealRobo_Debug"
+# Only the centralized Statistics workbook is kept. Each ID's own download and the run
+# summary are working files in a temporary folder that is removed when the run ends;
+# debug files go to the hub's .runtime folder, not the Desktop.
+import atexit as _atexit, shutil as _shutil, tempfile as _tempfile  # noqa: E401
+WORK_FOLDER = Path(_tempfile.mkdtemp(prefix="realrobo-stat-"))
+_atexit.register(_shutil.rmtree, WORK_FOLDER, True)
+DEBUG_BASE_FOLDER = Path(__file__).resolve().parents[3] / ".runtime" / "debug" / "RealROBO Statistics"
 
 BASE_FOLDER.mkdir(parents=True, exist_ok=True)
 DEBUG_BASE_FOLDER.mkdir(parents=True, exist_ok=True)
 
-SUMMARY_FILE = BASE_FOLDER / "statistics_download_summary.csv"
+SUMMARY_FILE = WORK_FOLDER / "statistics_download_summary.csv"  # working file only
 
 
 # =========================================================
@@ -145,6 +153,7 @@ def load_accounts():
 
 
 ACCOUNTS = load_accounts()
+ACCOUNTS = single_id.pick(ACCOUNTS)  # only the chosen ID when the hub asks for one
 
 print("Total accounts loaded:", len(ACCOUNTS))
 print("PIN configuration: Account 15 separate; all other accounts share the PIN.")
@@ -169,7 +178,7 @@ def get_page_text(page):
 def account_folders(account_name):
 
     download_folder = (
-        BASE_FOLDER / id_folder_name(ACCOUNTS, account_name) / "Statistics"  # ID name, not Account_01
+        WORK_FOLDER / id_folder_name(ACCOUNTS, account_name) / "Statistics"  # temporary: removed after the run
     )
 
     debug_folder = (
@@ -963,6 +972,8 @@ def save_summary(results):
 CONSOLIDATED_FILE = (
     BASE_FOLDER / centralized_name("RealROBO Statistics", TODAY)  # Centralized RealROBO Statistics 06-12-2026.xlsx
 )
+STANDARD_FILE = CONSOLIDATED_FILE
+CONSOLIDATED_FILE = single_id.output_path(STANDARD_FILE)  # single ID: separate file, or merged below
 
 
 def convert_numeric_text_and_verify(workbook_path):
@@ -1363,8 +1374,13 @@ def main():
             save_summary(results)
             save_provider_progress(results)
 
+        # Timeouts / Playwright glitches: run those IDs once more before combining.
+        retry_failed_once(ACCOUNTS, results, lambda account: process_account(browser, account),
+                          ["SUCCESS"], lambda current: (save_summary(current), save_provider_progress(current)))
+
         # Consolidate only after all 15 account attempts are complete.
         consolidated_file = consolidate_reports(results)
+        consolidated_file = single_id.finish(consolidated_file, STANDARD_FILE, results)
 
         print("\n")
         print("=" * 65)

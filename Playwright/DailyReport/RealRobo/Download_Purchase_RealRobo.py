@@ -17,6 +17,8 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from retry_failed import retry_failed_once  # failed IDs run once more after the loop
+import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, safe_file_name  # file names: ID name, Centralized <Report> <date>
 try:
@@ -97,6 +99,7 @@ def load_accounts() -> list[dict[str, str]]:
 
 
 ACCOUNTS = load_accounts()
+ACCOUNTS = single_id.pick(ACCOUNTS)  # only the chosen ID when the hub asks for one
 
 
 def page_text(page) -> str:
@@ -589,8 +592,12 @@ def main() -> None:
                 print(f"ACCOUNT {index}/{len(ACCOUNTS)}: {account['name']}")
                 results.append(process_account(browser, account, temp_dir))
                 save_provider_progress(results)
-            output = OUTPUT_DIR / centralized_name("RealROBO Purchase", DATE_FROM, DATE_TO)  # Centralized RealROBO Purchase 06-12-2026.xlsx
-            output = consolidate(results, output)
+            # Timeouts / Playwright glitches: run those IDs once more before combining.
+            retry_failed_once(ACCOUNTS, results, lambda account: process_account(browser, account, temp_dir),
+                              ["SUCCESS"], save_provider_progress)
+            standard = OUTPUT_DIR / centralized_name("RealROBO Purchase", DATE_FROM, DATE_TO)  # Centralized RealROBO Purchase 06-12-2026.xlsx
+            output = consolidate(results, single_id.output_path(standard))
+            output = single_id.finish(output, standard, results)
     summary_file = save_summary_csv(results)
     successful = sum(item["status"] == "SUCCESS" for item in results)
     print(f"Centralized workbook: {output}")

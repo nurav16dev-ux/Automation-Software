@@ -1709,15 +1709,22 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
 // Collects the per-account rows a provider job reports while it runs. With
 // popupLabel set (MROBO / RealROBO), each account gets its own pop-up as it finishes.
 function watchJobAccounts(panel, popupLabel = "") {
-    const watch = { accounts: [], seen: new Set() };
+    const watch = { accounts: [], seen: new Map() };
     watch.update = accounts => {
         watch.accounts = accounts || [];
         if (!popupLabel) return;
         watch.accounts.forEach(account => {
             const key = String(account.account || "");
-            if (!key || watch.seen.has(key) || !String(account.status || "").trim()) return;
-            watch.seen.add(key);
-            showIdPopup(popupLabel, account);
+            const status = String(account.status || "").trim().toUpperCase();
+            if (!key || !status) return;
+            // A failed ID runs once more after the loop: RETRYING, then its new result.
+            if (status === "RETRYING") { if (watch.seen.has(key)) watch.seen.set(key, "RETRYING"); return; }
+            const before = watch.seen.get(key);
+            const retried = before === "RETRYING"
+                || (/FAIL|ERROR|PARTIAL|TIMEOUT/.test(before || "") && before !== status);
+            if (before !== undefined && !retried) return;
+            watch.seen.set(key, status);
+            showIdPopup(popupLabel, account, retried);
         });
     };
     watch.onLive = event => watch.update(event.detail);
@@ -1727,13 +1734,13 @@ function watchJobAccounts(panel, popupLabel = "") {
 }
 
 
-function showIdPopup(label, account) {
+function showIdPopup(label, account, retried = false) {
     const status = String(account.status || "").toUpperCase();
     const ok = ["SUCCESS", "CLICKED", "SAVED", "COMPLETED"].includes(status) && !account.error;
     const rows = Number(account.rows) || 0;
     // The ID name is the heading; the report and result go underneath.
     showPopupCard(
-        `${account.account} · ${ok ? "Done" : "Failed"}`,
+        `${account.account} · ${ok ? (retried ? "Done on retry" : "Done") : (retried ? "Failed again" : "Failed")}`,
         label + (ok
             ? (rows ? ` · ${rows.toLocaleString("en-IN")} rows` : " · Saved")
             : ` · ${account.error || status.toLowerCase() || "not saved"}`),
@@ -2162,7 +2169,7 @@ async function saveProviderPurchaseSummary(label, accounts) {
 }
 
 async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
-    const providerName = (payload.account && panel.querySelector("h2")?.textContent) || { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
+    const providerName = (payload.account && operation === "transactions" && panel.querySelector("h2")?.textContent) || { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
     const reportName = {
         stat: "Statistics Report",
         purchase: "Purchase Report",
@@ -3818,3 +3825,109 @@ async function onProviderOperationClick(button) {
 document.querySelectorAll('[data-provider-operation]').forEach(button => {
     button.addEventListener('click', () => onProviderOperationClick(button));
 });
+
+
+// ---------------------------------------------------------------------------
+// Single ID download (MROBO / RealROBO): one ID, then either added to that date's
+// centralized workbook (only its rows are replaced) or saved as its own workbook.
+async function loadSingleIds(panel) {
+    const select = panel.querySelector("[data-single-id-select]");
+    const previous = select.value;
+    try {
+        const response = await fetch(`/api/providers/${panel.dataset.singleId}/ids`, { cache: "no-store" });
+        if (response.status === 404) {  // the page is new but the hub server is still the old one
+            select.replaceChildren(new Option("Restart run.bat to load the IDs", ""));
+            return;
+        }
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Could not load the IDs.");
+        select.replaceChildren();
+        if (!data.ids.length) {
+            select.append(new Option("No IDs in Provider Credentials", ""));
+            return;
+        }
+        select.append(new Option("Choose an ID", ""));
+        data.ids.forEach(item => select.append(new Option(`${item.name} (Account ${item.account})`, item.account)));
+        if ([...select.options].some(option => option.value === previous)) select.value = previous;
+    } catch (error) {
+        select.replaceChildren(new Option("Could not load IDs", ""));
+    }
+}
+
+function askSingleIdMode(message) {
+    const dialog = document.getElementById("singleIdModeDialog");
+    dialog.querySelector("[data-single-id-message]").textContent = message;
+    return new Promise(resolve => {
+        dialog.returnValue = "";
+        dialog.addEventListener("close", () => resolve(dialog.returnValue || null), { once: true });
+        dialog.querySelectorAll("[data-single-id-mode]").forEach(button => {
+            button.onclick = () => dialog.close(button.dataset.singleIdMode);
+        });
+        dialog.querySelector("[data-single-id-cancel]").onclick = () => dialog.close("");
+        dialog.onclick = event => { if (event.target === dialog) dialog.close(""); };
+        dialog.showModal();
+    });
+}
+
+async function runSingleIdDownload(panel) {
+    const provider = panel.dataset.singleId;
+    const label = provider === "realrobo" ? "RealROBO" : "MROBO";
+    const status = panel.querySelector('p[role="status"]');
+    const select = panel.querySelector("[data-single-id-select]");
+    const operation = panel.querySelector("[data-single-id-report]").value;
+    const reportName = { stat: "Statistics", purchase: "Purchase", export: "Export" }[operation];
+    const day = panel.querySelector('input[name="business_date"]').value;
+    status.hidden = false;
+    if (!select.value) { status.textContent = "Choose the ID first."; select.focus(); return; }
+    if (!day) { status.textContent = "Choose the Business date first."; return; }
+    if (location.protocol !== "http:" || location.port !== "8770"
+        || !["127.0.0.1", "localhost"].includes(location.hostname)) {
+        status.textContent = "Open the RupeeBiz Hub from its local server on port 8770 first.";
+        return;
+    }
+    const idName = select.selectedOptions[0].textContent.replace(/ \(Account \d+\)$/, "");
+    const mode = await askSingleIdMode(
+        `${label} ${reportName} for ${idName} on ${formatIsoDateForDisplay(day)}.`);
+    if (!mode) return;
+    const button = panel.querySelector("[data-single-id-run]");
+    button.disabled = true;
+    status.textContent = "";
+    const watch = watchJobAccounts(panel, `${label} ${reportName}`);
+    const payload = operation === "purchase"
+        ? { date_from: day, date_to: day, account: select.value, single_mode: mode }
+        : { business_date: day, account: select.value, single_mode: mode };
+    try {
+        const file = await runProviderDownloadJob(provider, operation, payload, panel, status);
+        downloadReport({ name: file.name, blob: file });
+        status.textContent = "";
+        addAudit(`Single ID ${reportName}`, `${label} · ${idName} · ${formatIsoDateForDisplay(day)} · `
+            + (mode === "merge" ? "added to centralized" : "separate"));
+        showCentralizedPopup(`${label} ${reportName} · ${idName}`
+            + (mode === "merge" ? " · added to centralized" : " · separate sheet"), watch.accounts, file.name);
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        watch.stop();
+        button.disabled = false;
+    }
+}
+
+function initSingleIdPanels() {
+    document.querySelectorAll("[data-single-id]").forEach(panel => {
+        loadSingleIds(panel);
+        panel.querySelector("[data-single-id-select]").addEventListener("focus", () => loadSingleIds(panel));
+        panel.querySelector("[data-single-id-run]").addEventListener("click", () => runSingleIdDownload(panel));
+    });
+}
+// The Single ID card stays hidden until its button at the top of the page is pressed.
+document.addEventListener("click", event => {
+    const toggle = event.target.closest("[data-single-id-toggle]");
+    if (!toggle) return;
+    const panel = document.getElementById(toggle.dataset.singleIdToggle);
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    toggle.classList.toggle("is-open", !panel.hidden);
+    if (!panel.hidden) { loadSingleIds(panel); panel.scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+});
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initSingleIdPanels);
+else initSingleIdPanels();

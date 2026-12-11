@@ -31,6 +31,7 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from retry_failed import retry_failed_once  # failed IDs run once more after the loop
 from report_paths import REPORTS_ROOT, centralized_name  # dynamic save folder (this PC's Desktop)
 try:
     from chrome_window import minimize_window, show_window
@@ -1707,6 +1708,11 @@ def main():
             result = process_account(context, account)
             results.append(result)
             save_provider_progress(results)
+            summary_path = save_summary(results)
+        # Timeouts / Playwright glitches: run those IDs once more.
+        retry_failed_once(accounts_to_process, results, lambda account: process_account(context, account),
+                          ["CLICKED"], lambda current: (save_provider_progress(current), save_summary(current)))
+        if results:
             summary_path = save_summary(results)
         successful = sum(item["status"] == "CLICKED" for item in results)
         print("\n" + "=" * 65)

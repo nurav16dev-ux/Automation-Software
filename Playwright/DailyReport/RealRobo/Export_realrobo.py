@@ -15,6 +15,8 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from retry_failed import retry_failed_once  # failed IDs run once more after the loop
+import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
 try:
@@ -112,6 +114,9 @@ def load_accounts():
 
 
 ACCOUNTS = load_accounts()
+ACCOUNTS = single_id.pick(ACCOUNTS)  # only the chosen ID when the hub asks for one
+STANDARD_FILE = CONSOLIDATED_FILE
+CONSOLIDATED_FILE = single_id.output_path(STANDARD_FILE)  # single ID: separate file, or merged below
 print("Total accounts loaded:", len(ACCOUNTS))
 
 
@@ -822,7 +827,12 @@ def main():
             save_summary(results)
             save_provider_progress(results)
 
+        # Timeouts / Playwright glitches: run those IDs once more before combining.
+        retry_failed_once(ACCOUNTS, results, lambda account: process_account(browser, account),
+                          ["SUCCESS"], lambda current: (save_summary(current), save_provider_progress(current)))
+
         output = consolidate(results)
+        output = single_id.finish(output, STANDARD_FILE, results)
         succeeded = sum(row["status"] == "SUCCESS" for row in results)
         print("\nFinished: {}/{} accounts downloaded.".format(succeeded, len(results)))
         print("Summary:", SUMMARY_FILE)

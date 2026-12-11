@@ -400,6 +400,28 @@ def require_apis_access(password: str | None) -> None:
         raise HTTPException(401, "The APIs password is incorrect.")
 
 
+_SINGLE_ID_PREFIX = {"mrobo": "MROBOTICS", "realrobo": "ACCOUNT"}
+
+
+@app.get("/api/providers/{provider}/ids")
+def list_provider_ids(provider: str):
+    """MROBO / RealROBO IDs for the single-ID download: slot and ID name only, never passwords."""
+    prefix = _SINGLE_ID_PREFIX.get(provider)
+    if prefix is None:
+        raise HTTPException(404, "Unknown provider.")
+    try:
+        values = dotenv_values(PROVIDER_ENV_FILE) if PROVIDER_ENV_FILE.is_file() else {}
+    except OSError:
+        values = {}
+    ids = []
+    for number in range(1, 31):
+        slot = f"{number:02d}"
+        username = str(values.get(f"{prefix}_{slot}_USERNAME") or "").strip()
+        if username and str(values.get(f"{prefix}_{slot}_PASSWORD") or "").strip():
+            ids.append({"account": slot, "name": username})
+    return JSONResponse({"ids": ids}, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/providers/apis/unlock")
 def unlock_apis_page(payload: ProviderCredentialUnlockRequest):
     require_apis_access(payload.password)
@@ -1012,12 +1034,12 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
         candidates = [standard_report]
         candidates.extend(
             standard_report.parent.glob(
-                f"{standard_report.stem}_*{standard_report.suffix}"
+                f"*{standard_report.stem}*{standard_report.suffix}"  # also "<ID name> ..." single-ID files
             )
         )
     elif operation == "export":
         candidates = list(
-            job["folder"].glob(Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
+            job["folder"].glob("*" + Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
         )
     elif operation == "transactions":
         # Every API goes into the day's workbook: API_Reports/API <date>.xlsx,
@@ -1026,7 +1048,7 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
                       if not path.name.startswith(".")]
     else:
         output_name = Path(centralized_name(job["label"] + " Purchase", date_from, date_to)).stem
-        candidates = list(job["folder"].glob(output_name + "*.xlsx"))
+        candidates = list(job["folder"].glob("*" + output_name + "*.xlsx"))
 
     new_reports = [
         path
@@ -1070,7 +1092,8 @@ def _short_failure(label, operation, result, progress_file):
     return f"{label}: {key_error(output)}"
 
 
-def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file, account=""):
+def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file, account="",
+                               single_mode=""):
     timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60}[operation]
     started_ns = time.time_ns()
     script_env = os.environ.copy()
@@ -1078,9 +1101,14 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
     script_env["PYTHONUTF8"] = "1"
     script_env["RUPEEBIZ_PROGRESS_FILE"] = str(progress_file)
     script_env["RUPEEBIZ_ALERT_FILE"] = str(_alert_file(progress_file))
-    script_env.pop("RUPEEBIZ_API_ACCOUNT", None)
-    if account:
+    for name in ("RUPEEBIZ_API_ACCOUNT", "RUPEEBIZ_ONLY_ACCOUNT", "RUPEEBIZ_SINGLE_MODE"):
+        script_env.pop(name, None)
+    if account and operation == "transactions":
         script_env["RUPEEBIZ_API_ACCOUNT"] = account  # download only this ID
+    elif account:
+        # MROBO / RealROBO single ID: add to the centralized workbook or keep it separate.
+        script_env["RUPEEBIZ_ONLY_ACCOUNT"] = account
+        script_env["RUPEEBIZ_SINGLE_MODE"] = single_mode or "merge"
     if operation in ("purchase", "transactions"):
         script_env["RUPEEBIZ_REPORT_DATE_FROM"] = date_from.isoformat()
         script_env["RUPEEBIZ_REPORT_DATE_TO"] = date_to.isoformat()
@@ -1153,6 +1181,7 @@ def start_provider_download(
     date_from: date | None = Form(None),
     date_to: date | None = Form(None),
     account: str | None = Form(None),
+    single_mode: str | None = Form(None),
     apis_password: str | None = Header(default=None, alias="X-APIs-Password"),
 ):
     job = _provider_download_config(provider, operation)
@@ -1160,8 +1189,12 @@ def start_provider_download(
         require_apis_access(apis_password)  # APIs page is password protected
     # One ID of a multi-ID API (its slot number, e.g. "02"); empty = every ID.
     account = (account or "").strip()
-    if account and (operation != "transactions" or not re.fullmatch(r"\d{2}", account)):
+    if account and (not re.fullmatch(r"\d{2}", account)
+                    or (operation != "transactions" and provider not in _SINGLE_ID_PREFIX)):
         raise HTTPException(400, "Invalid account slot.")
+    single_mode = (single_mode or "merge").strip().lower()
+    if single_mode not in ("merge", "separate"):
+        raise HTTPException(400, "Choose merge or separate.")
     if not PLAYWRIGHT_PYTHON.is_file():
         raise HTTPException(
             503, f"Playwright Python was not found at {PLAYWRIGHT_PYTHON}."
@@ -1211,6 +1244,7 @@ def start_provider_download(
                 date_to,
                 progress_file,
                 account,
+                single_mode if account else "",
             ),
             daemon=True,
         )

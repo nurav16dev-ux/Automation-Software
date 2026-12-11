@@ -92,7 +92,14 @@ class GmailOtpWatcher:
             return True
         except Exception as error:
             self.problem = str(error)
-            self.close()
+            if "not signed in" in self.problem:
+                # Leave Google's sign-in page open so you can sign in to Gmail once;
+                # the next run then reads the OTP by itself. The bot never types there.
+                self.tab = None
+                self.problem = ("Gmail is not signed in in the bot's Chrome. A Gmail tab was left open: "
+                                "sign in there once, then the next run reads the OTP by itself")
+            else:
+                self.close()
             return False
 
     def wait_for_code(self, timeout_seconds=90, poll_seconds=6):

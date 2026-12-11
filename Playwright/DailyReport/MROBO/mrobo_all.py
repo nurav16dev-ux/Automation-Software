@@ -29,6 +29,8 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+from retry_failed import retry_failed_once  # failed IDs run once more after the loop
+import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
 try:
@@ -59,7 +61,13 @@ MAX_ACCOUNT_SLOTS = 30
 
 BASE_FOLDER = REPORTS_ROOT / "MRobotics_Reports"
 
-DEBUG_FOLDER = BASE_FOLDER / "Debug"
+# Only the centralized Statistics workbook is kept. Each ID's own download and the run
+# summary are working files in a temporary folder that is removed when the run ends;
+# debug screenshots go to the hub's .runtime folder, not the Desktop.
+import atexit as _atexit, shutil as _shutil, tempfile as _tempfile  # noqa: E401
+WORK_FOLDER = Path(_tempfile.mkdtemp(prefix="mrobo-stat-"))
+_atexit.register(_shutil.rmtree, WORK_FOLDER, True)
+DEBUG_FOLDER = Path(__file__).resolve().parents[3] / ".runtime" / "debug" / "MROBO Statistics"
 
 BASE_FOLDER.mkdir(parents=True, exist_ok=True)
 
@@ -71,7 +79,7 @@ CONSOLIDATED_FILE = (
 
 )
 
-SUMMARY_FILE = BASE_FOLDER / "mrobotics_download_summary.csv"
+SUMMARY_FILE = WORK_FOLDER / "mrobotics_download_summary.csv"  # working file only
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -143,6 +151,9 @@ def load_accounts():
     return accounts
 
 ACCOUNTS = load_accounts()
+ACCOUNTS = single_id.pick(ACCOUNTS)  # only the chosen ID when the hub asks for one
+STANDARD_FILE = CONSOLIDATED_FILE
+CONSOLIDATED_FILE = single_id.output_path(STANDARD_FILE)  # single ID: separate file, or merged below
 
 # =========================================================
 
@@ -198,7 +209,7 @@ def save_debug(page, account_name, filename):
 
 def account_download_folder(account_name):
 
-    folder = BASE_FOLDER / id_folder_name(ACCOUNTS, account_name)  # ID name, not Account_01
+    folder = WORK_FOLDER / id_folder_name(ACCOUNTS, account_name)  # temporary: removed after the run
 
     folder.mkdir(parents=True, exist_ok=True)
 
@@ -1786,9 +1797,14 @@ def main():
             save_summary(results)
             save_provider_progress(results)
 
+        # Timeouts / Playwright glitches: run those IDs once more before combining.
+        retry_failed_once(ACCOUNTS, results, lambda account: process_account(context, account),
+                          ["SUCCESS"], lambda current: (save_summary(current), save_provider_progress(current)))
+
         # Consolidate reports after all accounts.
 
         consolidated_file = consolidate_reports(results)
+        consolidated_file = single_id.finish(consolidated_file, STANDARD_FILE, results)
 
         print("\n")
 

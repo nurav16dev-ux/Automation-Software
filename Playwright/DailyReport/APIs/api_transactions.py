@@ -26,7 +26,7 @@ import tempfile
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from dotenv import load_dotenv
 from openpyxl import Workbook, load_workbook
@@ -55,6 +55,7 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(errors="replace")
     except (AttributeError, ValueError):
         pass
+from retry_failed import retry_failed_once  # noqa: E402  failed IDs run once more after the loop
 try:
     from provider_progress import save_provider_progress
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -1567,24 +1568,73 @@ def _clear_site_cookies(page):
 
 
 def login_rex(page, account):
-    """rechargeexchange.com: Mobile / Password, Login, then an email OTP that only
-    you can type. A session that is already signed in is reused."""
-    # Sign out whatever ID is signed in: clear only this site's cookies, so the
-    # next ID logs in cleanly. Your other sites in Chrome are not touched.
+    """rechargeexchange.com: Mobile / Password, Login, then an email OTP.
+
+    Recharge Exchange asks for the OTP only on the first login in a browser tab;
+    after the portal's own Log out, the next ID logs in on the SAME tab without an
+    OTP. So this tab is kept open between IDs and between runs, and the previous ID
+    is signed out with the portal's Log out (never by deleting its cookies)."""
+    page.goto(HOME_URL, wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(1500)
+    trusted_tab = False  # True once an ID was signed in on this tab: no OTP is expected then
+    if "/user/" in page.url.lower():  # an ID is still signed in on this tab
+        if account["username"] and account["username"] in body_text(page):
+            print(f"{account['name']} is already signed in to {LABEL} on this tab; reusing it.")
+            dismiss_popups(page)
+            return
+        if _rex_logout(page):
+            trusted_tab = True
+            print(f"Logged out of the previous {LABEL} ID with the portal's Log out (same tab).")
+        else:
+            # Last resort only: this can make the portal ask for a new OTP.
+            cleared = _clear_site_cookies(page)
+            print(f"Could not find {LABEL}'s Log out; signed out by clearing {cleared} site cookie(s).")
+    # Requests the login page makes (address only, never their content): shows in the
+    # log what the portal checks, e.g. an IP / location lookup, if a login is refused.
+    page_requests = []
+
+    def note_request(request):
+        if request.resource_type in ("xhr", "fetch"):
+            page_requests.append(f"{request.method} {request.url.split('?')[0][:120]}")
+            if "signin" in request.url.lower():
+                page_requests.append("SignIn sends " + _rex_field_summary(request))
+
+    page.on("request", note_request)
+    try:  # note whether the login page asks Chrome for the location (result only, never the position)
+        page.add_init_script(_REX_GEO_PROBE)
+    except Exception:
+        pass
     page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
-    cleared = _clear_site_cookies(page)
-    if cleared:
-        print(f"Signed out of {LABEL} ({cleared} site cookie(s) cleared).")
-        page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
     page.locator("#txtUser").wait_for(state="visible", timeout=30000)
-    page.wait_for_timeout(4000)  # let the page read the browser location first
+    try:  # let the page finish its own checks (IP / location lookups) like a person would
+        page.wait_for_load_state("networkidle", timeout=20000)
+    except Exception:
+        pass
+    page.wait_for_timeout(4000)
     _close_rex_ads(page)
-    page.locator("#txtUser").fill(account["username"])
-    page.locator("#txtPassword").fill(account["password"])
+    # Type like a person (key by key, then Tab), so the page's own field checks run.
+    for selector, value in (("#txtUser", account["username"]), ("#txtPassword", account["password"])):
+        box = page.locator(selector)
+        box.click()
+        box.fill("")
+        box.press_sequentially(value, delay=80)
+        box.press("Tab")
+        page.wait_for_timeout(700)
+    try:
+        page.wait_for_load_state("networkidle", timeout=10000)
+    except Exception:
+        pass
+    page.wait_for_timeout(2000)
     # Note what is already in Gmail BEFORE the login click, so only a new OTP email is used.
     watcher = None
-    if gmail_otp.enabled():
-        watcher = gmail_otp.GmailOtpWatcher(page.context)
+    if trusted_tab:
+        print(f"Same {LABEL} tab as the previous ID: no OTP expected, Gmail is not opened.")
+    elif gmail_otp.enabled():
+        # Gmail opens in the bot Chrome's own profile (where you signed in to Google),
+        # not in this portal's private login window, which has no Google sign-in.
+        browser = page.context.browser
+        gmail_context = browser.contexts[0] if browser is not None and browser.contexts else page.context
+        watcher = gmail_otp.GmailOtpWatcher(gmail_context)
         if not watcher.start(opener_page=page):
             print(f"Could not read Gmail for the {LABEL} OTP ({watcher.problem}); you can type it by hand.")
             report_alert(f"{account.get('api_name') or account['name']} · Gmail",
@@ -1593,12 +1643,101 @@ def login_rex(page, account):
     try:
         page.locator("#btnLogin").click()
         _rex_wait_for_sign_in(page, account, watcher)
+    except Exception:
+        if page_requests:
+            print(f"{LABEL} login page requests: " + "; ".join(page_requests[-12:]))
+        try:
+            print(f"{LABEL} location asked by the page: " + str(page.evaluate("() => window.__rexGeo || 'never asked'")))
+        except Exception:
+            pass
+        raise
     finally:
+        page.remove_listener("request", note_request)
         if watcher is not None:
             watcher.close()
     print(f"Signed in to {LABEL}:", page.url)
     page.wait_for_timeout(2000)
     dismiss_popups(page)
+
+
+_REX_GEO_PROBE = """(() => {
+  const g = navigator.geolocation; if (!g || g.__rexWrapped) return; g.__rexWrapped = true;
+  for (const name of ['getCurrentPosition', 'watchPosition']) {
+    const orig = g[name].bind(g);
+    g[name] = (ok, fail, opts) => {
+      window.__rexGeo = name + ' called';
+      return orig(p => { window.__rexGeo = name + ': got location (accuracy ' + Math.round(p.coords.accuracy) + ' m)'; ok && ok(p); },
+                  e => { window.__rexGeo = name + ': error ' + e.code + ' ' + e.message; fail && fail(e); }, opts);
+    };
+  }
+})();"""
+
+
+def _rex_field_summary(request):
+    """Names of the fields the login sends and whether each is filled (never the values)."""
+    try:
+        import json as _json
+        from urllib.parse import parse_qs
+        body = request.post_data or ""
+        try:
+            data = _json.loads(body)
+            fields = data if isinstance(data, dict) else {}
+        except Exception:
+            fields = {k: (v[0] if v else "") for k, v in parse_qs(body, keep_blank_values=True).items()}
+        if not fields:
+            return f"{len(body)} bytes"
+        return ", ".join(f"{k}={'filled' if str(v).strip() else 'EMPTY'}" for k, v in fields.items())
+    except Exception as exc:
+        return f"(could not read: {exc.__class__.__name__})"
+
+
+def _browser_location_status(page):
+    """Whether this tab can read the PC's location (accuracy only; the position is not logged)."""
+    try:
+        return page.evaluate("""() => new Promise(done => {
+            if (!navigator.geolocation) return done("not supported");
+            navigator.geolocation.getCurrentPosition(
+                p => done("available (about " + Math.round(p.coords.accuracy) + " m accuracy)"),
+                e => done("NOT available: " + e.message + " (code " + e.code + ")"),
+                { timeout: 45000, maximumAge: 600000 });
+        })""")
+    except Exception as error:
+        return f"could not check ({key_error(error)})"
+
+
+def _rex_logout(page):
+    """Sign out with the portal's own Log out. True once the dashboard is closed."""
+    def signed_out():
+        page.goto(HOME_URL, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(1000)
+        return "/user/" not in page.url.lower()
+
+    pattern = re.compile(r"log\s*-?\s*out|sign\s*-?\s*out", re.I)
+    candidates = page.locator("a, button").filter(has_text=pattern)
+    hrefs = [page.locator("a[href*='ogout' i]"), page.locator("a[href*='ignout' i]")]
+    try:
+        for index in range(candidates.count()):
+            item = candidates.nth(index)
+            href = item.get_attribute("href") or ""
+            if href and not href.startswith(("#", "javascript")):
+                page.goto(urljoin(page.url, href), wait_until="domcontentloaded", timeout=60000)
+            elif item.is_visible():
+                item.click(timeout=5000)
+            else:
+                item.dispatch_event("click")  # Log out sits in a closed profile menu
+            page.wait_for_timeout(2000)
+            if signed_out():
+                return True
+        for links in hrefs:
+            if links.count():
+                page.goto(urljoin(page.url, links.first.get_attribute("href")), wait_until="domcontentloaded",
+                          timeout=60000)
+                page.wait_for_timeout(2000)
+                if signed_out():
+                    return True
+    except Exception as error:
+        print(f"{LABEL} Log out did not work ({key_error(error)}).")
+    return False
 
 
 def _close_rex_ads(page):
@@ -3409,6 +3548,13 @@ def process_account(browser, account, date_from, date_to):
     context = browser.new_context(accept_downloads=True) if isolated else browser.contexts[0]
     if REAL_LOCATION:
         print(f"Using this PC's real location for {LABEL} (no override).")
+        try:
+            # Allow the site to read the PC's REAL location (no fake position is set),
+            # so it never waits on an unanswered "Allow location?" prompt.
+            context.grant_permissions(["geolocation"], origin=BASE_URL)
+            context.grant_permissions(["geolocation"], origin=BASE_URL.replace("://", "://www."))
+        except Exception as error:
+            print(f"Could not allow location for {LABEL}: {key_error(error)}")
     else:
         configure_location(context)
     # Never open WhatsApp / Telegram links from support buttons or pop-ups.
@@ -3416,7 +3562,18 @@ def process_account(browser, account, date_from, date_to):
     if isolated:
         context.route(re.compile(r"https?://([^/]*\.)?(whatsapp\.com|wa\.me|telegram\.(me|org)|t\.me)/", re.I),
                       lambda route: route.abort())
-    page = context.new_page()
+    page = None
+    if KIND == "rex":
+        # Recharge Exchange: reuse the tab kept open from the last ID / last run,
+        # so the next ID logs in there without a new OTP.
+        host = urlparse(BASE_URL).hostname.replace("www.", "")
+        for open_tab in context.pages:
+            if host in (open_tab.url or "") and not open_tab.is_closed():
+                page = open_tab
+                print(f"Reusing the open {LABEL} tab.")
+                break
+    if page is None:
+        page = context.new_page()
     if isolated:
         # Close any extra tab a portal opens (for example a WhatsApp chat link).
         if KIND not in ("nexora", "rpee", "allbills", "kai", "o2pay", "rdp", "rex", "rpay", "jri"):
@@ -3445,7 +3602,9 @@ def process_account(browser, account, date_from, date_to):
     page.on("requestfailed", note_failed)
     try:
         page.bring_to_front()
-        if KIND == "kai":
+        if KIND in ("kai", "rex"):
+            # KaiRecharge / Recharge Exchange check the browser location; a minimized
+            # window may delay it, so the Chrome window stays on screen while it runs.
             # KaiRecharge sends the browser location with every request and signs
             # out when one fails; a minimized window may delay the location, so
             # its Chrome window stays on screen while it runs.
@@ -3479,7 +3638,10 @@ def process_account(browser, account, date_from, date_to):
                 "file_path": "", "id_name": account["username"], "api_name": account.get("api_name", ""), "error": str(error), "details": ""}
     finally:
         try:
-            page.close()
+            if KIND == "rex" and not page.is_closed():
+                pass  # keep the Recharge Exchange tab open: the next ID logs in there without an OTP
+            else:
+                page.close()
             if isolated:
                 context.close()
         except Exception:
@@ -3601,6 +3763,10 @@ def main():
                 print(f"\nACCOUNT PROGRESS: {index}/{len(accounts)}")
                 results.append(process_account(browser, account, date_from, date_to))
                 save_provider_progress(results)
+            # Timeouts / Playwright glitches: run those IDs once more before the workbook is built.
+            retry_failed_once(accounts, results,
+                              lambda account: process_account(browser, account, date_from, date_to),
+                              ["SUCCESS"], save_provider_progress)
             finish(results, date_from, date_to)
             save_provider_progress(results)
             print("Chrome session remains open.")
