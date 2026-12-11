@@ -21,6 +21,7 @@ from retry_failed import retry_failed_once  # failed IDs run once more after the
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
+from provider_folders import check_files_root, keep_copy  # Z:\1. Reports\<year>\<MM.Month>\REALROBO\<d-m-yyyy>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -852,6 +853,10 @@ def export_statistics(page, download_folder, debug_folder):
         "KB"
     )
 
+    # Keep the downloaded sheet on Z:, in the folder of the selected business date.
+    keep_copy(destination, "realrobo", TODAY,
+              f"{download_folder.parent.name} Statistics {date_label(TODAY)}{destination.suffix}")
+
     return destination
 
 
@@ -1323,6 +1328,8 @@ def main():
 
     print("Report:", REPORT_NAME)
     print("Date:", EXPECTED_DATE)
+
+    check_files_root()  # stop now with a clear message if Z: is missing or read-only
     print("Total accounts:", len(ACCOUNTS))
     print("Download folder:", BASE_FOLDER)
 

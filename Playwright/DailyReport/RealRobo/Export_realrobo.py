@@ -19,6 +19,7 @@ from retry_failed import retry_failed_once  # failed IDs run once more after the
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
+from provider_folders import check_files_root, keep_copy  # Z:\1. Reports\<year>\<MM.Month>\REALROBO\<d-m-yyyy>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -483,6 +484,9 @@ def download_export(page, account_name):
     if not destination.exists() or destination.stat().st_size == 0:
         raise RuntimeError("Downloaded export file is missing or empty.")
     print("Export downloaded:", destination)
+    # Keep the downloaded sheet on Z:, in the folder of the selected business date.
+    keep_copy(destination, "realrobo", REPORT_DATE,
+              f"{folder.name} Export {date_label(REPORT_DATE)}{destination.suffix}")
     return destination
 
 
@@ -814,6 +818,8 @@ def main():
         print("Centralized workbook:", output or "not created")
         print("Summary:", SUMMARY_FILE)
         return
+
+    check_files_root()  # stop now with a clear message if Z: is missing or read-only
 
     with sync_playwright() as playwright:
         try:

@@ -824,18 +824,22 @@ class KohinoorHubTests(unittest.TestCase):
     def test_report_finder_accepts_centralized_filename(self):
         with tempfile.TemporaryDirectory() as folder:
             job = dict(hub_api.PROVIDER_TRANSACTION_JOBS["kohinoor"], folder=Path(folder))
-            old_root = hub_api.REPORTS_ROOT
-            hub_api.REPORTS_ROOT = Path(folder)
+            old_root = os.environ.get("RUPEEBIZ_Z_REPORTS_ROOT")
+            os.environ["RUPEEBIZ_Z_REPORTS_ROOT"] = folder
             try:
                 started = time.time_ns()
                 time.sleep(0.01)
-                (Path(folder) / "API_Reports").mkdir()
-                made = Path(folder) / "API_Reports" / "API 01-12-2026 to 07-12-2026.xlsx"
+                api = Path(folder) / "2026" / "12.December" / "API"
+                api.mkdir(parents=True)
+                made = api / "API 01-12-2026 to 07-12-2026.xlsx"
                 made.write_bytes(b"x")
                 found = hub_api._find_provider_download_report(
                     job, "transactions", started, date_from=date(2026, 12, 1), date_to=date(2026, 12, 7))
             finally:
-                hub_api.REPORTS_ROOT = old_root
+                if old_root is None:
+                    os.environ.pop("RUPEEBIZ_Z_REPORTS_ROOT", None)
+                else:
+                    os.environ["RUPEEBIZ_Z_REPORTS_ROOT"] = old_root
             self.assertEqual(found, made)
         self.assertIs(hub_api._provider_download_config("kohinoor", "transactions"),
                       hub_api.PROVIDER_TRANSACTION_JOBS["kohinoor"])

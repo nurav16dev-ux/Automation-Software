@@ -3801,11 +3801,11 @@ function setupApisBatch() {
             list.querySelectorAll("input").forEach(b => b.disabled = b.closest(".apis-tile")?.classList.contains("is-inactive"));
             refresh();
         }
-        // Bulk saves into the day's workbook (API_Reports) only: no separate download.
+        // Bulk saves into the day's workbook on Z: (1. Reports\<year>\<MM.Month>\API) only: no separate download.
         renderSummary(rows, true);
         const savedCount = rows.filter(r => r.state === "saved").length;
         status.textContent = `Finished: ${savedCount} of ${rows.length} saved.`;
-        showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved as sheets in ${workbook ? workbook.name : "the day's workbook"} (API_Reports)`,
+        showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved as sheets in ${workbook ? workbook.name : "the day's workbook"} (Z:\\1. Reports\\…\\API)`,
             savedCount < rows.length, true);
     });
 
