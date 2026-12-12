@@ -21,7 +21,7 @@ from retry_failed import retry_failed_once  # failed IDs run once more after the
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
-from provider_folders import check_files_root, keep_copy  # Z:\1. Reports\<year>\<MM.Month>\REALROBO\<d-m-yyyy>
+from provider_folders import check_files_root, provider_date_path  # Z:\1. Reports\<year>\<MM.Month>\REALROBO\<d-m-yyyy>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -853,9 +853,6 @@ def export_statistics(page, download_folder, debug_folder):
         "KB"
     )
 
-    # Keep the downloaded sheet on Z:, in the folder of the selected business date.
-    keep_copy(destination, "realrobo", TODAY,
-              f"{download_folder.parent.name} Statistics {date_label(TODAY)}{destination.suffix}")
 
     return destination
 
@@ -886,7 +883,7 @@ def process_account(browser, account):
         context.set_default_navigation_timeout(60000)
         configure_location(context)
         page = context.new_page()
-        page.bring_to_front()
+        # No bring_to_front(): it would pop the minimized bot Chrome back up.
         minimize_window(page)  # headed Chrome, kept minimized
 
         login_realrobo(page, account, debug_folder)
@@ -975,7 +972,7 @@ def save_summary(results):
 # =========================================================
 
 CONSOLIDATED_FILE = (
-    BASE_FOLDER / centralized_name("RealROBO Statistics", TODAY)  # Centralized RealROBO Statistics 06-12-2026.xlsx
+    provider_date_path("realrobo", TODAY) / centralized_name("RealROBO Statistics", TODAY)  # Centralized RealROBO Statistics 06-12-2026.xlsx
 )
 STANDARD_FILE = CONSOLIDATED_FILE
 CONSOLIDATED_FILE = single_id.output_path(STANDARD_FILE)  # single ID: separate file, or merged below
@@ -1330,6 +1327,7 @@ def main():
     print("Date:", EXPECTED_DATE)
 
     check_files_root()  # stop now with a clear message if Z: is missing or read-only
+    CONSOLIDATED_FILE.parent.mkdir(parents=True, exist_ok=True)  # Z:\1. Reports\<year>\<MM.Month>\<provider>\<d-m-yyyy>
     print("Total accounts:", len(ACCOUNTS))
     print("Download folder:", BASE_FOLDER)
 

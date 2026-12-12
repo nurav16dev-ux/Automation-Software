@@ -131,7 +131,7 @@ class HubSingleIdTests(unittest.TestCase):
         import hub_api
         seen = {}
 
-        def fake_run(args, **kwargs):
+        def fake_run(job_id, args, timeout, **kwargs):
             seen.update(kwargs["env"])
             raise RuntimeError("stop here")
 
@@ -139,7 +139,7 @@ class HubSingleIdTests(unittest.TestCase):
         lock = hub_api._provider_stat_lock
         lock.acquire()
         hub_api._provider_download_jobs["t"] = {}
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(hub_api.subprocess, "run", fake_run):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(hub_api, "_run_script", fake_run):
             hub_api._run_provider_download_job("t", job, "stat", __import__("datetime").date(2026, 12, 10),
                                                None, None, Path(folder) / "p.csv", "02", "separate")
         self.assertEqual(seen["RUPEEBIZ_ONLY_ACCOUNT"], "02")

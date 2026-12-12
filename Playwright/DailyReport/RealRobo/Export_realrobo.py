@@ -19,7 +19,7 @@ from retry_failed import retry_failed_once  # failed IDs run once more after the
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
-from provider_folders import check_files_root, keep_copy  # Z:\1. Reports\<year>\<MM.Month>\REALROBO\<d-m-yyyy>
+from provider_folders import check_files_root, provider_date_path  # Z:\1. Reports\<year>\<MM.Month>\REALROBO\<d-m-yyyy>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -70,7 +70,7 @@ REPORT_DATE = datetime.strptime(
 ).date()
 EXPECTED_DATE = REPORT_DATE.strftime("%Y-%m-%d")
 DISPLAY_DATE = REPORT_DATE.strftime("%d %b %Y")
-CONSOLIDATED_FILE = BASE_FOLDER / centralized_name("RealROBO Export", REPORT_DATE)  # Centralized RealROBO Export 06-12-2026.xlsx
+CONSOLIDATED_FILE = provider_date_path("realrobo", REPORT_DATE) / centralized_name("RealROBO Export", REPORT_DATE)  # Centralized RealROBO Export 06-12-2026.xlsx
 
 
 def required_env(key):
@@ -484,9 +484,6 @@ def download_export(page, account_name):
     if not destination.exists() or destination.stat().st_size == 0:
         raise RuntimeError("Downloaded export file is missing or empty.")
     print("Export downloaded:", destination)
-    # Keep the downloaded sheet on Z:, in the folder of the selected business date.
-    keep_copy(destination, "realrobo", REPORT_DATE,
-              f"{folder.name} Export {date_label(REPORT_DATE)}{destination.suffix}")
     return destination
 
 
@@ -743,7 +740,7 @@ def consolidate(results):
 
     output = CONSOLIDATED_FILE
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    temporary = BASE_FOLDER / f".{output.stem}_{stamp}.tmp.xlsx"
+    temporary = output.parent / f".{output.stem}_{stamp}.tmp.xlsx"
     book.save(temporary)
     book.close()
     try:
@@ -820,6 +817,7 @@ def main():
         return
 
     check_files_root()  # stop now with a clear message if Z: is missing or read-only
+    CONSOLIDATED_FILE.parent.mkdir(parents=True, exist_ok=True)  # Z:\1. Reports\<year>\<MM.Month>\<provider>\<d-m-yyyy>
 
     with sync_playwright() as playwright:
         try:

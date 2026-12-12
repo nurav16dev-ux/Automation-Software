@@ -920,7 +920,7 @@ def process_account(browser, account):
         context.set_default_navigation_timeout(60000)
         configure_location(context)
         page = context.new_page()
-        page.bring_to_front()
+        # No bring_to_front(): it would pop the minimized bot Chrome back up.
         minimize_window(page)  # headed Chrome, kept minimized
 
         login_realrobo(page, account, debug_folder)

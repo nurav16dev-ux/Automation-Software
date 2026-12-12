@@ -19,9 +19,10 @@ class ProviderFoldersTest(unittest.TestCase):
         else:
             os.environ["RUPEEBIZ_Z_REPORTS_ROOT"] = self.old
 
-    def test_default_root_is_z(self):
+    def test_default_root_is_desktop_for_now(self):
         os.environ.pop("RUPEEBIZ_Z_REPORTS_ROOT", None)
-        self.assertEqual(str(provider_folders.files_root()).replace("/", "\\"), r"Z:\1. Reports")
+        from report_paths import REPORTS_ROOT
+        self.assertEqual(provider_folders.files_root(), Path(REPORTS_ROOT) / "1. Reports")
 
     def test_provider_date_folders_use_business_date(self):
         with tempfile.TemporaryDirectory() as root:

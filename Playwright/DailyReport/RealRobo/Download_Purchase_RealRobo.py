@@ -21,8 +21,7 @@ from retry_failed import retry_failed_once  # failed IDs run once more after the
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, safe_file_name  # file names: ID name, Centralized <Report> <date>
-from report_paths import id_file_name  # <ID name> Purchase <date>.xlsx
-from provider_folders import check_files_root, keep_copy  # Z:\1. Reports\<year>\<MM.Month>\REALROBO\<d-m-yyyy>
+from provider_folders import check_files_root, provider_date_folder  # Z:\1. Reports\<year>\<MM.Month>\REALROBO\<d-m-yyyy>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -558,9 +557,6 @@ def process_account(browser, account: dict[str, str], temp_dir: Path) -> dict[st
         login(page, account)
         open_purchase_report(page)
         downloaded = search_and_export(page, temp_dir, safe_file_name(account["username"]))  # ID name
-        # Keep the downloaded sheet on Z:, in the folder of the selected (From) date.
-        keep_copy(downloaded, "realrobo", DATE_FROM,
-                  id_file_name(account["username"], "Purchase", DATE_FROM, DATE_TO, downloaded.suffix))
         result.update({"status": "SUCCESS", "file_path": str(downloaded)})
         print(f"{account['name']}: downloaded {downloaded.suffix} for {account['username']}")
     except Exception as exc:
@@ -596,7 +592,7 @@ def main() -> None:
             # Timeouts / Playwright glitches: run those IDs once more before combining.
             retry_failed_once(ACCOUNTS, results, lambda account: process_account(browser, account, temp_dir),
                               ["SUCCESS"], save_provider_progress)
-            standard = OUTPUT_DIR / centralized_name("RealROBO Purchase", DATE_FROM, DATE_TO)  # Centralized RealROBO Purchase 06-12-2026.xlsx
+            standard = provider_date_folder("realrobo", DATE_FROM) / centralized_name("RealROBO Purchase", DATE_FROM, DATE_TO)  # Centralized RealROBO Purchase 06-12-2026.xlsx
             output = consolidate(results, single_id.output_path(standard))
             output = single_id.finish(output, standard, results)
     successful = sum(item["status"] == "SUCCESS" for item in results)

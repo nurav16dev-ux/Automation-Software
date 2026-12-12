@@ -6,8 +6,8 @@
 
 Example for 7 December 2026:  Z:\\1. Reports\\2026\\12.December\\mrobo\\7-12-2026\\
 
-Only the per-ID downloaded data sheets (Statistics, Export, Purchase) go to the
-provider folders. Centralized workbooks, summaries and debug files stay where they were.
+Only the centralized workbooks (Statistics, Export, Purchase) go to the provider
+folders: per-ID downloads stay temporary and are never kept.
 Folders are always picked from the report's selected business date, never today.
 If Z: is missing or not writable the run stops with a clear error: nothing is
 saved anywhere else instead.
@@ -20,7 +20,13 @@ import shutil
 import uuid
 from pathlib import Path
 
-DEFAULT_ROOT = r"Z:\1. Reports"
+# For now this PC saves on its own Desktop: <Desktop>\1. Reports\<year>\<MM.Month>\...
+# To go back to the Z: drive, set DEFAULT_ROOT = r"Z:\1. Reports" (or RUPEEBIZ_Z_REPORTS_ROOT).
+try:
+    from report_paths import REPORTS_ROOT as _DESKTOP
+except Exception:  # pragma: no cover
+    _DESKTOP = Path.home() / "Desktop"
+DEFAULT_ROOT = str(Path(_DESKTOP) / "1. Reports")
 PROVIDER_FOLDERS = {"mrobo": "mrobo", "realrobo": "REALROBO"}
 MONTHS = ("January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December")
@@ -92,11 +98,16 @@ def _make(folder):
     return folder
 
 
-def provider_date_folder(provider, day):
-    """Z:\\1. Reports\\2026\\12.December\\mrobo\\7-12-2026 for provider "mrobo" and 7 Dec 2026.
-    Created if missing."""
+def provider_date_path(provider, day):
+    """Z:\\1. Reports\\2026\\12.December\\mrobo\\7-12-2026 for provider "mrobo" and 7 Dec 2026
+    (not created)."""
     name = PROVIDER_FOLDERS[provider.lower()]
-    return _make(month_folder(day) / name / f"{day.day}-{day.month}-{day.year}")
+    return month_folder(day) / name / f"{day.day}-{day.month}-{day.year}"
+
+
+def provider_date_folder(provider, day):
+    """provider_date_path, created if missing (stops with a clear error if Z: is unusable)."""
+    return _make(provider_date_path(provider, day))
 
 
 def api_folder(day):

@@ -17,8 +17,7 @@ from retry_failed import retry_failed_once  # failed IDs run once more after the
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, safe_file_name  # file names: ID name, Centralized <Report> <date>
-from report_paths import id_file_name  # <ID name> Purchase <date>.xls
-from provider_folders import check_files_root, keep_copy  # Z:\1. Reports\<year>\<MM.Month>\mrobo\<d-m-yyyy>
+from provider_folders import check_files_root, provider_date_folder  # Z:\1. Reports\<year>\<MM.Month>\mrobo\<d-m-yyyy>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -131,9 +130,6 @@ def save_export(browser, account: dict[str, Any], temp_dir: Path) -> dict[str, A
         download.save_as(str(destination))
         if not destination.is_file() or destination.stat().st_size == 0:
             raise RuntimeError("MROBO All export downloaded an empty file.")
-        # Keep the downloaded sheet on Z:, in the folder of the selected (From) date.
-        keep_copy(destination, "mrobo", DATE_FROM,
-                  id_file_name(account["username"], "Purchase", DATE_FROM, DATE_TO, suffix))
         result.update(status="DOWNLOADED", file_path=str(destination))
         print(f"{account['name']}: downloaded All purchase data for {account['username']}.")
     except Exception as exc:
@@ -248,7 +244,7 @@ def main() -> None:
             # Timeouts / Playwright glitches: run those IDs once more before combining.
             retry_failed_once(ACCOUNTS, results, lambda account: save_export(browser, account, temp_dir),
                               ["DOWNLOADED", "SUCCESS"], save_provider_progress)
-            standard = OUTPUT_DIR / centralized_name("MROBO Purchase", DATE_FROM, DATE_TO)  # Centralized MROBO Purchase 06-12-2026.xlsx
+            standard = provider_date_folder("mrobo", DATE_FROM) / centralized_name("MROBO Purchase", DATE_FROM, DATE_TO)  # Centralized MROBO Purchase 06-12-2026.xlsx
             output = centralize(results, single_id.output_path(standard))
             output = single_id.finish(output, standard, results)
     successes = sum(item["status"] == "SUCCESS" for item in results)

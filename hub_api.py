@@ -23,7 +23,7 @@ sys.path.append(str(BASE / "Playwright" / "DailyReport"))
 from report_paths import REPORTS_ROOT  # dynamic save folder: this PC's Desktop, or RUPEEBIZ_REPORTS_DIR
 from provider_progress import key_error  # short, plain-English reason for a pop-up
 from report_paths import centralized_name  # Centralized <Report> <dd-mm-yyyy>.xlsx
-from provider_folders import month_folder  # Z:\1. Reports\<year>\<MM.Month> (API day workbooks)
+from provider_folders import month_folder, provider_date_path  # Z:\1. Reports\<year>\<MM.Month>\...
 
 # Every bot started by the hub saves under the same folder.
 os.environ["RUPEEBIZ_REPORTS_DIR"] = str(REPORTS_ROOT)
@@ -61,11 +61,30 @@ from stock_upload_formats import EXCEL_EXTENSIONS, stock_workbook_bytes
 from purchase_tracker import UPLOAD_EXTENSIONS, daily_input_review, provider_inputs
 from purchase_month import monthly_tracker
 from report_infographic import infographic
+import hub_scheduler
 
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="RupeeBiz Central Data Hub", docs_url=None, redoc_url=None)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+import socket as _socket
+import hub_auth  # sign-in, 2-step codes and the activity log (PostgreSQL)
+
+
+def _hub_hosts():
+    """Names other computers may use to open the hub: this PC's name and its network addresses.
+    Add more with RUPEEBIZ_HUB_HOSTS=name1,name2 in .env."""
+    hosts = {"127.0.0.1", "localhost"}
+    try:
+        name = _socket.gethostname()
+        hosts.update({name, name.lower()})
+        hosts.update(_socket.gethostbyname_ex(name)[2])
+    except Exception:
+        pass
+    hosts.update(h.strip() for h in os.environ.get("RUPEEBIZ_HUB_HOSTS", "").split(",") if h.strip())
+    return sorted(hosts)
+
+
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=_hub_hosts())
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12"
 PROVIDER_PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error", "details")
@@ -309,6 +328,44 @@ PURCHASE_UPDATE_JOBS = {
 }
 _purchase_update_lock = _provider_stat_lock
 _purchase_update_jobs_lock = threading.Lock()
+
+# Running bot scripts by job id, so a run can be stopped from the hub (Stop now / Pause).
+_running_scripts = {}
+_stopped_jobs = {}
+
+
+def _kill_tree(proc):
+    try:
+        if os.name == "nt":  # the script and the Playwright driver it started
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, check=False)
+        else:
+            proc.kill()
+    except OSError:
+        pass
+
+
+def _run_script(job_id, args, timeout, **options):
+    """Like subprocess.run(capture_output=True), but the process can be stopped by stop_script()."""
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+    _running_scripts[job_id] = proc
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        proc.communicate()
+        raise
+    finally:
+        _running_scripts.pop(job_id, None)
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
+
+
+def stop_script(job_id, who="someone"):
+    proc = _running_scripts.get(job_id)
+    if not proc:
+        return False
+    _stopped_jobs[job_id] = who
+    _kill_tree(proc)
+    return True
 _purchase_update_jobs = {}
 DEFAULT_FRONTEND = (
     BASE if (BASE / "index.html").is_file() else BASE / "RupeeBiz Hub Frontend"
@@ -1030,8 +1087,12 @@ def _provider_download_config(provider: str, operation: str):
 
 
 def _find_provider_download_report(job, operation, started_ns, business_date=None, date_from=None, date_to=None):
+    # MROBO / RealROBO centralized files live on Z:, in the folder of the report's date:
+    # Z:\1. Reports\<year>\<MM.Month>\<mrobo|REALROBO>\<d-m-yyyy>
+    provider = "mrobo" if job.get("label") == "MROBO" else "realrobo"
     if operation == "stat":
-        standard_report = job["report"].parent / centralized_name(job["label"] + " Statistics", business_date)
+        standard_report = (provider_date_path(provider, business_date or date.today())
+                           / centralized_name(job["label"] + " Statistics", business_date))
         candidates = [standard_report]
         candidates.extend(
             standard_report.parent.glob(
@@ -1039,9 +1100,10 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
             )
         )
     elif operation == "export":
+        folder = provider_date_path(provider, business_date or date.today())
         candidates = list(
-            job["folder"].glob("*" + Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
-        )
+            folder.glob("*" + Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
+        ) if folder.is_dir() else []
     elif operation == "transactions":
         # Every API goes into the day's workbook on Z:, one sheet per API ID:
         # Z:\1. Reports\<year>\<MM.Month>\API\API <date>.xlsx (month of the From date).
@@ -1050,7 +1112,8 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
                       if not path.name.startswith(".")] if api_folder.is_dir() else []
     else:
         output_name = Path(centralized_name(job["label"] + " Purchase", date_from, date_to)).stem
-        candidates = list(job["folder"].glob("*" + output_name + "*.xlsx"))
+        folder = provider_date_path(provider, date_from or business_date or date.today())
+        candidates = list(folder.glob("*" + output_name + "*.xlsx")) if folder.is_dir() else []
 
     new_reports = [
         path
@@ -1118,23 +1181,24 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
         script_env["RUPEEBIZ_REPORT_DATE"] = business_date.isoformat()
 
     try:
-        result = subprocess.run(
+        result = _run_script(
+            job_id,
             [str(PLAYWRIGHT_PYTHON), str(job["script"])],
+            timeout,
             cwd=str(job["script"].parent),
             stdin=subprocess.DEVNULL,
-            capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             env=script_env,
-            timeout=timeout,
-            check=False,
         )
         log_file = progress_file.with_suffix(".log")
         try:
             log_file.write_text((result.stdout or "") + "\n" + (result.stderr or ""), encoding="utf-8")
         except OSError:
             pass
+        if job_id in _stopped_jobs:
+            raise RuntimeError(f"Stopped by {_stopped_jobs.pop(job_id)}.")
         if result.returncode != 0:
             raise RuntimeError(_short_failure(job["label"], operation, result, progress_file))
 
@@ -1325,18 +1389,19 @@ def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
     script_env["PYTHONUTF8"] = "1"
     script_env["RUPEEBIZ_PROGRESS_FILE"] = str(progress_file)
     try:
-        result = subprocess.run(
+        result = _run_script(
+            job_id,
             [str(PLAYWRIGHT_PYTHON), str(job["script"])],
+            45 * 60,
             cwd=str(job["script"].parent),
             stdin=subprocess.DEVNULL,
-            capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             env=script_env,
-            timeout=45 * 60,
-            check=False,
         )
+        if job_id in _stopped_jobs:
+            raise RuntimeError(f"Stopped by {_stopped_jobs.pop(job_id)}.")
         output = (result.stdout or "") + ("\n" + result.stderr if result.stderr else "")
         with _purchase_update_jobs_lock:
             _purchase_update_jobs[job_id].update(
@@ -1367,7 +1432,8 @@ def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
             _purchase_update_jobs[job_id].update(
                 {
                     "status": "failed",
-                    "detail": f"Could not run {job['label']} purchase updater: {exc}",
+                    "detail": (str(exc) if str(exc).startswith("Stopped by")
+                               else f"Could not run {job['label']} purchase updater: {exc}"),
                 }
             )
     finally:
@@ -1547,6 +1613,400 @@ def generated_report_infographic(workbook: UploadFile = File(...)):
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
+# =========================================================
+# Sign-in: password, then a 6-digit code from an authenticator app
+# =========================================================
+class LoginBody(BaseModel):
+    username: str
+    password: str
+
+
+class CodeBody(BaseModel):
+    code: str
+
+
+def _client(request: Request):
+    return (request.client.host if request.client else ""), request.headers.get("user-agent", "")
+
+
+def _set_session_cookie(response, token, hours):
+    response.set_cookie(hub_auth.SESSION_COOKIE, token, max_age=int(hours * 3600), httponly=True,
+                        samesite="strict", path="/")
+
+
+def _session(request: Request):
+    return (getattr(request.state, "hub_session", None)
+            or hub_auth.get_session(request.cookies.get(hub_auth.SESSION_COOKIE)))
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    session = _session(request)
+    if not session:
+        return JSONResponse({"signed_in": False}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"signed_in": session["stage"] == "full", "stage": session["stage"],
+                         "username": session["username"], "display_name": session["display_name"],
+                         "role": session["role"], "two_step_ready": session["totp_enabled"]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginBody, request: Request):
+    ip, agent = _client(request)
+    try:
+        user = hub_auth.check_password_login(body.username, body.password)
+    except hub_auth.AuthError as error:
+        hub_auth.log_activity("Sign-in failed (password)", username=body.username[:64], method="POST",
+                              path="/api/auth/login", status=401, ip=ip, user_agent=agent,
+                              details={"reason": str(error)})
+        raise HTTPException(401, str(error)) from None
+    if not hub_auth.two_step_required():
+        # Password-only sign-in (2-step is switched off: RUPEEBIZ_HUB_TWO_STEP is not "on").
+        token = hub_auth.create_session(user["id"], "full", ip, agent)
+        hub_auth.mark_signed_in(user["id"])
+        session = {"user_id": user["id"], "username": user["username"], "role": user["role"]}
+        hub_auth.log_activity("Signed in", session=session, method="POST", path="/api/auth/login",
+                              status=200, ip=ip, user_agent=agent)
+        response = JSONResponse({"next": "done", "signed_in": True, "role": user["role"],
+                                 "username": user["username"], "display_name": user["display_name"]})
+        _set_session_cookie(response, token, hub_auth.SESSION_HOURS)
+        return response
+    who = {"user_id": user["id"], "username": user["username"], "role": user["role"]}
+    if hub_auth.two_step_mode() == "email" and not (user.get("email") or "").strip():
+        hub_auth.log_activity("Sign-in stopped: no email address for the code", session=who, method="POST",
+                              path="/api/auth/login", status=403, ip=ip, user_agent=agent)
+        raise HTTPException(403, "No email address is set for this account. Ask the admin to add one in manage_users.bat.")
+    token = hub_auth.create_session(user["id"], "password", ip, agent)
+    hub_auth.log_activity("Password accepted, waiting for 2-step code", session=who, method="POST",
+                          path="/api/auth/login", status=200, ip=ip, user_agent=agent)
+    if hub_auth.two_step_mode() == "email":
+        try:
+            sent_to = hub_auth.send_email_code(token, user)
+        except hub_auth.AuthError as error:
+            hub_auth.revoke_session(token)
+            hub_auth.log_activity("Sign-in code email failed", session=who, method="POST", path="/api/auth/login",
+                                  status=502, ip=ip, user_agent=agent, details={"reason": str(error)})
+            raise HTTPException(502, str(error)) from None
+        hub_auth.log_activity("Sign-in code emailed", session=who, method="POST", path="/api/auth/login",
+                              status=200, ip=ip, user_agent=agent, details={"to": sent_to})
+        response = JSONResponse({"next": "email", "sent_to": sent_to})
+    else:
+        response = JSONResponse({"next": "code" if user["totp_enabled"] else "setup"})
+    _set_session_cookie(response, token, hub_auth.PASSWORD_STAGE_MINUTES / 60)
+    return response
+
+
+class SignupBody(BaseModel):
+    username: str
+    display_name: str | None = None
+    email: str
+    password: str
+
+
+_signups_by_ip = {}
+
+
+@app.post("/api/auth/signup")
+def auth_signup(body: SignupBody, request: Request):
+    """Create account from the sign-in page. The account starts turned off: the admin turns it on
+    in manage_users.bat (option 6) before it can sign in."""
+    ip, agent = _client(request)
+    now = time.time()
+    recent = [t for t in _signups_by_ip.get(ip, []) if now - t < 3600]
+    if len(recent) >= 5:
+        raise HTTPException(429, "Too many new accounts from this computer. Try again later.")
+    if "@" not in (body.email or ""):
+        raise HTTPException(400, "Enter a valid email address.")
+    try:
+        hub_auth.create_user(body.username, body.password, "employee", (body.display_name or "").strip()[:80] or None,
+                             body.email, active=False)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    _signups_by_ip[ip] = recent + [now]
+    hub_auth.log_activity("Account created, waiting for admin to turn it on", username=body.username.strip()[:64],
+                          method="POST", path="/api/auth/signup", status=200, ip=ip, user_agent=agent)
+    return {"ok": True}
+
+
+@app.post("/api/auth/email/resend")
+def auth_email_resend(request: Request):
+    ip, agent = _client(request)
+    session = _session(request)
+    if not session or session["stage"] != "password":
+        raise HTTPException(401, "Sign in with your password first.")
+    try:
+        sent_to = hub_auth.send_email_code(request.cookies.get(hub_auth.SESSION_COOKIE),
+                                           hub_auth.get_user_by_id(session["user_id"]))
+    except hub_auth.AuthError as error:
+        raise HTTPException(429 if "Wait" in str(error) else 502, str(error)) from None
+    hub_auth.log_activity("Sign-in code emailed again", session=session, method="POST",
+                          path="/api/auth/email/resend", status=200, ip=ip, user_agent=agent, details={"to": sent_to})
+    return {"sent_to": sent_to}
+
+
+@app.post("/api/auth/email/verify")
+def auth_email_verify(body: CodeBody, request: Request):
+    ip, agent = _client(request)
+    old_token = request.cookies.get(hub_auth.SESSION_COOKIE)
+    session = _session(request)
+    if not session or session["stage"] != "password":
+        raise HTTPException(401, "Sign in with your password first.")
+    try:
+        hub_auth.check_email_code(old_token, session["user_id"], body.code)
+    except hub_auth.AuthError as error:
+        hub_auth.log_activity("Sign-in failed (email code)", session=session, method="POST",
+                              path="/api/auth/email/verify", status=401, ip=ip, user_agent=agent,
+                              details={"reason": str(error)})
+        raise HTTPException(401, str(error)) from None
+    hub_auth.revoke_session(old_token)
+    token = hub_auth.create_session(session["user_id"], "full", ip, agent)
+    hub_auth.log_activity("Signed in (email code)", session=session, method="POST",
+                          path="/api/auth/email/verify", status=200, ip=ip, user_agent=agent)
+    response = JSONResponse({"signed_in": True, "role": session["role"], "username": session["username"],
+                             "display_name": session["display_name"]})
+    _set_session_cookie(response, token, hub_auth.SESSION_HOURS)
+    return response
+
+
+@app.get("/api/auth/totp/setup")
+def auth_totp_setup(request: Request):
+    session = _session(request)
+    if not session or session["stage"] != "password":
+        raise HTTPException(401, "Sign in with your password first.")
+    if session["totp_enabled"]:
+        raise HTTPException(409, "2-step verification is already set up. Enter the code from your app.")
+    secret = hub_auth.start_two_step_setup(session["user_id"])
+    return JSONResponse({"secret": " ".join(secret[i:i + 4] for i in range(0, len(secret), 4)),
+                         "uri": hub_auth.otpauth_uri(session["username"], secret),
+                         "issuer": hub_auth.ISSUER, "account": session["username"]},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/auth/totp/verify")
+def auth_totp_verify(body: CodeBody, request: Request):
+    ip, agent = _client(request)
+    old_token = request.cookies.get(hub_auth.SESSION_COOKIE)
+    session = _session(request)
+    if not session or session["stage"] != "password":
+        raise HTTPException(401, "Sign in with your password first.")
+    first_time = not session["totp_enabled"]
+    try:
+        hub_auth.check_code(session["user_id"], body.code)
+    except hub_auth.AuthError as error:
+        hub_auth.log_activity("Sign-in failed (2-step code)", session=session, method="POST",
+                              path="/api/auth/totp/verify", status=401, ip=ip, user_agent=agent)
+        raise HTTPException(401, str(error)) from None
+    hub_auth.revoke_session(old_token)
+    token = hub_auth.create_session(session["user_id"], "full", ip, agent)
+    hub_auth.log_activity("Signed in" + (" (2-step set up)" if first_time else ""), session=session,
+                          method="POST", path="/api/auth/totp/verify", status=200, ip=ip, user_agent=agent)
+    response = JSONResponse({"signed_in": True, "role": session["role"], "username": session["username"],
+                             "display_name": session["display_name"]})
+    _set_session_cookie(response, token, hub_auth.SESSION_HOURS)
+    return response
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    ip, agent = _client(request)
+    session = _session(request)
+    hub_auth.revoke_session(request.cookies.get(hub_auth.SESSION_COOKIE))
+    if session:
+        hub_auth.log_activity("Signed out", session=session, method="POST", path="/api/auth/logout",
+                              status=200, ip=ip, user_agent=agent)
+    response = JSONResponse({"signed_in": False})
+    response.delete_cookie(hub_auth.SESSION_COOKIE, path="/")
+    return response
+
+
+@app.get("/api/admin/activity")
+def admin_activity(request: Request, limit: int = 200, user: str | None = None):
+    session = _session(request)
+    if not session or session["role"] != "admin":
+        raise HTTPException(403, "Only admins can see the activity log.")
+    return JSONResponse({"rows": hub_auth.recent_activity(limit, user)}, headers={"Cache-Control": "no-store"})
+
+
+# ---------- Scheduled downloads (Schedule page) ----------
+
+def _scheduled_step(provider, operation, report_date, account=""):
+    """Start one step for the scheduler, exactly like pressing its button."""
+    try:
+        if operation == "update":
+            return "update", start_purchase_update(provider)["job_id"]
+        dates = ({"business_date": report_date, "date_from": None, "date_to": None}
+                 if operation in ("stat", "export")
+                 else {"business_date": None, "date_from": report_date, "date_to": report_date})
+        started = start_provider_download(provider, operation, account=account, single_mode=None,
+                                          apis_password=APIS_PAGE_PASSWORD, **dates)
+    except HTTPException as error:
+        if error.status_code == 409:
+            raise hub_scheduler.Scheduler.BusyError() from None
+        raise RuntimeError(error.detail) from None
+    return "download", started["job_id"]
+
+
+def _scheduled_wait(handle):
+    kind, job_id = handle
+    jobs, lock = ((_purchase_update_jobs, _purchase_update_jobs_lock) if kind == "update"
+                  else (_provider_download_jobs, _provider_download_jobs_lock))
+    while True:
+        with lock:
+            job = dict(jobs.get(job_id) or {})
+        if not job:
+            return "failed", "The job was lost."
+        if job.get("status") != "running":
+            return job.get("status", "failed"), job.get("detail") or ""
+        time.sleep(5)
+
+
+def _scheduled_api_providers():
+    """APIs with at least one Active ID, in the APIs page order."""
+    try:
+        values = dotenv_values(PROVIDER_ENV_FILE) if PROVIDER_ENV_FILE.is_file() else {}
+    except OSError:
+        values = {}
+    active = set()
+    for row, (_, slot) in api_portal_slots(values).items():
+        provider = _api_download_key(slot.rsplit("_", 1)[0])
+        if provider in PROVIDER_TRANSACTION_JOBS and api_row_state(values, row) == "active":
+            active.add(provider)
+    return [provider for provider in PROVIDER_TRANSACTION_JOBS if provider in active]
+
+
+def _scheduler_log(action, details):
+    hub_auth.log_activity(action, username="scheduler", method="SCHEDULE", path="/schedule", details=details)
+
+
+hub_scheduler.JOBS.update({f"apis:{key}": f"{job['label']} (all its active IDs)"
+                           for key, job in PROVIDER_TRANSACTION_JOBS.items()})
+def _scheduled_stop(handle, who):
+    return stop_script(handle[1], who) if handle else False
+
+
+_scheduler = hub_scheduler.Scheduler(_scheduled_step, _scheduled_wait, _scheduled_api_providers, _scheduler_log,
+                                     stop_step=_scheduled_stop)
+
+
+@app.on_event("startup")
+def _start_scheduler():
+    _scheduler.start()  # database down: the watcher keeps retrying every 30 seconds
+
+
+class ScheduleBody(BaseModel):
+    job: str
+    time: str
+    days: list[str]
+    date_rule: str = "yesterday"
+
+
+# Who may set timers. For now everyone signed in; later e.g. ("admin",) to limit it.
+SCHEDULE_EDIT_ROLES = ("admin", "employee")
+
+
+def _schedule_admin(request: Request):
+    session = _session(request)
+    if not session or session["role"] not in SCHEDULE_EDIT_ROLES:
+        raise HTTPException(403, "Your account cannot change timers.")
+    return session
+
+
+@app.get("/api/schedules")
+def schedules_list(request: Request):
+    session = _session(request)
+    try:
+        data = hub_scheduler.list_all()
+    except Exception as error:
+        raise HTTPException(503, f"Schedules need the database: {error.__class__.__name__}") from None
+    data["can_edit"] = bool(session and session["role"] in SCHEDULE_EDIT_ROLES)
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/schedules")
+def schedules_create(body: ScheduleBody, request: Request):
+    session = _schedule_admin(request)
+    try:
+        schedule_id = hub_scheduler.create(body.job, body.time, body.days, body.date_rule, session["username"])
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return {"id": schedule_id}
+
+
+@app.get("/api/schedules/live")
+def schedules_live():
+    """The timer run that is going on now: its steps, and the job id of the step that is running."""
+    return JSONResponse({"current": _scheduler.live()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/schedules/stop")
+def schedules_stop(request: Request):
+    session = _schedule_admin(request)
+    if not _scheduler.stop(session["username"]):
+        raise HTTPException(404, "No timer run is going on now.")
+    return {"ok": True}
+
+
+class FlowTimerBody(BaseModel):
+    time: str
+    steps: list[dict]
+
+
+@app.post("/api/schedules/flow/{provider}")
+def schedules_flow(provider: str, body: FlowTimerBody, request: Request):
+    """The one daily timer on the MROBO / RealROBO page: its steps run one after another."""
+    session = _schedule_admin(request)
+    try:
+        schedule_id = hub_scheduler.set_flow(provider, body.time, body.steps, session["username"])
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return {"id": schedule_id}
+
+
+class CardTimerBody(BaseModel):
+    job: str
+    time: str
+    date_rule: str = "yesterday"
+
+
+@app.post("/api/schedules/card")
+def schedules_card(body: CardTimerBody, request: Request):
+    """Timer box on a download card: set (or change) that card's daily time."""
+    session = _schedule_admin(request)
+    try:
+        schedule_id = hub_scheduler.set_for_job(body.job, body.time, body.date_rule, session["username"])
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return {"id": schedule_id}
+
+
+@app.post("/api/schedules/{schedule_id}/{action}")
+def schedules_action(schedule_id: int, action: str, request: Request):
+    _schedule_admin(request)
+    if action in ("on", "off"):
+        found = hub_scheduler.set_enabled(schedule_id, action == "on")
+        if action == "off":  # Pause also stops this timer's run if it is going on now
+            _scheduler.stop(_session(request)["username"], schedule_id)
+    elif action == "run-now":
+        found = _scheduler.run_now(schedule_id)
+    else:
+        raise HTTPException(404, "Unknown action.")
+    if not found:
+        raise HTTPException(404, "Schedule not found.")
+    return {"ok": True}
+
+
+@app.delete("/api/schedules/{schedule_id}")
+def schedules_delete(schedule_id: int, request: Request):
+    _schedule_admin(request)
+    if not hub_scheduler.delete(schedule_id):
+        raise HTTPException(404, "Schedule not found.")
+    return {"ok": True}
+
+
+# Outermost: every /api/ call needs a signed-in browser, and each action is logged.
+app.add_middleware(hub_auth.HubSecurityMiddleware)
+
+
 @app.get("/")
 def index():
     return FileResponse(FRONTEND / "index.html", headers={"Cache-Control": "no-store"})
@@ -1561,6 +2021,7 @@ def frontend_asset(asset: str):
         "rupeebiz-mark.png",
         "mrobo-logo.png",
         "realrobo-logo.png",
+        "qrcode.js",
     }:
         raise HTTPException(404)
     return FileResponse(FRONTEND / asset, headers={"Cache-Control": "no-store"})
@@ -1569,4 +2030,7 @@ def frontend_asset(asset: str):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8770, access_log=False)
+    # 0.0.0.0: other computers on the office network can open the hub (everyone must sign in).
+    # Set RUPEEBIZ_HUB_BIND=127.0.0.1 in .env to allow only this PC.
+    uvicorn.run(app, host=os.environ.get("RUPEEBIZ_HUB_BIND", "0.0.0.0").strip() or "0.0.0.0",
+                port=8770, access_log=False)

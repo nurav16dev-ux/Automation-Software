@@ -33,7 +33,7 @@ from retry_failed import retry_failed_once  # failed IDs run once more after the
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from report_paths import centralized_name, date_label, id_folder_name  # file names: ID name, Centralized <Report> <date>
-from provider_folders import check_files_root, keep_copy  # Z:\1. Reports\<year>\<MM.Month>\mrobo\<d-m-yyyy>
+from provider_folders import check_files_root, provider_date_path  # Z:\1. Reports\<year>\<MM.Month>\mrobo\<d-m-yyyy>
 try:
     from chrome_window import minimize_window, show_window
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -88,7 +88,7 @@ REPORT_DATE = datetime.strptime(
     "%Y-%m-%d",
 ).date()
 
-CONSOLIDATED_FILE = BASE_FOLDER / centralized_name("MROBO Export", REPORT_DATE)  # Centralized MROBO Export 06-12-2026.xlsx
+CONSOLIDATED_FILE = provider_date_path("mrobo", REPORT_DATE) / centralized_name("MROBO Export", REPORT_DATE)  # Centralized MROBO Export 06-12-2026.xlsx
 
 LOGIN_TIMEOUT = 180000
 
@@ -825,9 +825,6 @@ def export_report(page, account_name):
         raise RuntimeError("Downloaded export is missing or empty.")
     verify_downloaded_report_date(destination, REPORT_DATE)
     print("Export downloaded:", destination)
-    # Keep the downloaded sheet on Z:, in the folder of the selected business date.
-    keep_copy(destination, "mrobo", REPORT_DATE,
-              f"{folder.name} Export {date_label(REPORT_DATE)}{destination.suffix}")
     return destination
 
 # =========================================================
@@ -1825,6 +1822,7 @@ def main():
     print("Download folder:", BASE_FOLDER)
 
     check_files_root()  # stop now with a clear message if Z: is missing or read-only
+    CONSOLIDATED_FILE.parent.mkdir(parents=True, exist_ok=True)  # Z:\1. Reports\<year>\<MM.Month>\<provider>\<d-m-yyyy>
 
     results = []
 

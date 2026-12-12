@@ -13,7 +13,62 @@
 
 <body>
 
-<main class="access-landing" id="accessLanding">
+<main class="auth-screen" id="authScreen" hidden>
+    <section class="auth-card" aria-labelledby="authTitle">
+        <img class="auth-logo" src="rupeebiz-mark.png" alt="" width="48" height="48">
+        <h1 id="authTitle">Sign in to RupeeBiz Hub</h1>
+        <p class="auth-sub" id="authSub">Enter your username and password.</p>
+        <form id="authLogin" class="auth-form" autocomplete="on">
+            <label>Username<input name="username" autocomplete="username" required></label>
+            <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+            <button type="submit" class="auth-primary">Continue</button>
+            <p class="auth-switch">New here? <button type="button" class="auth-link" id="authShowSignup">Create account</button></p>
+        </form>
+        <form id="authSignup" class="auth-form" hidden>
+            <label>Full name<input name="display_name" autocomplete="name" maxlength="80"></label>
+            <label>Username<input name="username" autocomplete="username" required minlength="3" maxlength="64" pattern="[A-Za-z0-9._@\-]{3,64}" title="3-64 letters, numbers, dot, dash, underscore or @"></label>
+            <label>Email<input name="email" type="email" autocomplete="email" required></label>
+            <label>Password<input name="password" type="password" autocomplete="new-password" required minlength="10"></label>
+            <label>Confirm password<input name="confirm" type="password" autocomplete="new-password" required minlength="10"></label>
+            <button type="submit" class="auth-primary">Create account</button>
+            <p class="auth-switch">Already have an account? <button type="button" class="auth-link" data-auth-show-login>Sign in</button></p>
+        </form>
+        <form id="authSetup" class="auth-form" hidden>
+            <ol class="auth-steps">
+                <li>On your phone, open <b>Google Authenticator</b> or <b>Microsoft Authenticator</b>.</li>
+                <li>Tap <b>+</b> and scan this code.</li>
+            </ol>
+            <div class="auth-qr" id="authQr" aria-label="2-step setup QR code"></div>
+            <p class="auth-key">Can't scan? Choose "Enter a setup key", account <b id="authAccount"></b>, key <code id="authSecret"></code>, time based.</p>
+            <label>Type the 6-digit code the app shows<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]{6,7}" required></label>
+            <button type="submit" class="auth-primary">Turn on 2-step and sign in</button>
+        </form>
+        <form id="authCode" class="auth-form" hidden>
+            <label>6-digit code from your authenticator app<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]{6,7}" required></label>
+            <button type="submit" class="auth-primary">Sign in</button>
+        </form>
+        <form id="authEmail" class="auth-form" hidden>
+            <label><span id="authEmailLabel">Enter the 6-digit code we emailed you</span><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]{6,7}" required></label>
+            <button type="submit" class="auth-primary">Sign in</button>
+            <button type="button" class="auth-back" id="authResend">Resend code</button>
+        </form>
+        <p class="auth-error" id="authError" role="alert"></p>
+        <button type="button" class="auth-back" id="authBack" hidden>Use a different account</button>
+        <p class="auth-note">Every action in the hub is recorded with your name.</p>
+    </section>
+</main>
+
+<dialog class="activity-dialog" id="activityDialog" aria-labelledby="activityTitle">
+    <div class="activity-head">
+        <h2 id="activityTitle">Activity log</h2>
+        <input type="search" id="activityFilter" placeholder="Filter by user or action">
+        <button type="button" id="activityRefresh">Refresh</button>
+        <button type="button" id="activityClose" aria-label="Close">✕</button>
+    </div>
+    <div class="activity-table-wrap"><table class="activity-table"><thead><tr><th>When</th><th>User</th><th>Action</th><th>Result</th><th>From</th><th>Details</th></tr></thead><tbody id="activityRows"></tbody></table></div>
+</dialog>
+
+<main class="access-landing" id="accessLanding" hidden>
     <canvas class="access-network" id="accessNetwork" aria-hidden="true"></canvas>
     <div class="access-header">
         <button class="access-brand" type="button" data-refresh-page aria-label="Refresh RupeeBiz Central Data Hub">
@@ -113,6 +168,10 @@
             <button class="nav-item" data-page="files">
                 <span class="nav-icon" aria-hidden="true">▤</span>
                 <span>Generated Reports</span>
+            </button>
+            <button class="nav-item" data-page="schedule">
+                <span class="nav-icon" aria-hidden="true">⏰</span>
+                <span>Schedule</span>
             </button>
         </nav>
 
@@ -645,6 +704,50 @@
             </section>
 
 
+            <!-- SCHEDULE PAGE -->
+            <section class="page" id="page-schedule">
+                <div class="page-heading">
+                    <div>
+                        <h1>Schedule</h1>
+                        <p>Downloads start by themselves at the set time. Keep this PC on with run.bat and the bot Chrome open.</p>
+                    </div>
+                </div>
+                <form class="panel schedule-form" id="scheduleForm" hidden>
+                    <h2>Add a timer</h2>
+                    <div class="schedule-fields">
+                        <label>Download<select id="scheduleJob" required></select></label>
+                        <label>Time<input type="time" id="scheduleTime" required value="09:00"></label>
+                        <label>Report date<select id="scheduleDateRule">
+                            <option value="yesterday">Yesterday's date</option>
+                            <option value="today">Today's date</option>
+                        </select></label>
+                    </div>
+                    <fieldset class="schedule-days" id="scheduleDays">
+                        <legend>Days</legend>
+                    </fieldset>
+                    <div class="schedule-form-actions">
+                        <button type="submit" class="primary-button">Add timer</button>
+                        <p role="status" aria-live="polite" id="scheduleFormStatus"></p>
+                    </div>
+                </form>
+                <div class="panel">
+                    <h2>Timers</h2>
+                    <p class="schedule-note" id="scheduleNote"></p>
+                    <div class="table-responsive"><table class="schedule-table">
+                        <thead><tr><th>Download</th><th>Time</th><th>Days</th><th>Date</th><th>Last run</th><th></th></tr></thead>
+                        <tbody id="scheduleRows"></tbody>
+                    </table></div>
+                </div>
+                <div class="panel">
+                    <h2>Recent scheduled runs</h2>
+                    <div class="table-responsive"><table class="schedule-table">
+                        <thead><tr><th>Started</th><th>Download</th><th>Report date</th><th>Result</th><th>Details</th></tr></thead>
+                        <tbody id="scheduleRuns"></tbody>
+                    </table></div>
+                </div>
+            </section>
+
+
             <!-- AUDIT PAGE -->
             <section class="page" id="page-audit">
 
@@ -730,6 +833,7 @@
     </button>
 </aside>
 
+<script src="qrcode.js"></script>
 <script src="script.js"></script>
 
 </body>

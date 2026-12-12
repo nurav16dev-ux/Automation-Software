@@ -3,6 +3,24 @@
    FRONTEND PROTOTYPE
    ===================================== */
 
+/* Sign-in guard: any API call that says "Please sign in" brings back the sign-in screen. */
+const hubRawFetch = window.fetch.bind(window);
+window.fetch = async (...args) => {
+    const response = await hubRawFetch(...args);
+    if (response.status === 401) {
+        const url = String(args[0] && args[0].url ? args[0].url : args[0]);
+        if (url.includes("/api/") && !url.includes("/api/auth/")) {
+            response.clone().json().then(data => {
+                // Only when someone was signed in; before sign-in the card is already showing.
+                if (data && data.login && typeof hubUser !== "undefined" && hubUser) {
+                    showAuthScreen("Your sign-in has ended. Please sign in again.");
+                }
+            }).catch(() => {});
+        }
+    }
+    return response;
+};
+
 
 /* ---------- PAGE CONFIGURATION ---------- */
 
@@ -14,6 +32,7 @@ const pages = {
     "provider-apis": "APIs",
     history: "Processing History",
     files: "Generated Reports",
+    schedule: "Schedule",
     rbdata: "RB Data Report",
     summary: "RB Summary Report",
     stock: "Daily Stock Report",
@@ -88,6 +107,7 @@ async function openApisPage() {
     }
     setupApisBatch();
     setApisLocked(false);
+    loadCardTimers();
 }
 
 
@@ -111,6 +131,7 @@ async function addApiIdPanels(password) {
         const panel = lastPanel.cloneNode(true);
         panel.querySelector("h2").textContent = item.name;
         panel.dataset.addedId = "true";
+        panel.querySelector(".card-timer")?.remove();  // gets its own timer box
         const status = panel.querySelector('[role="status"]');
         if (status) status.textContent = "";
         const button = panel.querySelector("[data-transactions-provider]");
@@ -762,6 +783,8 @@ function navigateTo(page) {
     }
 
     if (page === "files" || page === "admin-dashboard") renderReportLibrary();
+    if (page === "schedule") loadSchedules();
+    if (page === "provider-mrobo" || page === "provider-realrobo") { loadCardTimers(); pollFlowLive(); }
     if (page === "credentials") {
         if (providerCredentialsAccessPassword) {
             loadProviderCredentials();
@@ -3110,7 +3133,9 @@ function workspaceRole() {
 }
 
 function showWorkspace(restoreFocus = true) {
-    const role = workspaceRole();
+    if (typeof hubUser === "undefined" || !hubUser) return;  // not signed in yet
+    let role = workspaceRole();
+    if (role === "admin" && hubUser.role !== "admin") role = "employee";
     accessLanding.hidden = role === "employee" || role === "admin";
     employeeWorkspace.hidden = role !== "employee";
     adminWorkspace.hidden = role !== "admin";
@@ -3498,7 +3523,226 @@ function createAccessNetwork(canvas) {
 }
 
 const showAccessNetwork = createAccessNetwork(document.getElementById("accessNetwork"));
-showWorkspace(false);
+
+/* =====================================
+   SIGN-IN: password, then a 6-digit code from an authenticator app
+   ===================================== */
+const authScreen = document.getElementById("authScreen");
+// The sign-in card sits on the login page itself (animated network background, header, themes).
+const authCard = authScreen.querySelector(".auth-card");
+const accessPanel = accessLanding.querySelector(".access-panel");
+accessLanding.querySelector(".access-content").prepend(authCard);
+const authForms = { login: document.getElementById("authLogin"), setup: document.getElementById("authSetup"), code: document.getElementById("authCode"), email: document.getElementById("authEmail"), signup: document.getElementById("authSignup") };
+const authError = document.getElementById("authError");
+const authSub = document.getElementById("authSub");
+const authBack = document.getElementById("authBack");
+var hubUser = null;
+
+function authStep(step, message = "") {
+    Object.entries(authForms).forEach(([name, form]) => { form.hidden = name !== step; });
+    authSub.textContent = { login: "Enter your username and password.", setup: "Set up 2-step verification (one time only).", code: "Enter the 6-digit code from your authenticator app.", email: "Check your email for a sign-in code.", signup: "The admin turns it on before you can sign in." }[step];
+    authBack.hidden = step === "login" || step === "signup";
+    document.getElementById("authTitle").textContent = step === "signup" ? "Create your account" : "Sign in to RupeeBiz Hub";
+    authError.textContent = message;
+    const field = authForms[step].querySelector("input");
+    if (field) { if (step !== "login") field.value = ""; setTimeout(() => field.focus(), 30); }
+}
+
+function showAuthScreen(message = "") {
+    hubUser = null;
+    authScreen.hidden = true;
+    authCard.hidden = false;
+    accessPanel.hidden = true;
+    accessLanding.hidden = false;
+    employeeWorkspace.hidden = true;
+    adminWorkspace.hidden = true;
+    showAccessNetwork(true);
+    authStep("login", message);
+}
+
+async function authJson(url, body) {
+    const response = await hubRawFetch(url, {
+        method: body === undefined ? "GET" : "POST",
+        headers: body === undefined ? {} : { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: "same-origin",
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || "Something went wrong. Try again.");
+    return data;
+}
+
+async function showTwoStepSetup() {
+    const setup = await authJson("/api/auth/totp/setup");
+    document.getElementById("authAccount").textContent = setup.account;
+    document.getElementById("authSecret").textContent = setup.secret;
+    const box = document.getElementById("authQr");
+    box.textContent = "";
+    if (typeof qrcode === "function") {
+        const code = qrcode(0, "L");
+        code.addData(setup.uri);
+        code.make();
+        box.innerHTML = code.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
+    }
+    authStep("setup");
+}
+
+function applySignedInUser(user) {
+    hubUser = user;
+    authScreen.hidden = true;
+    authCard.hidden = true;
+    accessPanel.hidden = false;
+    const isAdmin = user.role === "admin";
+    document.querySelectorAll('.access-choice[data-role-route="admin"]').forEach(button => { button.hidden = !isAdmin; });
+    document.querySelectorAll(".user-info strong").forEach(el => { el.textContent = user.display_name || user.username; });
+    document.querySelectorAll(".access-header, .topbar-right").forEach(header => {
+        header.querySelector(".auth-user")?.remove();  // a different person may have signed in
+        const chip = document.createElement("div");
+        chip.className = "auth-user";
+        chip.innerHTML = `<span class="auth-user-name"></span>${isAdmin ? '<button type="button" class="auth-activity">Activity log</button>' : ""}<button type="button" class="auth-signout">Sign out</button>`;
+        chip.querySelector(".auth-user-name").textContent = `${user.display_name || user.username} · ${user.role}`;
+        header.appendChild(chip);
+    });
+    // Open the employee workspace straight away (admins can use Switch workspace for Admin).
+    if (workspaceRole() !== "admin" || !isAdmin) {
+        history.replaceState(null, "", location.pathname + location.search + "#employee");
+    }
+    showWorkspace(false);
+}
+
+authForms.login.addEventListener("submit", async event => {
+    event.preventDefault();
+    const data = new FormData(authForms.login);
+    authError.textContent = "";
+    try {
+        const result = await authJson("/api/auth/login", { username: data.get("username"), password: data.get("password") });
+        authForms.login.querySelector('[name="password"]').value = "";
+        if (result.next === "done") applySignedInUser(result);
+        else if (result.next === "email") {
+            document.getElementById("authEmailLabel").textContent = `Enter the 6-digit code sent to ${result.sent_to} (valid 5 minutes)`;
+            authStep("email");
+        }
+        else if (result.next === "setup") await showTwoStepSetup();
+        else authStep("code");
+    } catch (error) {
+        authError.textContent = error.message;
+    }
+});
+
+[authForms.setup, authForms.code, authForms.email].forEach(form => form.addEventListener("submit", async event => {
+    event.preventDefault();
+    authError.textContent = "";
+    try {
+        const url = form === authForms.email ? "/api/auth/email/verify" : "/api/auth/totp/verify";
+        const user = await authJson(url, { code: new FormData(form).get("code") });
+        applySignedInUser(user);
+    } catch (error) {
+        authError.textContent = error.message;
+        if (/sign in with your password/i.test(error.message)) authStep("login", error.message);
+    }
+}));
+
+authBack.addEventListener("click", () => authStep("login"));
+document.getElementById("authResend").addEventListener("click", async () => {
+    authError.textContent = "";
+    try {
+        const result = await authJson("/api/auth/email/resend", {});
+        authError.textContent = `A new code was sent to ${result.sent_to}.`;
+    } catch (error) {
+        authError.textContent = error.message;
+        if (/sign in with your password/i.test(error.message)) authStep("login", error.message);
+    }
+});
+
+document.addEventListener("click", async event => {
+    if (event.target.closest(".auth-signout")) {
+        await hubRawFetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+        location.hash = "";
+        showAuthScreen("You have signed out.");
+    } else if (event.target.closest(".auth-activity")) {
+        openActivityLog();
+    }
+});
+
+/* Admin: activity log (everything done in the hub, newest first) */
+const activityDialog = document.getElementById("activityDialog");
+const activityRows = document.getElementById("activityRows");
+const activityFilter = document.getElementById("activityFilter");
+let activityData = [];
+
+function renderActivity() {
+    const term = activityFilter.value.trim().toLowerCase();
+    activityRows.textContent = "";
+    activityData.filter(row => !term || `${row.username || ""} ${row.action}`.toLowerCase().includes(term)).forEach(row => {
+        const tr = document.createElement("tr");
+        const details = row.details && Object.keys(row.details).length ? JSON.stringify(row.details) : "";
+        [new Date(row.at).toLocaleString(), row.username || "-", row.action, row.status ?? "", row.ip || "", details].forEach((value, index) => {
+            const td = document.createElement("td");
+            td.textContent = value;
+            if (index === 3 && Number(value) >= 400) td.className = "activity-bad";
+            tr.appendChild(td);
+        });
+        activityRows.appendChild(tr);
+    });
+}
+
+async function openActivityLog() {
+    if (!activityDialog.open) activityDialog.showModal();
+    activityRows.innerHTML = "<tr><td colspan='6'>Loading…</td></tr>";
+    try {
+        activityData = (await authJson("/api/admin/activity?limit=500")).rows;
+        renderActivity();
+    } catch (error) {
+        activityRows.innerHTML = "";
+        const tr = document.createElement("tr");
+        tr.innerHTML = "<td colspan='6'></td>";
+        tr.firstChild.textContent = error.message;
+        activityRows.appendChild(tr);
+    }
+}
+activityFilter.addEventListener("input", renderActivity);
+document.getElementById("activityRefresh").addEventListener("click", openActivityLog);
+document.getElementById("activityClose").addEventListener("click", () => activityDialog.close());
+
+document.getElementById("authShowSignup")?.addEventListener("click", () => {
+    authForms.signup.reset();
+    authStep("signup");
+});
+document.querySelector("[data-auth-show-login]")?.addEventListener("click", () => authStep("login"));
+authForms.signup?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const data = new FormData(authForms.signup);
+    authError.textContent = "";
+    if (data.get("password") !== data.get("confirm")) {
+        authError.textContent = "The two passwords are not the same.";
+        return;
+    }
+    try {
+        await authJson("/api/auth/signup", {
+            username: data.get("username"), display_name: data.get("display_name"),
+            email: data.get("email"), password: data.get("password")
+        });
+        const username = data.get("username");
+        authForms.signup.reset();
+        authStep("login", "");
+        authForms.login.querySelector('[name="username"]').value = username;
+        authError.classList.add("auth-ok");
+        authError.textContent = "Account created. Ask the admin to turn it on, then sign in here.";
+    } catch (error) {
+        authError.textContent = error.message;
+    }
+});
+authForms.login.addEventListener("input", () => authError.classList.remove("auth-ok"));
+
+(async function startHub() {
+    try {
+        const me = await authJson("/api/auth/me");
+        if (me.signed_in) applySignedInUser(me);
+        else showAuthScreen();
+    } catch (error) {
+        showAuthScreen(error.message);
+    }
+})();
 
 const hubHelpTopics = [
     ["How do I upload source files?", 
@@ -3931,3 +4175,452 @@ document.addEventListener("click", event => {
 });
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initSingleIdPanels);
 else initSingleIdPanels();
+
+
+/* ---------- SCHEDULE PAGE (timers that start downloads by themselves) ---------- */
+
+const SCHEDULE_DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+let scheduleTimer = null;
+
+function scheduleText(value) {
+    const span = document.createElement("span");
+    span.textContent = value == null ? "" : String(value);
+    return span.innerHTML;
+}
+
+function scheduleWhen(iso) {
+    if (!iso) return "";
+    const when = new Date(iso);
+    return when.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function scheduleStatus(status) {
+    const value = status || "not run yet";
+    const kind = value === "done" ? "ok" : (value === "failed" || value === "stopped") ? "bad"
+        : value === "partly failed" ? "warn" : "info";
+    return `<span class="schedule-status schedule-status-${kind}">${scheduleText(value)}</span>`;
+}
+
+function setupScheduleForm(jobs) {
+    const select = document.getElementById("scheduleJob");
+    if (select && !select.options.length) {
+        Object.entries(jobs).forEach(([key, label]) => select.add(new Option(label, key)));
+    }
+    const days = document.getElementById("scheduleDays");
+    if (days && !days.querySelector("input")) {
+        SCHEDULE_DAYS.forEach(([key, label]) => {
+            const item = document.createElement("label");
+            item.innerHTML = `<input type="checkbox" value="${key}" checked> ${label}`;
+            days.appendChild(item);
+        });
+    }
+}
+
+async function loadSchedules() {
+    clearTimeout(scheduleTimer);
+    const rows = document.getElementById("scheduleRows");
+    const runs = document.getElementById("scheduleRuns");
+    const note = document.getElementById("scheduleNote");
+    if (!rows) return;
+    let data;
+    try {
+        const response = await fetch("/api/schedules", { cache: "no-store" });
+        data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || "Could not load the schedules.");
+    } catch (error) {
+        note.textContent = error.message;
+        return;
+    }
+    setupScheduleForm(data.jobs || {});
+    document.getElementById("scheduleForm").hidden = !data.can_edit;
+    note.textContent = data.can_edit ? "" : "Your account cannot add or change timers.";
+    rows.innerHTML = data.schedules.length ? data.schedules.map(item => {
+        const days = item.days.length === 7 ? "Every day"
+            : item.days.map(day => (SCHEDULE_DAYS.find(entry => entry[0] === day) || [day, day])[1]).join(", ");
+        const actions = data.can_edit ? `
+            <button type="button" class="secondary-button" data-schedule-action="${item.enabled ? "off" : "on"}" data-schedule-id="${item.id}">${item.enabled ? "Pause" : "Turn on"}</button>
+            <button type="button" class="secondary-button" data-schedule-action="run-now" data-schedule-id="${item.id}">Run now</button>
+            <button type="button" class="secondary-button danger" data-schedule-action="delete" data-schedule-id="${item.id}">Delete</button>` : "";
+        return `<tr class="${item.enabled ? "" : "schedule-paused"}">
+            <td>${scheduleText(cardTimerName(item.job) || item.label)}${item.enabled ? "" : " <small>(paused)</small>"}</td>
+            <td>${scheduleText(item.time)}</td>
+            <td>${scheduleText(days)}</td>
+            <td>${item.date_rule === "today" ? "Today" : "Yesterday"}</td>
+            <td>${scheduleStatus(item.last_status)}${item.last_run_date && item.last_status ? ` <small>${scheduleText(item.last_run_date)}</small>` : ""}</td>
+            <td class="schedule-actions">${actions}</td></tr>`;
+    }).join("") : `<tr><td colspan="6">No timers yet.</td></tr>`;
+    runs.innerHTML = data.runs.length ? data.runs.map(run => `<tr>
+            <td>${scheduleText(scheduleWhen(run.started_at))}</td>
+            <td>${scheduleText(cardTimerName(run.job) || run.label)}</td>
+            <td>${scheduleText(run.report_date)}</td>
+            <td>${scheduleStatus(run.status)}</td>
+            <td class="schedule-detail">${scheduleText(run.detail)}</td></tr>`).join("")
+        : `<tr><td colspan="5">No scheduled runs yet.</td></tr>`;
+    // Keep the page fresh while it is open.
+    if (document.getElementById("page-schedule")?.classList.contains("active")) {
+        scheduleTimer = setTimeout(loadSchedules, 20000);
+    }
+}
+
+document.getElementById("scheduleForm")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const status = document.getElementById("scheduleFormStatus");
+    const days = [...document.querySelectorAll("#scheduleDays input:checked")].map(box => box.value);
+    status.textContent = "Saving...";
+    try {
+        const response = await fetch("/api/schedules", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                job: document.getElementById("scheduleJob").value,
+                time: document.getElementById("scheduleTime").value,
+                days,
+                date_rule: document.getElementById("scheduleDateRule").value
+            })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || "Could not save the timer.");
+        status.textContent = "Timer added.";
+        loadSchedules();
+    } catch (error) {
+        status.textContent = error.message;
+    }
+});
+
+document.getElementById("scheduleRows")?.addEventListener("click", async event => {
+    const button = event.target.closest("[data-schedule-action]");
+    if (!button) return;
+    const action = button.dataset.scheduleAction;
+    const id = button.dataset.scheduleId;
+    if (action === "delete" && !window.confirm("Delete this timer?")) return;
+    button.disabled = true;
+    try {
+        const response = await fetch(action === "delete" ? `/api/schedules/${id}` : `/api/schedules/${id}/${action}`,
+            { method: action === "delete" ? "DELETE" : "POST" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || "That did not work.");
+    } catch (error) {
+        document.getElementById("scheduleNote").textContent = error.message;
+    }
+    loadSchedules();
+});
+
+
+/* ---------- TIMER BOX ON EACH DOWNLOAD CARD ---------- */
+
+// The schedule job a card's button stands for, e.g. "mrobo:stat", "apis:rex:02".
+function cardTimerJob(button) {
+    if (button.dataset.transactionsProvider) return "apis:" + apiPanelKey(button);
+    const provider = button.dataset.downloadSource || button.dataset.purchaseReportExport;
+    const operation = button.dataset.providerOperation;
+    return provider && ["stat", "export", "purchase"].includes(operation) ? `${provider}:${operation}` : "";
+}
+
+function cardTimerName(job) {
+    const button = [...document.querySelectorAll(".provider-operations .panel button")].find(b => cardTimerJob(b) === job);
+    const title = button?.closest(".panel")?.querySelector("h2")?.textContent || "";
+    if (!title) return "";
+    if (job.startsWith("apis:")) return title;
+    if (job.startsWith("flow:")) return "";
+    return (job.startsWith("mrobo:") ? "MROBO " : "RealROBO ") + title;
+}
+
+function addCardTimerBoxes() {
+    const panels = [];
+    // MROBO / RealROBO use one daily flow timer for the whole page (see flowTimer below).
+    document.querySelectorAll("#apisContent .panel [data-transactions-provider]").forEach(button => {
+        const job = cardTimerJob(button);
+        const panel = button.closest(".panel");
+        if (!job || !panel || panel.closest(".single-id-panel")) return;
+        panels.push([panel, job]);
+    });
+    const shared = document.querySelector("#apisContent .apis-shared-dates");
+    if (shared) panels.push([shared, "apis:all"]);
+    panels.forEach(([panel, job]) => {
+        let box = panel.querySelector(".card-timer");
+        if (box && box.dataset.timerJob === job) return;
+        box?.remove();
+        box = document.createElement("div");
+        box.className = "card-timer";
+        box.dataset.timerJob = job;
+        box.innerHTML = `
+            <div class="card-timer-head"><span aria-hidden="true">⏰</span> ${job === "apis:all" ? "Daily timer for all active APIs" : "Daily timer"}</div>
+            <div class="card-timer-row">
+                <input type="time" class="form-select" aria-label="Time">
+                <select class="form-select" aria-label="Report date">
+                    <option value="yesterday">Yesterday's date</option>
+                    <option value="today">Today's date</option>
+                </select>
+            </div>
+            <div class="card-timer-row">
+                <button type="button" class="secondary-button" data-card-timer="save">Set timer</button>
+                <button type="button" class="secondary-button danger" data-card-timer="remove" hidden>Remove</button>
+            </div>
+            <p class="card-timer-status" role="status" aria-live="polite"></p>`;
+        box.addEventListener("click", event => {
+            const action = event.target.closest("[data-card-timer]")?.dataset.cardTimer;
+            if (action) saveCardTimer(box, action);
+        });
+        panel.appendChild(box);
+    });
+}
+
+function fillCardTimers(data) {
+    const byJob = {};
+    (data.schedules || []).forEach(item => (byJob[item.job] = byJob[item.job] || []).push(item));
+    document.querySelectorAll(".card-timer").forEach(box => {
+        const list = byJob[box.dataset.timerJob] || [];
+        const timer = list[0];
+        const time = box.querySelector("input[type=time]");
+        const rule = box.querySelector("select");
+        const status = box.querySelector(".card-timer-status");
+        box.dataset.timerIds = list.map(item => item.id).join(",");
+        time.value = timer ? timer.time : "";
+        rule.value = timer ? timer.date_rule : "yesterday";
+        box.classList.toggle("is-set", Boolean(timer && timer.enabled));
+        box.querySelector('[data-card-timer="remove"]').hidden = !timer || !data.can_edit;
+        box.querySelector('[data-card-timer="save"]').hidden = !data.can_edit;
+        time.disabled = rule.disabled = !data.can_edit;
+        let text = "No timer set.";
+        if (timer) {
+            text = timer.enabled ? `Runs every day at ${timer.time}` : `Paused (set for ${timer.time})`;
+            if (timer.days.length !== 7) text = `${timer.enabled ? "Runs" : "Paused:"} at ${timer.time} on ${timer.days.join(", ")}`;
+            if (timer.last_status) text += ` · last run: ${timer.last_status}`;
+            if (list.length > 1) text += ` · ${list.length - 1} more on the Schedule page`;
+        }
+        status.textContent = text;
+    });
+}
+
+async function loadCardTimers() {
+    addCardTimerBoxes();
+    addFlowTimers();
+    try {
+        const response = await fetch("/api/schedules", { cache: "no-store" });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || "Could not load the timers.");
+        fillCardTimers(data);
+        fillFlowTimers(data);
+    } catch (error) {
+        document.querySelectorAll(".card-timer-status").forEach(status => (status.textContent = error.message));
+    }
+}
+
+async function saveCardTimer(box, action) {
+    const status = box.querySelector(".card-timer-status");
+    const time = box.querySelector("input[type=time]").value;
+    try {
+        let response;
+        if (action === "save") {
+            if (!time) throw new Error("Choose a time first.");
+            response = await fetch("/api/schedules/card", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ job: box.dataset.timerJob, time, date_rule: box.querySelector("select").value })
+            });
+        } else {
+            const id = (box.dataset.timerIds || "").split(",")[0];
+            if (!id) return;
+            response = await fetch(`/api/schedules/${id}`, { method: "DELETE" });
+        }
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 404 && data.detail === "Not Found") {
+            throw new Error("The hub is still running the old version. Close run.bat, open it again, then refresh this page.");
+        }
+        if (!response.ok) throw new Error(data.detail || "That did not work.");
+    } catch (error) {
+        status.textContent = error.message;
+        return;
+    }
+    loadCardTimers();
+}
+
+
+/* ---------- ONE DAILY TIMER FOR THE MROBO / REALROBO PAGE ---------- */
+// Steps run one after another: each starts when the one before it has finished.
+
+const PURCHASE_UPDATE_JOBS_URL = "/api/providers/purchase-update/jobs/";
+const FLOW_STEPS = [["update", "Update Purchase", false], ["stat", "Statistics", true],
+    ["purchase", "Purchase Report", true], ["export", "Export Report", true]];
+
+function addFlowTimers() {
+    ["mrobo", "realrobo"].forEach(provider => {
+        const page = document.getElementById("page-provider-" + provider);
+        if (!page || page.querySelector(".flow-timer")) return;
+        const panel = document.createElement("div");
+        panel.className = "panel flow-timer";
+        panel.dataset.flowProvider = provider;
+        panel.innerHTML = `
+            <div class="flow-timer-head">
+                <h2><span aria-hidden="true">⏰</span> Daily auto-run</h2>
+                <label class="flow-timer-time">Start time <input type="time" class="form-select" data-flow-time></label>
+            </div>
+            <p class="flow-timer-hint">At this time every day, the ticked steps run one after another. Each step starts when the one before it finishes.</p>
+            <ol class="flow-timer-steps">${FLOW_STEPS.map(([key, label, dated]) => `
+                <li><label class="flow-step-name"><input type="checkbox" data-flow-step="${key}" checked> ${label}</label>
+                ${dated ? `<select class="form-select" data-flow-date="${key}" aria-label="${label} date">
+                    <option value="yesterday">Yesterday's date</option><option value="today">Today's date</option></select>`
+                    : `<span class="flow-step-note">no date needed</span>`}</li>`).join("")}
+            </ol>
+            <div class="flow-timer-actions">
+                <button type="button" class="primary-button" data-flow-action="save">Save timer</button>
+                <button type="button" class="secondary-button" data-flow-action="pause" hidden>Pause</button>
+                <button type="button" class="secondary-button danger" data-flow-action="stop" hidden>Stop now</button>
+                <button type="button" class="secondary-button" data-flow-action="run-now" hidden>Run now</button>
+                <button type="button" class="secondary-button danger" data-flow-action="remove" hidden>Remove</button>
+            </div>
+            <p class="flow-timer-status" role="status" aria-live="polite"></p>`;
+        panel.addEventListener("click", event => {
+            const action = event.target.closest("[data-flow-action]")?.dataset.flowAction;
+            if (action) flowTimerAction(panel, action);
+        });
+        page.querySelector(".page-heading").after(panel);
+    });
+}
+
+function fillFlowTimers(data) {
+    document.querySelectorAll(".flow-timer").forEach(panel => {
+        const timer = (data.schedules || []).find(item => item.job === "flow:" + panel.dataset.flowProvider);
+        panel.dataset.timerId = timer ? timer.id : "";
+        panel.dataset.enabled = timer && timer.enabled ? "1" : "";
+        panel.querySelector("[data-flow-time]").value = timer ? timer.time : "";
+        const steps = timer && timer.steps ? Object.fromEntries(timer.steps.map(step => [step.operation, step])) : null;
+        FLOW_STEPS.forEach(([key]) => {
+            const box = panel.querySelector(`[data-flow-step="${key}"]`);
+            box.checked = steps ? Boolean(steps[key]) : true;
+            const date = panel.querySelector(`[data-flow-date="${key}"]`);
+            if (date) date.value = steps && steps[key] ? steps[key].date_rule : "yesterday";
+        });
+        panel.querySelectorAll("input, select").forEach(field => (field.disabled = !data.can_edit));
+        panel.querySelector('[data-flow-action="save"]').hidden = !data.can_edit;
+        ["pause", "run-now", "remove"].forEach(action =>
+            (panel.querySelector(`[data-flow-action="${action}"]`).hidden = !timer || !data.can_edit));
+        panel.querySelector('[data-flow-action="pause"]').textContent = timer && timer.enabled ? "Pause" : "Turn on";
+        panel.classList.toggle("is-set", Boolean(timer && timer.enabled));
+        let text = data.can_edit ? "No timer set. Choose a start time and press Save timer."
+            : "No timer set. Your account cannot set timers.";
+        if (timer) {
+            text = timer.enabled ? `Runs every day at ${timer.time}.` : `Paused (set for ${timer.time}).`;
+            if (timer.last_status) text += ` Last run: ${timer.last_status}${timer.last_detail ? " - " + timer.last_detail.slice(0, 300) + (timer.last_detail.length > 300 ? "..." : "") : ""}`;
+        }
+        panel.querySelector(".flow-timer-status").textContent = text;
+    });
+}
+
+async function flowTimerAction(panel, action) {
+    const status = panel.querySelector(".flow-timer-status");
+    const id = panel.dataset.timerId;
+    let url, options;
+    if (action === "save") {
+        const time = panel.querySelector("[data-flow-time]").value;
+        const steps = FLOW_STEPS.filter(([key]) => panel.querySelector(`[data-flow-step="${key}"]`).checked)
+            .map(([key]) => ({ operation: key, date_rule: panel.querySelector(`[data-flow-date="${key}"]`)?.value || "yesterday" }));
+        if (!time) { status.textContent = "Choose a start time first."; return; }
+        if (!steps.length) { status.textContent = "Tick at least one step."; return; }
+        url = "/api/schedules/flow/" + panel.dataset.flowProvider;
+        options = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ time, steps }) };
+    } else if (action === "stop") {
+        url = "/api/schedules/stop"; options = { method: "POST" };
+    } else if (!id) {
+        return;
+    } else if (action === "remove") {
+        if (!window.confirm("Remove this daily timer?")) return;
+        url = `/api/schedules/${id}`; options = { method: "DELETE" };
+    } else {
+        const verb = action === "pause" ? (panel.dataset.enabled ? "off" : "on") : "run-now";
+        url = `/api/schedules/${id}/${verb}`; options = { method: "POST" };
+    }
+    status.textContent = "Saving...";
+    try {
+        const response = await fetch(url, options);
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 404 && data.detail === "Not Found") {
+            throw new Error("The hub is still running the old version. Close run.bat, open it again, then refresh this page.");
+        }
+        if (!response.ok) throw new Error(data.detail || "That did not work.");
+    } catch (error) {
+        status.textContent = error.message;
+        return;
+    }
+    await loadCardTimers();
+    if (action === "run-now") status.textContent = "Starting... the live summary appears below in a few seconds.";
+    if (action === "stop") status.textContent = "Stopping the current run...";
+    pollFlowLive();
+}
+
+// Live view of a timer run on the MROBO / RealROBO page: step states in the timer panel,
+// and the running step's per-ID results in the same Live summary as a button download.
+let flowLiveTimer = null;
+let flowLiveLast = null;
+let flowWasRunning = false;
+
+function flowStepBadge(state) {
+    return { done: "✓ done", failed: "✗ failed", running: "● running", skipped: "– skipped", waiting: "waiting" }[state] || state;
+}
+
+async function pollFlowLive() {
+    clearTimeout(flowLiveTimer);
+    const pageOpen = ["page-provider-mrobo", "page-provider-realrobo"]
+        .some(id => document.getElementById(id)?.classList.contains("active"));
+    if (!pageOpen) return;
+    let current = null;
+    try {
+        const response = await fetch("/api/schedules/live", { cache: "no-store" });
+        if (response.ok) current = (await response.json()).current;
+    } catch {}
+    document.querySelectorAll(".flow-timer").forEach(panel => {
+        const mine = current && current.job === "flow:" + panel.dataset.flowProvider;
+        panel.querySelector('[data-flow-action="stop"]').hidden = !mine;
+        panel.classList.toggle("is-running", Boolean(mine));
+        FLOW_STEPS.forEach(([key]) => {
+            const item = panel.querySelector(`[data-flow-step="${key}"]`).closest("li");
+            let badge = item.querySelector(".flow-step-state");
+            const step = mine ? current.steps.find(entry => entry.operation === key) : null;
+            if (!step) { badge?.remove(); return; }
+            if (!badge) {
+                badge = document.createElement("span");
+                badge.className = "flow-step-state";
+                item.appendChild(badge);
+            }
+            badge.dataset.state = step.state;
+            badge.textContent = flowStepBadge(step.state) + (step.date ? ` · ${step.date.split("-").reverse().join("-")}` : "");
+            badge.title = step.detail || "";
+        });
+        if (mine) {
+            const running = current.steps.find(entry => entry.state === "running");
+            panel.querySelector(".flow-timer-status").textContent = running
+                ? `Running now: ${FLOW_STEPS.find(entry => entry[0] === running.operation)?.[1] || running.operation}`
+                : "Running now...";
+        }
+    });
+    // Per-ID live results of the running step (any timer run, also single downloads from the Schedule page).
+    if (current && current.job_id) {
+        const step = current.steps.find(entry => entry.state === "running");
+        const page = document.getElementById("page-provider-" + (step?.provider || ""));
+        const panel = page?.querySelector(".provider-operations .panel");
+        if (step && panel && page.classList.contains("active")) {
+            const url = current.kind === "update"
+                ? PURCHASE_UPDATE_JOBS_URL + encodeURIComponent(current.job_id)
+                : "/api/providers/downloads/jobs/" + encodeURIComponent(current.job_id);
+            try {
+                const response = await fetch(url, { cache: "no-store" });
+                const job = await response.json().catch(() => ({}));
+                if (response.ok) {
+                    const name = (step.provider === "mrobo" ? "MROBO " : "RealROBO ")
+                        + (FLOW_STEPS.find(entry => entry[0] === step.operation)?.[1] || step.operation);
+                    if (flowLiveLast !== current.job_id) clearProviderAccountResults(panel);
+                    flowLiveLast = current.job_id;
+                    renderProviderAccountResults(panel, Array.isArray(job.accounts) ? job.accounts : [], current.job_id,
+                        name + " (timer)", current.kind === "update" ? providerUpdateResultColumns : providerDownloadResultColumns,
+                        job.status || "running");
+                }
+            } catch {}
+        }
+    }
+    if (!current && flowWasRunning) {
+        flowLiveLast = null;
+        loadCardTimers();  // run ended: show its result on the timer panel
+    }
+    flowWasRunning = Boolean(current);
+    flowLiveTimer = setTimeout(pollFlowLive, current ? 2000 : 5000);
+}
