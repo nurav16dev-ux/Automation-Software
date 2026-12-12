@@ -28,6 +28,7 @@ from psycopg.types.json import Jsonb
 from report_database import connect_db
 
 ISSUER = "RupeeBiz Hub"
+MAIL_NAME = "RupeeBiz Automation"  # sender name and subject of the sign-in code emails
 ROLES = ("employee", "admin")
 PASSWORD_STAGE_MINUTES = 10      # time allowed between password and 2-step code
 SESSION_HOURS = 12               # a signed-in browser stays signed in this long
@@ -326,7 +327,7 @@ def _send_mail(to_address: str, subject: str, text: str):
         raise AuthError("Email codes are switched on, but RUPEEBIZ_MAIL_FROM and RUPEEBIZ_MAIL_APP_PASSWORD "
                         "are not set in .env. Ask the admin.")
     message = EmailMessage()
-    message["From"] = f"RupeeBiz Hub <{sender}>"
+    message["From"] = f"{MAIL_NAME} <{sender}>"
     message["To"] = to_address
     message["Subject"] = subject
     message.set_content(text)
@@ -353,8 +354,8 @@ def send_email_code(token: str, user) -> str:
     if row and row[0]:
         raise AuthError(f"A code was just sent. Wait {EMAIL_RESEND_SECONDS} seconds before asking for another.")
     code = f"{secrets.randbelow(1_000_000):06d}"
-    _send_mail(email, f"RupeeBiz Hub sign-in code: {code}",
-               f"Your RupeeBiz Hub sign-in code is {code}\n\n"
+    _send_mail(email, f"{MAIL_NAME} sign-in code: {code}",
+               f"Your {MAIL_NAME} sign-in code is {code}\n\n"
                f"It works for {EMAIL_CODE_MINUTES} minutes. If you did not try to sign in, tell your admin "
                "and change your password.\n")
     with connect_db() as conn:

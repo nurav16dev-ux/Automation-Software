@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Rupeebiz Central Data Hub</title>
+    <title>RupeeBiz Automation</title>
     <link rel="stylesheet" href="style.css">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -16,7 +16,7 @@
 <main class="auth-screen" id="authScreen" hidden>
     <section class="auth-card" aria-labelledby="authTitle">
         <img class="auth-logo" src="rupeebiz-mark.png" alt="" width="48" height="48">
-        <h1 id="authTitle">Sign in to RupeeBiz Hub</h1>
+        <h1 id="authTitle">Sign in to RupeeBiz Automation</h1>
         <p class="auth-sub" id="authSub">Enter your username and password.</p>
         <form id="authLogin" class="auth-form" autocomplete="on">
             <label>Username<input name="username" autocomplete="username" required></label>
@@ -71,9 +71,9 @@
 <main class="access-landing" id="accessLanding" hidden>
     <canvas class="access-network" id="accessNetwork" aria-hidden="true"></canvas>
     <div class="access-header">
-        <button class="access-brand" type="button" data-refresh-page aria-label="Refresh RupeeBiz Central Data Hub">
+        <button class="access-brand" type="button" data-refresh-page aria-label="Refresh RupeeBiz Automation">
             <img class="brand-icon" src="rupeebiz-mark.png" alt="" width="40" height="40">
-            <span>RupeeBiz Central Data Hub</span>
+            <span>RupeeBiz Automation</span>
         </button>
         <div class="theme-picker" role="group" aria-label="Appearance"><div class="theme-switch" data-current="dark"><button type="button" data-pick-theme="light" aria-label="Classic Light" title="Classic Light">☀</button><button type="button" data-pick-theme="dark" aria-label="Classic Dark" title="Classic Dark">☾</button></div><button type="button" class="theme-more" aria-expanded="false" aria-label="More themes" title="More themes">⌄</button><div class="theme-gallery" hidden><strong>Explore themes</strong><small>Your workspace. Your style.</small><div class="theme-gallery-grid"><button type="button" class="theme-tile" data-pick-theme="genz" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#eee7ff"/><rect width="24" height="66" rx="4" fill="#222222"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#c5b5ff"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#d8fa79" stroke="#222222"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#c5b5ff" stroke="#222222"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#ffb6d9" stroke="#222222"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#d8fa79"/></svg><span>Bold Gen Z</span></button><button type="button" class="theme-tile" data-pick-theme="cyberpunk" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#090b16"/><rect width="24" height="66" rx="4" fill="#20152f"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#ff00aa"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#00f5ff" stroke="#20152f"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#ff00aa" stroke="#20152f"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#8b5cf6" stroke="#20152f"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#00f5ff"/></svg><span>Cyberpunk</span></button><button type="button" class="theme-tile" data-pick-theme="liquid" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#dce8fa"/><rect width="24" height="66" rx="4" fill="#91b9ee"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#d7d0ff"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#ffffff" stroke="#91b9ee"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#d7d0ff" stroke="#91b9ee"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#e8f3ff" stroke="#91b9ee"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#ffffff"/></svg><span>Liquid Gloss</span></button><button type="button" class="theme-tile" data-pick-theme="gold" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#101010"/><rect width="24" height="66" rx="4" fill="#242424"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#f2d99b"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#d4af37" stroke="#242424"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#f2d99b" stroke="#242424"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#8c7135" stroke="#242424"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#d4af37"/></svg><span>Midnight Gold</span></button><button type="button" class="theme-tile" data-pick-theme="pastel" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#fff8f3"/><rect width="24" height="66" rx="4" fill="#b49cda"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#ddd6fe"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#fce7f3" stroke="#b49cda"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#ddd6fe" stroke="#b49cda"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#bbf7d0" stroke="#b49cda"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#fce7f3"/></svg><span>Pastel Studio</span></button></div></div></div>
     </div>
@@ -100,9 +100,9 @@
 
 <main class="admin-workspace" id="adminWorkspace" hidden>
     <header class="access-header">
-        <button class="access-brand" type="button" data-refresh-page aria-label="Refresh RupeeBiz Central Data Hub">
+        <button class="access-brand" type="button" data-refresh-page aria-label="Refresh RupeeBiz Automation">
             <img class="brand-icon" src="rupeebiz-mark.png" alt="" width="40" height="40">
-            <span>RupeeBiz Central Data Hub</span>
+            <span>RupeeBiz Automation</span>
         </button>
         <div class="theme-picker" role="group" aria-label="Appearance"><div class="theme-switch" data-current="dark"><button type="button" data-pick-theme="light" aria-label="Classic Light" title="Classic Light">☀</button><button type="button" data-pick-theme="dark" aria-label="Classic Dark" title="Classic Dark">☾</button></div><button type="button" class="theme-more" aria-expanded="false" aria-label="More themes" title="More themes">⌄</button><div class="theme-gallery" hidden><strong>Explore themes</strong><small>Your workspace. Your style.</small><div class="theme-gallery-grid"><button type="button" class="theme-tile" data-pick-theme="genz" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#eee7ff"/><rect width="24" height="66" rx="4" fill="#222222"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#c5b5ff"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#d8fa79" stroke="#222222"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#c5b5ff" stroke="#222222"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#ffb6d9" stroke="#222222"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#d8fa79"/></svg><span>Bold Gen Z</span></button><button type="button" class="theme-tile" data-pick-theme="cyberpunk" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#090b16"/><rect width="24" height="66" rx="4" fill="#20152f"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#ff00aa"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#00f5ff" stroke="#20152f"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#ff00aa" stroke="#20152f"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#8b5cf6" stroke="#20152f"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#00f5ff"/></svg><span>Cyberpunk</span></button><button type="button" class="theme-tile" data-pick-theme="liquid" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#dce8fa"/><rect width="24" height="66" rx="4" fill="#91b9ee"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#d7d0ff"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#ffffff" stroke="#91b9ee"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#d7d0ff" stroke="#91b9ee"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#e8f3ff" stroke="#91b9ee"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#ffffff"/></svg><span>Liquid Gloss</span></button><button type="button" class="theme-tile" data-pick-theme="gold" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#101010"/><rect width="24" height="66" rx="4" fill="#242424"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#f2d99b"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#d4af37" stroke="#242424"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#f2d99b" stroke="#242424"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#8c7135" stroke="#242424"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#d4af37"/></svg><span>Midnight Gold</span></button><button type="button" class="theme-tile" data-pick-theme="pastel" aria-pressed="false"><svg viewBox="0 0 120 66" aria-hidden="true"><rect width="120" height="66" rx="5" fill="#fff8f3"/><rect width="24" height="66" rx="4" fill="#b49cda"/><rect x="30" y="8" width="83" height="15" rx="3" fill="#ddd6fe"/><rect x="30" y="29" width="25" height="18" rx="3" fill="#fce7f3" stroke="#b49cda"/><rect x="58" y="29" width="25" height="18" rx="3" fill="#ddd6fe" stroke="#b49cda"/><rect x="86" y="29" width="25" height="18" rx="3" fill="#bbf7d0" stroke="#b49cda"/><rect x="30" y="52" width="83" height="8" rx="2" fill="#fce7f3"/></svg><span>Pastel Studio</span></button></div></div></div>
         <button type="button" class="workspace-switch" data-role-route="">Switch workspace</button>
@@ -144,11 +144,11 @@
     <!-- SIDEBAR -->
     <aside class="sidebar" id="sidebar">
 
-        <a class="brand brand-home" href="#employee" data-refresh-page aria-label="Refresh RupeeBiz Central Data Hub">
+        <a class="brand brand-home" href="#employee" data-refresh-page aria-label="Refresh RupeeBiz Automation">
             <img class="brand-icon" src="rupeebiz-mark.png" alt="" width="40" height="40">
             <div class="brand-text">
                 <h2>Rupeebiz</h2>
-                <span>Central Data Hub</span>
+                <span>Automation</span>
             </div>
         </a>
 

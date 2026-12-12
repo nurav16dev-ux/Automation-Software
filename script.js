@@ -3542,7 +3542,7 @@ function authStep(step, message = "") {
     Object.entries(authForms).forEach(([name, form]) => { form.hidden = name !== step; });
     authSub.textContent = { login: "Enter your username and password.", setup: "Set up 2-step verification (one time only).", code: "Enter the 6-digit code from your authenticator app.", email: "Check your email for a sign-in code.", signup: "The admin turns it on before you can sign in." }[step];
     authBack.hidden = step === "login" || step === "signup";
-    document.getElementById("authTitle").textContent = step === "signup" ? "Create your account" : "Sign in to RupeeBiz Hub";
+    document.getElementById("authTitle").textContent = step === "signup" ? "Create your account" : "Sign in to RupeeBiz Automation";
     authError.textContent = message;
     const field = authForms[step].querySelector("input");
     if (field) { if (step !== "login") field.value = ""; setTimeout(() => field.focus(), 30); }
