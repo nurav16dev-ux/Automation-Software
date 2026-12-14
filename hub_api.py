@@ -1837,6 +1837,68 @@ def activity_page(body: PageViewBody, request: Request):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- users (Admin Dashboard)
+def _require_admin(request: Request):
+    session = _session(request)
+    if not session or session.get("stage") != "full" or session["role"] != "admin":
+        raise HTTPException(403, "Only admins can manage users.")
+    return session
+
+
+@app.get("/api/admin/users")
+def admin_users(request: Request):
+    _require_admin(request)
+    rows = hub_auth.list_users()
+    users = [{"username": u, "display_name": name or "", "role": role, "active": bool(active),
+              "two_step": bool(totp), "last_login": last.isoformat() if last else None,
+              "locked": bool(locked and locked.timestamp() > time.time()), "email": email or "",
+              # Created from "Create account" and never turned on yet.
+              "waiting": not active and not last}
+             for u, name, role, active, totp, last, locked, email in rows]
+    users.sort(key=lambda user: (not user["waiting"], user["username"].lower()))
+    return JSONResponse({"users": users}, headers={"Cache-Control": "no-store"})
+
+
+class AdminUserChange(BaseModel):
+    active: bool | None = None
+    role: str | None = None
+    email: str | None = None
+    password: str | None = None
+    reset_two_step: bool = False
+
+
+@app.post("/api/admin/users/{username}")
+def admin_user_change(username: str, body: AdminUserChange, request: Request):
+    """Turn on/off, role, email or a new password for one user (what manage_users.bat does)."""
+    session = _require_admin(request)
+    me = username.strip().lower() == session["username"].lower()
+    if me and (body.active is False or (body.role and body.role != "admin")):
+        raise HTTPException(400, "You can't turn off or demote your own account.")
+    done = []
+    try:
+        if body.active is not None:
+            hub_auth.set_active(username, body.active)
+            done.append("turned on" if body.active else "turned off")
+        if body.role:
+            hub_auth.set_role(username, body.role)
+            done.append(f"role {body.role}")
+        if body.email is not None:
+            hub_auth.set_email(username, body.email)
+            done.append("email set")
+        if body.password:
+            hub_auth.reset_password(username, body.password, reset_two_step=body.reset_two_step)
+            done.append("password reset" + (" and 2-step reset" if body.reset_two_step else ""))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    if not done:
+        raise HTTPException(400, "Nothing to change.")
+    ip, agent = _client(request)
+    hub_auth.log_activity(f"User {username}: " + ", ".join(done), session=session, method="POST",
+                          path="/api/admin/users", status=200, ip=ip, user_agent=agent,
+                          details={"user": username, "changes": done})
+    return {"ok": True, "done": done}
+
+
 @app.get("/api/admin/activity")
 def admin_activity(request: Request, limit: int = 200, user: str | None = None):
     session = _session(request)

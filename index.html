@@ -116,6 +116,17 @@
                 </div>
                 <button type="button" class="primary-button" data-page="credentials">Provider Credentials</button>
             </div>
+            <div class="panel admin-users" id="adminUsers">
+                <div class="admin-users-head">
+                    <div><h2>Users</h2><p>Approve new accounts, turn people on or off, and change roles, emails and passwords.</p></div>
+                    <span class="admin-users-pending" id="adminUsersPending" hidden></span>
+                </div>
+                <p class="admin-users-status" id="adminUsersStatus" role="status" aria-live="polite"></p>
+                <div class="table-responsive"><table class="admin-users-table">
+                    <thead><tr><th>Person</th><th>Email for sign-in codes</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead>
+                    <tbody id="adminUsersRows"><tr><td colspan="6">Loading users…</td></tr></tbody>
+                </table></div>
+            </div>
             <div class="report-library" id="adminLibrary" aria-live="polite"></div>
         </section>
         <section class="page" id="page-credentials">

@@ -4911,3 +4911,41 @@ body.cyberpunk .stat-card {border-top:2px solid #00e5ff;} body.cyberpunk .stat-c
     padding: 5px 14px; border-radius: 999px; background: var(--accent-light); color: var(--accent); }
 .coming-soon h1 { margin: 4px 0 0; font-size: 26px; }
 .coming-soon p { margin: 0 0 8px; color: var(--muted); }
+
+/* ---------- Employees: simpler top bar ---------- */
+body.is-employee-user #employeeWorkspace .demo-tag,
+body.is-employee-user #employeeWorkspace #notificationBtn,
+body.is-employee-user #employeeWorkspace .workspace-switch,
+body.is-employee-user #employeeWorkspace .auth-user-name { display: none !important; }
+
+/* ---------- Admin Dashboard: Users ---------- */
+.admin-users { margin-bottom: 22px; }
+.admin-users-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.admin-users-head h2 { margin: 0; }
+.admin-users-head p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.admin-users-pending { font-size: 12px; font-weight: 700; padding: 5px 12px; border-radius: 999px;
+    background: var(--orange-light); color: var(--orange); }
+.admin-users-status { min-height: 18px; margin: 10px 0; font-size: 13px; color: var(--accent); }
+.admin-users-table { width: 100%; border-collapse: collapse; }
+.admin-users-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+    padding: 10px; border-bottom: 1px solid var(--border); }
+.admin-users-table td { padding: 12px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; font-size: 14px; }
+.admin-users-table td small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.admin-users-table tr.is-waiting td { background: color-mix(in srgb, var(--orange-light) 60%, transparent); }
+.admin-users-table tr.is-off td { opacity: .65; }
+.admin-users-table .form-select { margin: 0; padding-top: 7px; padding-bottom: 7px; font-size: 13px; }
+.admin-user-email { display: flex; gap: 6px; min-width: 240px; }
+.admin-user-email input { flex: 1; min-width: 0; }
+.admin-user-state { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.admin-user-state[data-state="on"] { background: var(--green-light); color: var(--green); }
+.admin-user-state[data-state="off"] { background: var(--red-light); color: var(--red); }
+.admin-user-state[data-state="waiting"] { background: var(--orange-light); color: var(--orange); }
+.admin-user-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.admin-users-table .danger { color: var(--red); }
+.admin-user-password { display: flex; gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-top: 8px; }
+.admin-user-password[hidden] { display: none; }
+.admin-user-password input[type=password] { width: 220px; }
+.admin-user-password label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.admin-users-table [data-user-role] { min-width: 118px; }
+.admin-user-actions { flex-wrap: nowrap; }
+.admin-users-table td:first-child { min-width: 130px; }

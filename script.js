@@ -824,6 +824,7 @@ function navigateTo(page) {
     }
 
     if (page === "files" || page === "admin-dashboard") renderReportLibrary();
+    if (page === "admin-dashboard") loadAdminUsers();
     if (page === "schedule") { loadSchedules(); pollFlowLive(); }
     if (page === "history") loadSchedules();
     if (page === "provider-mrobo" || page === "provider-realrobo") { loadCardTimers(); pollFlowLive(); }
@@ -3677,6 +3678,7 @@ function applySignedInUser(user) {
     authCard.hidden = true;
     accessPanel.hidden = false;
     const isAdmin = user.role === "admin";
+    document.body.classList.toggle("is-employee-user", !isAdmin);  // employees: no demo tag, bell or workspace switch
     document.querySelectorAll('.access-choice[data-role-route="admin"]').forEach(button => { button.hidden = !isAdmin; });
     document.querySelectorAll(".user-info strong").forEach(el => { el.textContent = user.display_name || user.username; });
     document.querySelectorAll(".access-header, .topbar-right").forEach(header => {
@@ -4839,6 +4841,100 @@ async function pollFlowLive() {
     flowWasRunning = Boolean(current);
     flowLiveTimer = setTimeout(pollFlowLive, current ? 2000 : 5000);
 }
+
+
+/* ---------- USERS ON THE ADMIN DASHBOARD (what manage_users.bat does) ---------- */
+function adminEsc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+}
+
+async function loadAdminUsers(message = "") {
+    const rows = document.getElementById("adminUsersRows");
+    const status = document.getElementById("adminUsersStatus");
+    if (!rows) return;
+    let users;
+    try {
+        const response = await fetch("/api/admin/users", { cache: "no-store" });
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 404) throw new Error("Close run.bat, open it again, then refresh this page to manage users here.");
+        if (!response.ok) throw new Error(data.detail || "Could not load the users.");
+        users = data.users || [];
+    } catch (error) {
+        rows.innerHTML = `<tr><td colspan="6">${adminEsc(error.message)}</td></tr>`;
+        return;
+    }
+    status.textContent = message;
+    const me = (hubUser?.username || "").toLowerCase();
+    const waiting = users.filter(user => user.waiting).length;
+    const pending = document.getElementById("adminUsersPending");
+    pending.hidden = !waiting;
+    pending.textContent = `${waiting} waiting for approval`;
+    rows.innerHTML = users.length ? users.map(user => {
+        const self = user.username.toLowerCase() === me;
+        const state = user.waiting ? ["waiting", "Waiting for approval"] : user.active ? ["on", "On"] : ["off", "Off"];
+        const last = user.last_login ? new Date(user.last_login).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "Never";
+        const toggle = self ? "" : user.waiting
+            ? `<button type="button" class="primary-button" data-user-act="approve">Approve</button>`
+            : `<button type="button" class="secondary-button${user.active ? " danger" : ""}" data-user-act="${user.active ? "off" : "on"}">${user.active ? "Turn off" : "Turn on"}</button>`;
+        return `<tr data-user="${adminEsc(user.username)}" class="${user.waiting ? "is-waiting" : ""}${!user.active && !user.waiting ? " is-off" : ""}">
+            <td><strong>${adminEsc(user.display_name || user.username)}</strong><small>${adminEsc(user.username)}${self ? " · you" : ""}</small></td>
+            <td><div class="admin-user-email"><input type="email" class="form-select" value="${adminEsc(user.email)}" placeholder="name@example.com" data-user-email aria-label="Email for ${adminEsc(user.username)}"><button type="button" class="secondary-button" data-user-act="email">Save</button></div></td>
+            <td><select class="form-select" data-user-role ${self ? "disabled" : ""} aria-label="Role for ${adminEsc(user.username)}">
+                <option value="employee" ${user.role === "employee" ? "selected" : ""}>Employee</option>
+                <option value="admin" ${user.role === "admin" ? "selected" : ""}>Admin</option></select></td>
+            <td><span class="admin-user-state" data-state="${state[0]}">${state[1]}</span>${user.locked ? '<small>Locked after wrong passwords</small>' : ""}</td>
+            <td>${adminEsc(last)}</td>
+            <td><div class="admin-user-actions">${toggle}<button type="button" class="secondary-button" data-user-act="password">Reset password</button></div>
+                <div class="admin-user-password" hidden>
+                    <input type="password" class="form-select" data-user-password placeholder="New password (10+ letters and numbers)" autocomplete="new-password" aria-label="New password">
+                    <label><input type="checkbox" data-user-two-step> Also reset 2-step</label>
+                    <button type="button" class="primary-button" data-user-act="password-save">Set password</button>
+                </div></td></tr>`;
+    }).join("") : `<tr><td colspan="6">No users yet.</td></tr>`;
+}
+
+async function changeAdminUser(username, change, doneText) {
+    const status = document.getElementById("adminUsersStatus");
+    status.textContent = "Saving…";
+    try {
+        const response = await fetch("/api/admin/users/" + encodeURIComponent(username), {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || "That did not work.");
+        await loadAdminUsers(doneText);
+        showPopupCard(username, doneText);
+    } catch (error) {
+        status.textContent = error.message;
+    }
+}
+
+document.getElementById("adminUsersRows")?.addEventListener("click", event => {
+    const button = event.target.closest("[data-user-act]");
+    const row = event.target.closest("tr[data-user]");
+    if (!button || !row) return;
+    const username = row.dataset.user;
+    const act = button.dataset.userAct;
+    if (act === "approve" || act === "on") changeAdminUser(username, { active: true }, `${username} is turned on and can sign in now.`);
+    else if (act === "off") {
+        if (window.confirm(`Turn off ${username}? They are signed out straight away.`)) changeAdminUser(username, { active: false }, `${username} is turned off.`);
+    } else if (act === "email") changeAdminUser(username, { email: row.querySelector("[data-user-email]").value.trim() }, `Email saved for ${username}.`);
+    else if (act === "password") {
+        const box = row.querySelector(".admin-user-password");
+        box.hidden = !box.hidden;
+        if (!box.hidden) box.querySelector("input").focus();
+    } else if (act === "password-save") {
+        const password = row.querySelector("[data-user-password]").value;
+        if (password.length < 10) { document.getElementById("adminUsersStatus").textContent = "The new password needs at least 10 characters, with letters and numbers."; return; }
+        changeAdminUser(username, { password, reset_two_step: row.querySelector("[data-user-two-step]").checked },
+            `New password set for ${username}. Give it to them in person; they are signed out everywhere.`);
+    }
+});
+
+document.getElementById("adminUsersRows")?.addEventListener("change", event => {
+    const select = event.target.closest("[data-user-role]");
+    const row = event.target.closest("tr[data-user]");
+    if (select && row) changeAdminUser(row.dataset.user, { role: select.value }, `${row.dataset.user} is now ${select.value === "admin" ? "an admin" : "an employee"}.`);
+});
 
 
 /* ---------- POP-UPS FOR A TIMER RUN ---------- */
