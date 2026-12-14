@@ -737,6 +737,43 @@ function escapeHTML(value) {
 
 /* ---------- NAVIGATION ---------- */
 
+// Sections not opened to users yet: their sidebar item shows "Soon" and opens a Coming soon page.
+// Remove a name from this list to open that section again.
+const COMING_SOON_PAGES = ["rbdata", "summary", "stock", "purchase", "sales", "exceptions", "approvals"];
+
+function comingSoonSection(page) {
+    let section = document.getElementById("page-coming-soon");
+    if (!section) {
+        section = document.createElement("section");
+        section.className = "page";
+        section.id = "page-coming-soon";
+        section.innerHTML = `<div class="coming-soon">
+            <div class="coming-soon-icon" aria-hidden="true">🚧</div>
+            <span class="coming-soon-chip">Coming soon</span>
+            <h1 data-coming-soon-title></h1>
+            <p>This section is being built and will open here soon.</p>
+            <button type="button" class="secondary-button" data-coming-soon-back>← Back to Overview</button></div>`;
+        section.querySelector("[data-coming-soon-back]").addEventListener("click", () => navigateTo("overview"));
+        document.getElementById("page-overview").parentElement.append(section);
+    }
+    section.querySelector("[data-coming-soon-title]").textContent = pages[page];
+    return section;
+}
+
+function markComingSoonNav() {
+    COMING_SOON_PAGES.forEach(page => {
+        const item = document.querySelector(`.nav-item[data-page="${page}"]`);
+        if (!item || item.querySelector(".nav-soon")) return;
+        item.classList.add("is-coming-soon");
+        item.querySelector(".nav-badge")?.remove();
+        const chip = document.createElement("span");
+        chip.className = "nav-soon";
+        chip.textContent = "Soon";
+        item.append(chip);
+    });
+}
+markComingSoonNav();
+
 function navigateTo(page) {
 
     if (!pages[page]) {
@@ -763,7 +800,8 @@ function navigateTo(page) {
         return;
     }
 
-    target.classList.add("active");
+    const comingSoon = COMING_SOON_PAGES.includes(page);
+    (comingSoon ? comingSoonSection(page) : target).classList.add("active");
 
     document.querySelectorAll(".nav-item").forEach(button => {
         button.classList.remove("active");
@@ -781,7 +819,7 @@ function navigateTo(page) {
 
     sidebar.classList.remove("open");
 
-    if (reportDetails[page]) {
+    if (reportDetails[page] && !comingSoon) {
         renderReportPage(page);
     }
 

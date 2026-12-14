@@ -4897,3 +4897,17 @@ body.cyberpunk .stat-card {border-top:2px solid #00e5ff;} body.cyberpunk .stat-c
 /* Single timers run every day: the Days picker is hidden (all days stay ticked). */
 .schedule-days[hidden] { display: none !important; }
 .flow-extra .schedule-form-actions { margin-top: 16px; }
+
+/* ---------- Coming soon sections ---------- */
+.nav-item.is-coming-soon { opacity: .6; }
+.nav-item.is-coming-soon:hover { opacity: .85; }
+.nav-soon { margin-left: auto; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+    padding: 2px 8px; border-radius: 999px; background: rgba(167, 180, 198, .18); color: inherit; }
+.coming-soon { max-width: 520px; margin: 12vh auto 0; text-align: center; display: flex; flex-direction: column;
+    align-items: center; gap: 12px; padding: 40px 32px; border: 1px solid var(--border); border-radius: 20px;
+    background: var(--surface); box-shadow: var(--shadow); }
+.coming-soon-icon { font-size: 44px; line-height: 1; }
+.coming-soon-chip { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+    padding: 5px 14px; border-radius: 999px; background: var(--accent-light); color: var(--accent); }
+.coming-soon h1 { margin: 4px 0 0; font-size: 26px; }
+.coming-soon p { margin: 0 0 8px; color: var(--muted); }
