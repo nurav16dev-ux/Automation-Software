@@ -2092,6 +2092,12 @@ def index():
     return FileResponse(FRONTEND / "index.html", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/favicon.ico")
+def favicon():
+    """The browser tab icon: the RupeeBiz mark."""
+    return FileResponse(FRONTEND / "rupeebiz-mark.png", media_type="image/png")
+
+
 @app.get("/{asset}")
 def frontend_asset(asset: str):
     if asset not in {
