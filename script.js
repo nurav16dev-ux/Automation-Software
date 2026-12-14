@@ -739,7 +739,15 @@ function escapeHTML(value) {
 
 // Sections not opened to users yet: their sidebar item shows "Soon" and opens a Coming soon page.
 // Remove a name from this list to open that section again.
-const COMING_SOON_PAGES = ["rbdata", "summary", "stock", "purchase", "sales", "exceptions", "approvals"];
+// Reports are not kept in the browser's report library for now (Admin report library /
+// Generated Reports). Set this to true to keep them again.
+const STORE_REPORTS_IN_LIBRARY = false;
+
+const COMING_SOON_PAGES = ["rbdata", "summary", "stock", "purchase", "sales", "exceptions", "approvals", "files"];
+
+// The Overview number cards (Files Processed, Reports Available, Open Exceptions, Pending Approvals)
+// are hidden for now. Set this to true to show them again.
+const SHOW_OVERVIEW_STATS = false;
 
 function comingSoonSection(page) {
     let section = document.getElementById("page-coming-soon");
@@ -773,6 +781,9 @@ function markComingSoonNav() {
     });
 }
 markComingSoonNav();
+if (!SHOW_OVERVIEW_STATS) {
+    document.querySelectorAll("#page-overview .stats-grid").forEach((grid) => { grid.hidden = true; });
+}
 
 function navigateTo(page) {
 
@@ -824,6 +835,8 @@ function navigateTo(page) {
     }
 
     if (page === "files" || page === "admin-dashboard") renderReportLibrary();
+    const publish = document.getElementById("publishReport");
+    if (publish) publish.hidden = !STORE_REPORTS_IN_LIBRARY;
     if (page === "admin-dashboard") loadAdminUsers();
     if (page === "schedule") { loadSchedules(); pollFlowLive(); }
     if (page === "history") loadSchedules();
@@ -3253,6 +3266,7 @@ function openReportDatabase() {
 }
 
 async function saveReports(files, report) {
+    if (!STORE_REPORTS_IN_LIBRARY) return;
     const db = await openReportDatabase();
     await new Promise((resolve, reject) => {
         const tx = db.transaction(reportStore, "readwrite");

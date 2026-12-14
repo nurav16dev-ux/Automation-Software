@@ -4949,3 +4949,5 @@ body.is-employee-user #employeeWorkspace .auth-user-name { display: none !import
 .admin-users-table [data-user-role] { min-width: 118px; }
 .admin-user-actions { flex-wrap: nowrap; }
 .admin-users-table td:first-child { min-width: 130px; }
+
+.stats-grid[hidden] { display: none !important; }
