@@ -167,3 +167,5 @@ def merge_workbooks(centralized, single, name, output):
         if sheet.auto_filter.ref:
             sheet.auto_filter.ref = sheet.dimensions
     book.save(output)
+    from excel_dates import fix_date_columns
+    fix_date_columns(output)  # older rows already in the centralized file get real dates too

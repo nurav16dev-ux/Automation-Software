@@ -16,6 +16,7 @@ from provider_progress import save_provider_progress
 from retry_failed import retry_failed_once  # failed IDs run once more after the loop
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+from excel_dates import fix_date_columns  # portal date text -> real Excel dates (Date filter groups them by year/month)
 from report_paths import centralized_name, safe_file_name  # file names: ID name, Centralized <Report> <date>
 from provider_folders import check_files_root, provider_date_folder  # Z:\1. Reports\<year>\<MM.Month>\mrobo\<d-m-yyyy>
 try:
@@ -207,6 +208,7 @@ def centralize(results: list[dict[str, Any]], output: Path) -> Path:
         output = output.with_name(f"{output.stem}_{stamp}{output.suffix}")
         workbook.save(output)
     workbook.close()
+    fix_date_columns(output)
     return output
 
 

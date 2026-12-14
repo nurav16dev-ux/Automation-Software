@@ -20,6 +20,7 @@ from provider_progress import save_provider_progress
 from retry_failed import retry_failed_once  # failed IDs run once more after the loop
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
+from excel_dates import fix_date_columns  # portal date text -> real Excel dates (Date filter groups them by year/month)
 from report_paths import centralized_name, safe_file_name  # file names: ID name, Centralized <Report> <date>
 from provider_folders import check_files_root, provider_date_folder  # Z:\1. Reports\<year>\<MM.Month>\REALROBO\<d-m-yyyy>
 try:
@@ -507,6 +508,7 @@ def consolidate(results: list[dict[str, Any]], output_file: Path) -> Path:
         output_file = output_file.with_name(f"{output_file.stem}_{stamp}{output_file.suffix}")
         workbook.save(output_file)
     workbook.close()
+    fix_date_columns(output_file)
     return output_file
 
 
