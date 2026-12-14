@@ -3,10 +3,32 @@ import os
 import re
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 
-PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error", "details")
+PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error", "details", "started_at", "finished_at")
+
+# When each ID started and finished, for the hub's live summary. IDs run one
+# after another, so an ID starts when the one before it finished (the first ID
+# when this script started). A retried ID gets new times.
+_RUN_STARTED = datetime.now()
+_ID_TIMES = {}  # account label -> (status, started, finished)
+
+
+def _now_text(moment=None):
+    return (moment or datetime.now()).isoformat(timespec="seconds")
+
+
+def _id_times(label, status):
+    known = _ID_TIMES.get(label)
+    if known and known[0] == status:
+        return known[1], known[2]
+    finished = datetime.now()
+    latest = max((times[2] for times in _ID_TIMES.values()), default=_RUN_STARTED)
+    started = latest if latest <= finished else _RUN_STARTED
+    _ID_TIMES[label] = (status, started, finished)
+    return started, finished
 
 
 # .env username prefix for each bot folder (Account_NN -> <PREFIX>_NN_USERNAME).
@@ -55,8 +77,12 @@ def save_provider_progress(results):
             details = f"Attempted: {attempted}; Clicked: {clicked}"
         else:
             details = result.get("details", "")
+        label = account_label(result)
+        started, finished = _id_times(label, str(result.get("status", "")))
         records.append({
-            "account": account_label(result),
+            "started_at": _now_text(started),
+            "finished_at": _now_text(finished),
+            "account": label,
             "status": result.get("status", ""),
             "rows": result.get("rows", ""),
             "filename": filename,

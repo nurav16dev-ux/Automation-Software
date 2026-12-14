@@ -1796,6 +1796,56 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
     }
 }
 
+/* ---------- START / END TIMES IN THE LIVE SUMMARIES ---------- */
+
+const providerJobTimes = new Map();  // job id -> { started, finished } from the hub
+
+function noteJobTimes(job) {
+    if (job && job.job_id && job.started_at) {
+        providerJobTimes.set(job.job_id, { started: job.started_at, finished: job.finished_at || null });
+    }
+}
+
+function liveTime(value) {
+    if (!value) return "";
+    const moment = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(moment.getTime())) return "";
+    return moment.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: true });
+}
+
+function liveDuration(from, to) {
+    const start = from instanceof Date ? from : new Date(from);
+    const end = to ? (to instanceof Date ? to : new Date(to)) : new Date();
+    const seconds = Math.max(0, Math.round((end - start) / 1000));
+    if (!Number.isFinite(seconds)) return "";
+    const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+    if (h) return `${h} h ${m} min`;
+    if (m) return `${m} min ${s} s`;
+    return `${s} s`;
+}
+
+// "Started 3:54:10 pm · Ended 4:02:33 pm · Took 8 min 23 s" (or "Running for ..." while it runs).
+function liveTimesLine(started, finished, running) {
+    if (!started) return null;
+    const line = document.createElement("p");
+    line.className = "live-times";
+    const parts = [`<span>Started <b>${liveTime(started)}</b></span>`];
+    if (!running && finished) {
+        parts.push(`<span>Ended <b>${liveTime(finished)}</b></span>`, `<span>Took <b>${liveDuration(started, finished)}</b></span>`);
+    } else {
+        parts.push(`<span>Ended <b>–</b></span>`, `<span>Running for <b>${liveDuration(started)}</b></span>`);
+    }
+    line.innerHTML = parts.join("");
+    return line;
+}
+
+// Earliest start and latest end of a list of ID rows (each with started_at / finished_at).
+function accountsSpan(accounts) {
+    const starts = accounts.map(a => a.started_at).filter(Boolean).sort();
+    const ends = accounts.map(a => a.finished_at).filter(Boolean).sort();
+    return { started: starts[0] || null, finished: ends[ends.length - 1] || null };
+}
+
 // The live summary of an API download as a CSV in the browser's Downloads folder
 // (opens in Excel): one line per ID, or one per API when it reported no IDs.
 function saveApiLiveSummary(title, reportDate, apis) {
@@ -1803,17 +1853,28 @@ function saveApiLiveSummary(title, reportDate, apis) {
         const text = String(value ?? "");
         return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
-    const lines = [["API", "ID", "Status", "Rows", "Details", "Error", "Report date"]];
+    const lines = [["API", "ID", "Status", "Rows", "Details", "Error", "Report date", "Started", "Ended", "Took"]];
     const day = reportDate ? formatIsoDateForDisplay(reportDate) : "";
+    const times = (from, to) => from ? [liveTime(from), liveTime(to), to ? liveDuration(from, to) : ""] : ["", "", ""];
+    const all = [];
     apis.forEach(api => {
         const accounts = Array.isArray(api.accounts) ? api.accounts : [];
         if (!accounts.length) {
-            lines.push([api.api, "", api.error ? "FAILED" : (api.status || ""), "", api.details || "", api.error || "", day]);
+            lines.push([api.api, "", api.error ? "FAILED" : (api.status || ""), "", api.details || "", api.error || "", day,
+                ...times(api.startedAt, api.finishedAt)]);
+            all.push({ started_at: api.startedAt, finished_at: api.finishedAt });
             return;
         }
-        accounts.forEach(account => lines.push([api.api, account.account || "", account.status || "",
-            account.rows ?? "", account.details || "", account.error || (api.error && !account.status ? api.error : ""), day]));
+        accounts.forEach(account => {
+            lines.push([api.api, account.account || "", account.status || "",
+                account.rows ?? "", account.details || "", account.error || (api.error && !account.status ? api.error : ""), day,
+                ...times(account.started_at, account.finished_at)]);
+            all.push(account);
+        });
     });
+    const span = accountsSpan(all.map(a => ({ started_at: a.started_at instanceof Date ? a.started_at.toISOString() : a.started_at,
+        finished_at: a.finished_at instanceof Date ? a.finished_at.toISOString() : a.finished_at })));
+    if (span.started) lines.push([], ["Whole run", "", "", "", "", "", day, ...times(span.started, span.finished)]);
     const now = new Date();
     const pad = number => String(number).padStart(2, "0");
     const stamp = `${pad(now.getDate())}-${pad(now.getMonth() + 1)}-${now.getFullYear()} ${pad(now.getHours())}.${pad(now.getMinutes())}`;
@@ -2206,6 +2267,9 @@ function renderProviderAccountResults(
     if (!running) fill.style.width = "100%";
     bar.append(fill);
     container.append(heading, bar);
+    const jobTimes = providerJobTimes.get(jobId) || accountsSpan(savedAccounts);
+    const timesLine = liveTimesLine(jobTimes.started, jobTimes.finished, running);
+    if (timesLine) container.append(timesLine);
 
     if (!savedAccounts.length) {
         const waiting = document.createElement("p");
@@ -2218,6 +2282,9 @@ function renderProviderAccountResults(
     }
 
     const statusText = { waiting: "Waiting", running: "Working", saved: "Done", failed: "Failed" };
+    if (savedAccounts.some(account => account.started_at)) {
+        columns = [...columns, { label: "Start", field: "started_at", time: true }, { label: "End", field: "finished_at", time: true }];
+    }
     const tableWrap = document.createElement("div");
     tableWrap.className = "provider-account-results-table-wrap";
     const table = document.createElement("table");
@@ -2250,6 +2317,9 @@ function renderProviderAccountResults(
                 cell.append(pill);
             } else if (column.field === "rows" && value !== undefined && value !== null && value !== "") {
                 cell.textContent = Number(value).toLocaleString("en-IN");
+            } else if (column.time) {
+                cell.className = "live-time-cell";
+                cell.textContent = liveTime(value) || "–";
             } else {
                 cell.textContent = value === undefined || value === null || value === "" ? "–" : String(value);
             }
@@ -2319,6 +2389,7 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
         await new Promise(resolve => setTimeout(resolve, 900));
         const response = await fetch(jobUrl, { cache: "no-store" });
         const job = await response.json().catch(() => ({}));
+        noteJobTimes(job);
         if (!response.ok) {
             throw new Error(typeof job.detail === "string" ? job.detail : "Could not read live account results.");
         }
@@ -2453,6 +2524,7 @@ async function runProviderPurchaseUpdate(button, panel, status) {
                 cache: "no-store"
             });
             const job = await pollResponse.json().catch(() => ({}));
+            noteJobTimes(job);
             if (!pollResponse.ok) {
                 throw new Error(typeof job.detail === "string" ? job.detail : "Could not read the purchase update status.");
             }
@@ -4093,14 +4165,18 @@ function setupApisBatch() {
         const fill = document.createElement("span");
         fill.style.width = (rows.length ? Math.round(((done + bad) / rows.length) * 100) : 0) + "%";
         bar.append(fill);
+        const runStart = rows.map(r => r.startedAt).filter(Boolean)[0];
+        const runEnd = finished ? rows.map(r => r.finishedAt).filter(Boolean).pop() : null;
+        const timesLine = liveTimesLine(runStart, runEnd, !finished);
         const table = document.createElement("table");
         table.className = "apis-summary-table";
-        table.innerHTML = "<thead><tr><th>#</th><th>API</th><th>Status</th><th>Rows</th><th>Details</th></tr></thead>";
+        table.innerHTML = "<thead><tr><th>#</th><th>API</th><th>Status</th><th>Rows</th><th>Start</th><th>End</th><th>Details</th></tr></thead>";
         const body = document.createElement("tbody");
         rows.forEach((row, index) => {
             const tr = document.createElement("tr");
             tr.dataset.state = row.state;
-            const cells = [String(index + 1), row.name, null, row.rows || "–", row.details || ""];
+            const cells = [String(index + 1), row.name, null, row.rows || "–",
+                liveTime(row.startedAt) || "–", liveTime(row.finishedAt) || "–", row.details || ""];
             cells.forEach(value => {
                 const td = document.createElement("td");
                 if (value === null) {
@@ -4117,7 +4193,7 @@ function setupApisBatch() {
             body.append(tr);
         });
         table.append(body);
-        summary.replaceChildren(head, bar, table);
+        summary.replaceChildren(...[head, bar, timesLine, table].filter(Boolean));
         summary.hidden = false;
     };
 
@@ -4149,12 +4225,13 @@ function setupApisBatch() {
         let workbook = null;
         try {
             for (const [index, row] of rows.entries()) {
-                if (!row.button) { row.state = "failed"; row.details = "Not found on this page."; continue; }
+                if (!row.button) { row.state = "failed"; row.details = "Not found on this page."; row.startedAt = row.finishedAt = new Date(); continue; }
                 const panel = row.button.closest(".panel");
                 const panelStatus = panel.querySelector('[role="status"]');
                 status.textContent = `${index + 1} of ${rows.length}: ${row.name}`;
                 run.textContent = "Downloading…";
                 row.state = "running";
+                row.startedAt = new Date();
                 renderSummary(rows);
                 const onLive = event => {
                     const accounts = event.detail || [];
@@ -4167,6 +4244,7 @@ function setupApisBatch() {
                 panel.addEventListener("api-live", onLive);
                 const file = await downloadProviderTransactions(row.button, panel, panelStatus, { saveFile: false });
                 panel.removeEventListener("api-live", onLive);
+                row.finishedAt = new Date();
                 if (file) {
                     row.state = "saved";
                     row.details = row.details || "Saved on its sheet";
@@ -4186,6 +4264,7 @@ function setupApisBatch() {
         renderSummary(rows, true);
         saveApiLiveSummary("Bulk download", dateInput?.value || "", rows.map(r => ({
             api: r.name, accounts: r.accounts || [], status: r.state, details: r.details,
+            startedAt: r.startedAt, finishedAt: r.finishedAt,
             error: r.state === "failed" ? r.details : "" })));
         const savedCount = rows.filter(r => r.state === "saved").length;
         status.textContent = `Finished: ${savedCount} of ${rows.length} saved.`;
@@ -4841,6 +4920,7 @@ async function pollFlowLive() {
             try {
                 const response = await fetch(url, { cache: "no-store" });
                 const job = await response.json().catch(() => ({}));
+                noteJobTimes(job);
                 if (response.ok) {
                     const name = (step.provider === "mrobo" ? "MROBO " : "RealROBO ")
                         + (FLOW_STEPS.find(entry => entry[0] === step.operation)?.[1] || step.operation);
@@ -4992,6 +5072,7 @@ async function timerRunPopups(current) {
         try {
             const response = await fetch(timerJobUrl(entry.kind, entry.jobId), { cache: "no-store" });
             const job = await response.json().catch(() => ({}));
+            noteJobTimes(job);
             if (response.ok) {
                 const accounts = Array.isArray(job.accounts) ? job.accounts : [];
                 timerPopupAccounts(entry, accounts);
@@ -5015,6 +5096,7 @@ async function timerRunPopups(current) {
     try {
         const response = await fetch(timerJobUrl(timerPopupJob.kind, jobId), { cache: "no-store" });
         const job = await response.json().catch(() => ({}));
+        noteJobTimes(job);
         if (response.ok && timerPopupJob) {
             if (!timerPopupJob.primed) {
                 // Page opened partway through a step: don't pop up the IDs that finished before.
@@ -5077,6 +5159,7 @@ async function renderScheduleLive(current) {
         try {
             const response = await fetch(url, { cache: "no-store" });
             const job = await response.json().catch(() => ({}));
+            noteJobTimes(job);
             if (!response.ok) { entry.final = true; continue; }
             const state = job.status || "running";
             renderProviderAccountResults(entry.host, Array.isArray(job.accounts) ? job.accounts : [], entry.jobId,
@@ -5109,6 +5192,8 @@ async function renderApiTimerLive(current) {
             box.querySelector(".provider-summary-chip").textContent = "Finished";
             box.querySelector(".provider-summary-chip").dataset.state = "saved";
             box.querySelector(".apis-progress").dataset.state = "saved";
+            const ended = box.dataset.startedAt && liveTimesLine(box.dataset.startedAt, new Date(), false);
+            if (ended) box.querySelector(".live-times")?.replaceWith(ended);
         }
         return;
     }
@@ -5119,6 +5204,7 @@ async function renderApiTimerLive(current) {
         (content.querySelector(".apis-shared-dates") || content.firstElementChild)?.after(box);
     }
     box.dataset.running = "true";
+    box.dataset.startedAt = current.started_at || "";
     const running = current.steps.findIndex(step => step.state === "running");
     if (running >= 0 && current.job_id) {
         try {
@@ -5136,6 +5222,7 @@ async function renderApiTimerLive(current) {
         return `<tr><td>${index + 1}</td><td>${scheduleText(apiTimerName(step.provider, step.account))}</td>
             <td>${scheduleText((step.date || "").split("-").reverse().join("-"))}</td>
             <td><span class="flow-step-state" data-state="${step.state}">${flowStepBadge(step.state)}</span></td>
+            <td>${liveTime(step.started_at) || "–"}</td><td>${liveTime(step.finished_at) || "–"}</td>
             <td class="schedule-detail">${scheduleText(detail)}</td></tr>`;
     }).join("");
     box.innerHTML = `
@@ -5145,8 +5232,9 @@ async function renderApiTimerLive(current) {
             <button type="button" class="secondary-button danger" id="apiTimerStop">Stop now</button></div>
         </div>
         <div class="apis-progress provider-progress-bar" data-state="running"><span style="width:${total ? Math.round((done + failed) / total * 100) : 0}%"></span></div>
+        ${liveTimesLine(current.started_at, null, true)?.outerHTML || ""}
         <div class="table-responsive"><table class="schedule-table">
-            <thead><tr><th>#</th><th>API</th><th>Date</th><th>Status</th><th>Details</th></tr></thead>
+            <thead><tr><th>#</th><th>API</th><th>Date</th><th>Status</th><th>Start</th><th>End</th><th>Details</th></tr></thead>
             <tbody>${rows}</tbody></table></div>`;
     box.querySelector("#apiTimerStop").onclick = async () => {
         await fetch("/api/schedules/stop", { method: "POST" });

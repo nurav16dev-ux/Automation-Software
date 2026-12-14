@@ -99,6 +99,9 @@ PORTALS = {
         "env_prefix": "FRIENDS",
         "folder": "FriendsRecharge_Reports",
         "output_prefix": "FriendsRecharge_Transaction_History_",
+        # Its Search and Export are slow: wait up to 5 minutes for each, not 1-2.
+        "search_wait_seconds": 5 * 60,
+        "export_wait_seconds": 5 * 60,
     },
     "ytcpay": {
         # ytcpay.co.in: same portal software as Kohinoor (Mobile Number + Password,
@@ -363,7 +366,7 @@ def use_portal(key):
     """Point the module at one portal. Called by each entry script."""
     global PORTAL_KEY, LABEL, BASE_URL, LOGIN_URL, REPORT_URL, ENV_PREFIX
     global BASE_FOLDER, DEBUG_FOLDER, OUTPUT_PREFIX, KIND, HOME_URL, MAX_ACCOUNT_SLOTS, SEPARATE_WORKBOOKS
-    global SHARED_SESSION, MONTH_FIRST_DATES, REAL_LOCATION
+    global SHARED_SESSION, MONTH_FIRST_DATES, REAL_LOCATION, SEARCH_WAIT_SECONDS, EXPORT_WAIT_SECONDS
     if key not in PORTALS:
         raise ValueError(f"Unknown API portal: {key}. Choose one of: {', '.join(PORTALS)}")
     portal = PORTALS[key]
@@ -388,10 +391,15 @@ def use_portal(key):
     SHARED_SESSION = portal.get("shared_session", False)
     REAL_LOCATION = portal.get("real_location", False)
     MONTH_FIRST_DATES = portal.get("month_first_dates", False)
+    # How long Search may take to show results, and Export to send the file.
+    SEARCH_WAIT_SECONDS = portal.get("search_wait_seconds", 60)
+    EXPORT_WAIT_SECONDS = portal.get("export_wait_seconds", 120)
 
 
 use_portal(os.getenv("RUPEEBIZ_API_PORTAL", "kohinoor"))
 PORTAL_DATE_FORMAT = "%d-%m-%Y"
+SEARCH_WAIT_SECONDS = 60    # set per portal by use_portal()
+EXPORT_WAIT_SECONDS = 120
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(ENV_FILE, override=True)
@@ -993,6 +1001,9 @@ def _pending_items(master_path):
     for info in sorted(folder.glob("*.json")) if folder.exists() else []:
         try:
             data = json.loads(info.read_text(encoding="utf-8"))
+            if "summary" in data:  # one ID's Balance Summary row, no sheet file
+                items.append((BALANCE_SUMMARY_SHEET, data["summary"], None, info))
+                continue
             built = info.with_suffix(".xlsx")
             if built.is_file():
                 items.append((data["sheet_name"], built, data.get("after"), info))
@@ -1008,6 +1019,61 @@ def _keep_pending(master_path, sheet_name, built_file, after):
     stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     shutil.copy2(str(built_file), str(folder / f"{stem}.xlsx"))
     (folder / f"{stem}.json").write_text(json.dumps({"sheet_name": sheet_name, "after": after}), encoding="utf-8")
+
+
+BALANCE_SUMMARY_SHEET = "Balance Summary"
+# The fixed first columns of the Balance Summary sheet; the portal's own
+# headings (openingbal, addbalance, ... closingbalance) follow in its order.
+BALANCE_SUMMARY_KEYS = ["API Name", "ID Name", "Date", "Read at"]
+
+
+def _keep_pending_summary(master_path, row):
+    """Keep one ID's Balance Summary row until the day's workbook is written."""
+    import json
+    folder = _pending_folder(master_path)
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    (folder / f"{stem}_summary.json").write_text(json.dumps({"summary": row}), encoding="utf-8")
+
+
+def _summary_number(text):
+    """'₹ 1,98,522.18' -> 198522.18; anything that is not a plain amount stays text."""
+    cleaned = re.sub(r"[₹,\s]|Rs\.?|INR", "", str(text or ""), flags=re.I)
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", cleaned):
+        return float(cleaned) if "." in cleaned else int(cleaned)
+    return str(text or "").strip()
+
+
+def _put_summary_row(master, row):
+    """Add or replace one ID's row on the Balance Summary sheet (first sheet)."""
+    existing = _find_sheet(master, BALANCE_SUMMARY_SHEET)
+    sheet = master[existing] if existing else master.create_sheet(BALANCE_SUMMARY_SHEET, 0)
+    headers = [cell.value for cell in sheet[1]] if sheet.max_row >= 1 and sheet["A1"].value else []
+    if not headers:
+        headers = list(BALANCE_SUMMARY_KEYS)
+    for key in row:
+        if key not in headers:
+            headers.append(key)
+    for column, heading in enumerate(headers, start=1):
+        cell = sheet.cell(1, column, heading)
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F4E78")
+        cell.alignment = Alignment(horizontal="center")
+        sheet.column_dimensions[get_column_letter(column)].width = max(14, min(len(str(heading)) + 4, 40))
+    target = None
+    for r in range(2, sheet.max_row + 1):
+        if str(sheet.cell(r, 1).value or "").strip() == str(row.get("API Name", "")).strip():
+            target = r
+            break
+    if target is None:
+        target = max(sheet.max_row + 1, 2)
+    for column, heading in enumerate(headers, start=1):
+        value = row.get(heading, sheet.cell(target, column).value if heading not in row else None)
+        cell = sheet.cell(target, column, value)
+        if isinstance(value, (int, float)):
+            cell.number_format = "#,##0.00"
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{sheet.max_row}"
 
 
 def _copy_sheet(master, sheet_name, built_file, after=None):
@@ -1050,7 +1116,10 @@ def _write_master(master_path, items):
         for name in API_SHEET_ORDER:  # every API gets its sheet, in your order
             master.create_sheet(sheet_title(name))
     for sheet_name, built_file, after in items:
-        _copy_sheet(master, sheet_name, built_file, after)
+        if isinstance(built_file, dict):  # a Balance Summary row
+            _put_summary_row(master, built_file)
+        else:
+            _copy_sheet(master, sheet_name, built_file, after)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     # Work file in Windows' temp folder, so nothing half-written shows on the Desktop.
     RAW_ROOT.mkdir(parents=True, exist_ok=True)
@@ -1112,12 +1181,17 @@ def add_to_api_master(sheet_name, built_file, date_from, date_to, after=None, on
             else:
                 for _, built, _, info in pending:
                     for leftover in (built, info):
+                        if not isinstance(leftover, Path):
+                            continue  # a Balance Summary row has no sheet file
                         try:
                             leftover.unlink()
                         except OSError:
                             pass
-                for name, _, _, _ in pending:
-                    print(f"Also saved the waiting sheet '{sheet_title(name)}'.")
+                for name, built, _, _ in pending:
+                    if isinstance(built, dict):
+                        print(f"Balance Summary row saved for '{built.get('API Name', '')}'.")
+                    else:
+                        print(f"Also saved the waiting sheet '{sheet_title(name)}'.")
                 if built_file is not None:
                     print(f"Saved to sheet '{title}' in {master_path}")
                 return master_path
@@ -3237,12 +3311,16 @@ def open_report_and_search(page, account_name, date_from, date_to):
     if KIND == "recharge_search":
         choose_all_status(page)
     print(f"Date Range set to {from_text} to {to_text}; clicking Search.")
+    if SEARCH_WAIT_SECONDS > 60:
+        print(f"{LABEL} searches slowly: waiting up to {SEARCH_WAIT_SECONDS // 60} minutes for the results.")
+        # Search may reload the whole page; let that page load take as long too.
+        page.set_default_navigation_timeout(SEARCH_WAIT_SECONDS * 1000)
     if KIND == "rr_report":
         rr_buttons(page)[0].click()
     else:
         click_button(page, "Search").click()
     try:
-        page.wait_for_load_state("networkidle", timeout=60000)
+        page.wait_for_load_state("networkidle", timeout=SEARCH_WAIT_SECONDS * 1000)
     except Exception:
         pass
     page.wait_for_timeout(1500)
@@ -3340,6 +3418,43 @@ def name_raw_file(raw_file, account, date_from, date_to, label=None):
         return raw_file
 
 
+# The balance boxes shown above the results after Search (openingbal, addbalance,
+# baltransfer, addoldrefund, commission, surcharge, totalrecharge, closingbalance).
+# Found by their headings, wherever they are on the page, not by position.
+BALANCE_SUMMARY_JS = r"""
+() => {
+  const norm = t => (t || '').replace(/\s+/g, ' ').trim();
+  const isBalance = heads => heads.some(h => /opening\s*bal/i.test(h)) && heads.some(h => /closing\s*bal/i.test(h));
+  for (const table of document.querySelectorAll('table')) {
+    if (!table.getClientRects().length) continue;
+    const rows = [...table.querySelectorAll('tr')];
+    if (rows.length < 2) continue;
+    const heads = [...rows[0].querySelectorAll('th, td')].map(c => norm(c.innerText));
+    if (!isBalance(heads)) continue;
+    const values = [...rows[1].querySelectorAll('th, td')].map(c => norm(c.innerText));
+    if (values.length !== heads.length) continue;
+    return heads.map((h, i) => [h, values[i]]);
+  }
+  return null;
+}
+"""
+
+
+def read_balance_summary(page, account_name):
+    """The balance boxes for the searched dates, as [(heading, value)], or None.
+    Never stops the download: if the page has no such boxes, it is only noted."""
+    try:
+        pairs = page.evaluate(BALANCE_SUMMARY_JS)
+    except Exception as error:
+        print(f"{account_name}: balance summary could not be read ({key_error(error)}); continuing.")
+        return None
+    if not pairs:
+        print(f"{account_name}: no balance summary (opening / closing balance) on this page; continuing.")
+        return None
+    print(f"{account_name}: balance summary read: " + ", ".join(f"{h} {v}" for h, v in pairs))
+    return pairs
+
+
 def export_report(page, account_name):
     folder = account_folder(account_name)
     folder.mkdir(parents=True, exist_ok=True)
@@ -3386,7 +3501,9 @@ def export_report(page, account_name):
         trigger = button.first
     else:
         trigger = click_button(page, "Export")
-    with page.expect_download(timeout=120000) as info:
+    if EXPORT_WAIT_SECONDS > 120:
+        print(f"Clicking Export; waiting up to {EXPORT_WAIT_SECONDS // 60} minutes for {LABEL} to send the file.")
+    with page.expect_download(timeout=EXPORT_WAIT_SECONDS * 1000) as info:
         trigger.click()
     return save_download(info.value, folder)
 
@@ -3625,6 +3742,7 @@ def process_account(browser, account, date_from, date_to):
             minimize_window(page)  # headed Chrome, kept minimized
         login(page, account)
         open_report_and_search(page, name, date_from, date_to)
+        balance_summary = read_balance_summary(page, name)  # before Export, while the results are on screen
         raw_file = name_raw_file(export_report(page, name), account, date_from, date_to)
         rows = len(read_export(raw_file)[1])
         print(f"{name}: {rows} rows downloaded.")
@@ -3636,7 +3754,7 @@ def process_account(browser, account, date_from, date_to):
             extra_file = str(card_file)
         return {"account": name, "status": "SUCCESS", "rows": rows, "filename": raw_file.name,
                 "file_path": str(raw_file), "id_name": account["username"], "api_name": account.get("api_name", ""), "error": "", "details": "",
-                "extra_file": extra_file}
+                "extra_file": extra_file, "balance_summary": balance_summary}
     except Exception as error:
         report_alert(f"{account.get('api_name') or name} · not downloaded", short_reason(error))
         print(f"\nFAILED: {name}\nReason: {error}")
@@ -3695,6 +3813,13 @@ def finish(results, date_from, date_to):
                 report=f"{api} Corporate Card", centralized=False)
             _keep_pending(master_path, f"{api_name} Corporate Card", card_output, api_name)
             print(f"{r['account']}: {card_rows} Corporate Card rows.")
+        if r.get("balance_summary"):
+            row = {"API Name": api_name, "ID Name": r["id_name"], "Date": date_label(date_from, date_to),
+                   "Read at": datetime.now().strftime("%d-%m-%Y %H:%M")}
+            for heading, value in r["balance_summary"]:
+                if heading and heading not in row:
+                    row[heading] = _summary_number(value)
+            _keep_pending_summary(master_path, row)
         details = f"Data dates {data_from:%d %b %Y} to {data_to:%d %b %Y}" if data_from else "No dated rows returned"
         summaries.append((r, api_name, rows, details))
 

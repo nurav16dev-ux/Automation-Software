@@ -4951,3 +4951,8 @@ body.is-employee-user #employeeWorkspace .auth-user-name { display: none !import
 .admin-users-table td:first-child { min-width: 130px; }
 
 .stats-grid[hidden] { display: none !important; }
+
+/* Start / end times in the live summaries */
+.live-times { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 4px; font-size: 0.86rem; color: var(--muted, #94a3b8); }
+.live-times b { color: var(--text, inherit); font-weight: 600; }
+.live-time-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }

@@ -392,7 +392,7 @@ class Scheduler:
                                     "started_at": datetime.now().isoformat(timespec="seconds"),
                                     "steps": [{"provider": p, "operation": o, "account": a,
                                                "date": d.isoformat() if d and o != "update" else None,
-                                               "state": "waiting",
+                                               "state": "waiting", "started_at": None, "finished_at": None,
                                                "detail": ""} for p, o, a, d in plan]}
                 for index, (provider, operation, account, step_date) in enumerate(plan):
                     step = self.current["steps"][index]
@@ -403,8 +403,10 @@ class Scheduler:
                         results.append((provider, False, f"{label}: skipped (stopped by {self.stop_by})"))
                         continue
                     step["state"] = "running"
+                    step["started_at"] = datetime.now().isoformat(timespec="seconds")
                     result = self._run_one(provider, operation, step_date, account)
                     step["state"], step["detail"] = ("done" if result[1] else "failed"), result[2]
+                    step["finished_at"] = datetime.now().isoformat(timespec="seconds")
                     results.append(result)
                     if run_id:  # show progress step by step
                         with connect_db() as conn:

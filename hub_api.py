@@ -87,7 +87,13 @@ def _hub_hosts():
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=_hub_hosts())
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12"
-PROVIDER_PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error", "details")
+def _now_text():
+    """This PC's local time, for the live summaries' Started / Ended."""
+    from datetime import datetime as _datetime
+    return _datetime.now().isoformat(timespec="seconds")
+
+
+PROVIDER_PROGRESS_FIELDS = ("account", "status", "rows", "filename", "error", "details", "started_at", "finished_at")
 BANK_LIMIT = 75 * 1024 * 1024
 PURCHASE_REVIEW = "/api/reports/purchase-tracker/daily-review"
 PURCHASE_MONTH = "/api/reports/purchase-tracker/monthly"
@@ -285,6 +291,7 @@ PROVIDER_TRANSACTION_JOBS = {
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_FriendsRecharge_Transactions.py",
         "folder": REPORTS_ROOT / "FriendsRecharge_Reports",
         "prefix": "FriendsRecharge_Transaction_History_",
+        "timeout_minutes": 25,  # slow Search and Export (up to 5 minutes each)
     },
     "brother": {
         "label": "Brother Group",
@@ -1160,6 +1167,8 @@ def _short_failure(label, operation, result, progress_file):
 def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file, account="",
                                single_mode=""):
     timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60}[operation]
+    if job.get("timeout_minutes"):
+        timeout = max(timeout, int(job["timeout_minutes"]) * 60)  # slow portals get longer
     started_ns = time.time_ns()
     script_env = os.environ.copy()
     script_env["PYTHONIOENCODING"] = "utf-8"  # portal text (e.g. zero-width spaces) must not crash print()
@@ -1217,13 +1226,14 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
             )
         with _provider_download_jobs_lock:
             _provider_download_jobs[job_id].update(
-                {"status": "completed", "report": report, "detail": ""}
+                {"status": "completed", "report": report, "detail": "", "finished_at": _now_text()}
             )
     except subprocess.TimeoutExpired:
         with _provider_download_jobs_lock:
             _provider_download_jobs[job_id].update(
                 {
                     "status": "failed",
+                    "finished_at": _now_text(),
                     "detail": (
                         f"{job['label']} {operation} exceeded "
                         f"{timeout // 60} minutes and was stopped."
@@ -1233,7 +1243,7 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
     except Exception as exc:
         with _provider_download_jobs_lock:
             _provider_download_jobs[job_id].update(
-                {"status": "failed", "detail": str(exc)}
+                {"status": "failed", "detail": str(exc), "finished_at": _now_text()}
             )
     finally:
         _provider_stat_lock.release()
@@ -1298,6 +1308,8 @@ def start_provider_download(
                 "progress_file": progress_file,
                 "report": None,
                 "detail": "",
+                "started_at": _now_text(),
+                "finished_at": None,
             }
         worker = threading.Thread(
             target=_run_provider_download_job,
@@ -1342,7 +1354,7 @@ def provider_download_status(job_id: str):
             accounts = [
                 {
                     field: row.get(field, "")
-                    for field in ("account", "status", "rows", "filename", "error")
+                    for field in ("account", "status", "rows", "filename", "error", "started_at", "finished_at")
                 }
                 for row in reader
             ]
@@ -1359,6 +1371,8 @@ def provider_download_status(job_id: str):
         "detail": job_status["detail"],
         "accounts": accounts,
         "completed_accounts": len(accounts),
+        "started_at": job_status.get("started_at"),
+        "finished_at": job_status.get("finished_at"),
         "alerts": _read_alerts(job_status["progress_file"]),
     }
 
@@ -1407,6 +1421,7 @@ def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
             _purchase_update_jobs[job_id].update(
                 {
                     "status": "completed" if result.returncode == 0 else "failed",
+                    "finished_at": _now_text(),
                     "returncode": result.returncode,
                     "output": output[-6000:],
                     "detail": (
@@ -1424,6 +1439,7 @@ def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
             _purchase_update_jobs[job_id].update(
                 {
                     "status": "failed",
+                    "finished_at": _now_text(),
                     "detail": f"{job['label']} purchase update exceeded 45 minutes and was stopped.",
                 }
             )
@@ -1432,6 +1448,7 @@ def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
             _purchase_update_jobs[job_id].update(
                 {
                     "status": "failed",
+                    "finished_at": _now_text(),
                     "detail": (str(exc) if str(exc).startswith("Stopped by")
                                else f"Could not run {job['label']} purchase updater: {exc}"),
                 }
@@ -1474,6 +1491,8 @@ def start_purchase_update(provider: str):
                 "progress_file": progress_file,
                 "output": "",
                 "detail": "",
+                "started_at": _now_text(),
+                "finished_at": None,
             }
         threading.Thread(
             target=_run_purchase_update_job,
@@ -1505,7 +1524,7 @@ def purchase_update_status(job_id: str):
             accounts = [
                 {
                     field: row.get(field, "")
-                    for field in ("account", "status", "details", "error")
+                    for field in ("account", "status", "details", "error", "started_at", "finished_at")
                 }
                 for row in reader
             ]
@@ -1520,6 +1539,7 @@ def purchase_update_status(job_id: str):
 
     job_status["accounts"] = accounts
     job_status["completed_accounts"] = len(accounts)
+    job_status["job_id"] = job_id
     return job_status
 
 
