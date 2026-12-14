@@ -3304,6 +3304,14 @@ async function renderReportLibrary() {
     if (role !== "employee" && role !== "admin") return;
     const container = document.getElementById(role === "admin" ? "adminLibrary" : "employeeLibrary");
     const current = ++libraryRequest;
+    if (!STORE_REPORTS_IN_LIBRARY) {
+        // Frozen for now: old reports stay in this browser but are not listed.
+        const paused = document.createElement("p");
+        paused.className = "library-empty";
+        paused.textContent = "The report library is paused for now. Reports are not stored or shown here.";
+        container.replaceChildren(paused);
+        return;
+    }
     try {
         const db = await openReportDatabase();
         const files = await new Promise((resolve, reject) => {
