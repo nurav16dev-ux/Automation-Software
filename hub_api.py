@@ -1810,13 +1810,31 @@ def auth_totp_verify(body: CodeBody, request: Request):
 def auth_logout(request: Request):
     ip, agent = _client(request)
     session = _session(request)
-    hub_auth.revoke_session(request.cookies.get(hub_auth.SESSION_COOKIE))
+    hub_auth.revoke_session(request.cookies.get(hub_auth.SESSION_COOKIE), "Signed out")
     if session:
         hub_auth.log_activity("Signed out", session=session, method="POST", path="/api/auth/logout",
                               status=200, ip=ip, user_agent=agent)
     response = JSONResponse({"signed_in": False})
     response.delete_cookie(hub_auth.SESSION_COOKIE, path="/")
     return response
+
+
+class PageViewBody(BaseModel):
+    page: str
+    title: str = ""
+
+
+@app.post("/api/activity/page")
+def activity_page(body: PageViewBody, request: Request):
+    """The browser tells the hub which page was opened, so page visits are in the activity log too."""
+    session = _session(request)
+    if not session or session.get("stage") != "full":
+        raise HTTPException(401, "Please sign in.")
+    ip, agent = _client(request)
+    title = (body.title or body.page)[:80]
+    hub_auth.log_activity(f"Opened page: {title}", session=session, method="PAGE", path=f"#{body.page[:60]}",
+                          status=200, ip=ip, user_agent=agent)
+    return {"ok": True}
 
 
 @app.get("/api/admin/activity")

@@ -842,6 +842,10 @@ function navigateTo(page) {
     });
 
     addAudit("Navigation", "Opened " + pages[page]);
+    if (typeof hubUser !== "undefined" && hubUser) {  // page visits go to the activity log in PostgreSQL
+        fetch("/api/activity/page", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ page, title: pages[page] }) }).catch(() => {});
+    }
 }
 
 

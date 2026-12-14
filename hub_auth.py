@@ -85,6 +85,29 @@ ALTER TABLE app.hub_users ADD COLUMN IF NOT EXISTS email text;
 ALTER TABLE app.hub_sessions ADD COLUMN IF NOT EXISTS code_hash text;
 ALTER TABLE app.hub_sessions ADD COLUMN IF NOT EXISTS code_expires_at timestamptz;
 ALTER TABLE app.hub_sessions ADD COLUMN IF NOT EXISTS code_sent_at timestamptz;
+ALTER TABLE app.hub_sessions ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
+ALTER TABLE app.hub_sessions ADD COLUMN IF NOT EXISTS ended_reason text;
+-- One row per sign-in: when it started, when it ended and how, and how many actions it had.
+-- In pgAdmin:  SELECT * FROM app.hub_login_history ORDER BY signed_in_at DESC;
+CREATE OR REPLACE VIEW app.hub_login_history AS
+SELECT u.username, u.display_name, u.role,
+       s.created_at AS signed_in_at,
+       COALESCE(s.last_seen_at, s.created_at) AS last_active_at,
+       CASE WHEN s.revoked_at IS NOT NULL THEN s.revoked_at
+            WHEN s.expires_at <= now() THEN COALESCE(s.last_seen_at, s.expires_at) END AS signed_out_at,
+       CASE WHEN s.revoked_at IS NOT NULL THEN COALESCE(s.ended_reason, 'Ended by an admin change')
+            WHEN s.expires_at <= now() THEN 'Left without signing out (browser closed or timed out)'
+            ELSE 'Still signed in' END AS how_it_ended,
+       s.ip, s.user_agent,
+       (SELECT count(*) FROM app.hub_activity a
+         WHERE a.user_id = s.user_id AND a.at >= s.created_at
+           AND a.at <= COALESCE(s.revoked_at, LEAST(s.expires_at, now()))) AS actions
+FROM app.hub_sessions s JOIN app.hub_users u ON u.id = s.user_id
+WHERE s.stage = 'full';
+-- Who is signed in right now.
+CREATE OR REPLACE VIEW app.hub_signed_in_now AS
+SELECT username, display_name, role, signed_in_at, last_active_at, ip
+FROM app.hub_login_history WHERE how_it_ended = 'Still signed in';
 """
 
 _schema_ready = False
@@ -468,14 +491,22 @@ def get_session(token: str | None):
             "AND s.expires_at > now() AND u.is_active", (_token_hash(token),)).fetchone()
     if not row:
         return None
+    try:  # last time this browser did something (at most once a minute)
+        with connect_db() as conn:
+            conn.execute("UPDATE app.hub_sessions SET last_seen_at = now() WHERE token_hash = %s "
+                         "AND (last_seen_at IS NULL OR last_seen_at < now() - interval '1 minute')",
+                         (_token_hash(token),))
+    except Exception:
+        pass
     return dict(zip(("stage", "user_id", "username", "role", "display_name", "totp_enabled"), row))
 
 
-def revoke_session(token: str | None):
+def revoke_session(token: str | None, reason: str | None = None):
     if not token:
         return
     with connect_db() as conn:
-        conn.execute("UPDATE app.hub_sessions SET revoked_at = now() WHERE token_hash = %s", (_token_hash(token),))
+        conn.execute("UPDATE app.hub_sessions SET revoked_at = now(), ended_reason = COALESCE(%s, ended_reason) "
+                     "WHERE token_hash = %s AND revoked_at IS NULL", (reason, _token_hash(token)))
 
 
 # ---------------------------------------------------------------- activity log
@@ -536,7 +567,7 @@ def recent_activity(limit: int = 200, username: str | None = None):
 
 # ---------------------------------------------------------------- ASGI middleware
 SESSION_COOKIE = "rb_session"
-_OPEN_PATHS = {"/api/auth/me", "/api/auth/login", "/api/auth/signup", "/api/auth/logout", "/api/auth/totp/setup", "/api/auth/totp/verify",
+_OPEN_PATHS = {"/api/activity/page", "/api/auth/me", "/api/auth/login", "/api/auth/signup", "/api/auth/logout", "/api/auth/totp/setup", "/api/auth/totp/verify",
                "/api/auth/email/resend", "/api/auth/email/verify"}
 _QUIET = re.compile(r"^/api/(auth/me|providers/downloads/jobs/[^/]+|.*/jobs/[^/]+)$")  # status polling: not logged
 _BODY_LIMIT = 64 * 1024
