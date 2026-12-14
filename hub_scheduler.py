@@ -22,6 +22,8 @@ DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DATE_RULES = {"yesterday": 1, "today": 0}
 CHECK_SECONDS = 30
 BUSY_WAIT_SECONDS = 60          # another download is running: try again after this
+MISSED_GRACE_MINUTES = 30        # a timer missed by more than this (PC/hub off) is skipped, not caught up
+WAIT_TICK_SECONDS = 5           # the wait step checks for Stop this often
 BUSY_GIVE_UP_HOURS = 3
 
 # What a schedule can run: key -> (label, [(provider, operation), ...] or a special list)
@@ -65,6 +67,11 @@ ALTER TABLE app.hub_schedules ADD COLUMN IF NOT EXISTS steps jsonb;
 
 # One timer for a whole page: these steps run one after another, each after the last one ends.
 FLOW_PROVIDERS = {"mrobo": "MROBO", "realrobo": "RealROBO"}
+# "robo": one combined timer for both portals, in this fixed order:
+# MROBO update, RealROBO update, a wait, MROBO's 3 sheets, then RealROBO's 3 sheets.
+ROBO_FLOW = "robo"
+ROBO_DOWNLOADS = ("stat", "purchase", "export")
+WAIT_MAX_MINUTES = 120
 FLOW_OPERATIONS = {"update": "Update Purchase", "stat": "Statistics", "purchase": "Purchase Report",
                    "export": "Export Report"}
 
@@ -81,7 +88,7 @@ def ensure_schema():
 
 def validate(job: str, run_time: str, days, date_rule: str):
     if (job not in JOBS and not re.fullmatch(r"apis:[a-z0-9_]+(:\d{2})?", job or "")
-            and not re.fullmatch(r"flow:(mrobo|realrobo)", job or "")):
+            and not re.fullmatch(r"flow:(mrobo|realrobo|robo)", job or "")):
         raise ValueError("Choose what to download.")
     if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", run_time or ""):
         raise ValueError("Choose a time like 09:30.")
@@ -136,12 +143,38 @@ def clean_flow_steps(steps):
     return cleaned
 
 
+def clean_robo_steps(steps):
+    """Combined MROBO + RealROBO steps in the fixed order, with the wait between updates and downloads."""
+    updates, downloads, minutes = set(), {}, 0
+    for step in steps or []:
+        step = step or {}
+        operation, provider = step.get("operation"), step.get("provider")
+        if operation == "wait":
+            try:
+                minutes = max(0, min(WAIT_MAX_MINUTES, int(step.get("minutes") or 0)))
+            except (TypeError, ValueError):
+                raise ValueError("Wait must be a number of minutes.")
+        elif provider in FLOW_PROVIDERS and operation == "update":
+            updates.add(provider)
+        elif provider in FLOW_PROVIDERS and operation in ROBO_DOWNLOADS:
+            rule = step.get("date_rule") if step.get("date_rule") in DATE_RULES else "yesterday"
+            downloads[(provider, operation)] = rule
+    cleaned = [{"provider": p, "operation": "update"} for p in FLOW_PROVIDERS if p in updates]
+    if cleaned and downloads and minutes:
+        cleaned.append({"operation": "wait", "minutes": minutes})
+    cleaned += [{"provider": p, "operation": op, "date_rule": downloads[(p, op)]}
+                for p in FLOW_PROVIDERS for op in ROBO_DOWNLOADS if (p, op) in downloads]
+    if not updates and not downloads:
+        raise ValueError("Tick at least one step.")
+    return cleaned
+
+
 def set_flow(provider, run_time, steps, created_by):
-    """The page's one daily timer (MROBO or RealROBO): save its time and steps."""
-    if provider not in FLOW_PROVIDERS:
+    """A daily timer (MROBO, RealROBO, or both as "robo"): save its time and steps."""
+    if provider not in FLOW_PROVIDERS and provider != ROBO_FLOW:
         raise ValueError("Unknown page.")
     job = f"flow:{provider}"
-    cleaned = clean_flow_steps(steps)
+    cleaned = clean_robo_steps(steps) if provider == ROBO_FLOW else clean_flow_steps(steps)
     validate(job, run_time, DAYS, "yesterday")
     ensure_schema()
     today_done = run_time <= datetime.now().strftime("%H:%M")
@@ -175,6 +208,8 @@ def delete(schedule_id: int):
 def job_label(job: str) -> str:
     if job in JOBS:
         return JOBS[job]
+    if job == f"flow:{ROBO_FLOW}":
+        return "MROBO + RealROBO daily flow"
     if job.startswith("flow:"):
         return FLOW_PROVIDERS.get(job[5:], job[5:]) + " daily flow"
     parts = job.split(":")
@@ -207,18 +242,31 @@ def list_all():
 
 
 def due_schedules(now: datetime):
-    """Schedules whose time has come today and that have not run today."""
+    """Schedules whose time has come today and that have not run today.
+
+    A time missed by more than MISSED_GRACE_MINUTES (hub or PC was off) is not caught up later:
+    it is marked "missed" and waits for its next day, so nothing starts by surprise."""
     ensure_schema()
     day = DAYS[now.weekday()]
+    cutoff_time = now - timedelta(minutes=MISSED_GRACE_MINUTES)
+    cutoff = cutoff_time.strftime("%H:%M") if cutoff_time.date() == now.date() else "00:00"
     with connect_db() as conn:
         rows = conn.execute(
-            "SELECT id, job, date_rule, steps FROM app.hub_schedules WHERE enabled AND run_time <= %s "
+            "SELECT id, job, date_rule, steps, run_time FROM app.hub_schedules WHERE enabled AND run_time <= %s "
             "AND (last_run_date IS NULL OR last_run_date < %s) AND position(%s in days) > 0 ORDER BY run_time, id",
             (now.strftime("%H:%M"), now.date(), day)).fetchall()
-        for schedule_id, *_ in rows:
+        due = []
+        for schedule_id, job, date_rule, steps, run_time in rows:
+            if run_time < cutoff:
+                conn.execute("UPDATE app.hub_schedules SET last_run_date = %s, last_status = 'missed', "
+                             "last_detail = %s WHERE id = %s",
+                             (now.date(), f"Skipped: the hub was not running at {run_time}. "
+                                          "It will run at its next time.", schedule_id))
+                continue
             conn.execute("UPDATE app.hub_schedules SET last_run_date = %s, last_status = 'queued', "
                          "last_detail = NULL WHERE id = %s", (now.date(), schedule_id))
-    return rows
+            due.append((schedule_id, job, date_rule, steps))
+    return due
 
 
 class Scheduler:
@@ -306,6 +354,11 @@ class Scheduler:
         def day(rule):
             return date.today() - timedelta(days=DATE_RULES.get(rule, 1))
         parts = job.split(":")
+        if job == f"flow:{ROBO_FLOW}":
+            return [("wait", "wait", str(step["minutes"]), None) if step["operation"] == "wait"
+                    else (step["provider"], step["operation"], "",
+                          None if step["operation"] == "update" else day(step.get("date_rule")))
+                    for step in clean_robo_steps(steps)]
         if parts[0] == "flow":
             return [(parts[1], step["operation"], "", day(step.get("date_rule")))
                     for step in clean_flow_steps(steps)]
@@ -345,7 +398,8 @@ class Scheduler:
                     step = self.current["steps"][index]
                     if self.stop_by:
                         step["state"], step["detail"] = "skipped", f"Stopped by {self.stop_by}"
-                        label = f"{FLOW_PROVIDERS.get(provider, provider)} {FLOW_OPERATIONS.get(operation, operation)}"
+                        label = (f"Wait {account} minutes" if operation == "wait" else
+                                 f"{FLOW_PROVIDERS.get(provider, provider)} {FLOW_OPERATIONS.get(operation, operation)}")
                         results.append((provider, False, f"{label}: skipped (stopped by {self.stop_by})"))
                         continue
                     step["state"] = "running"
@@ -378,6 +432,8 @@ class Scheduler:
 
     def _run_one(self, provider, operation, report_date, account=""):
         """(name, ok, detail) for one download, waiting while another download is running."""
+        if operation == "wait":
+            return self._wait(int(account or 0))
         name = (f"{FLOW_PROVIDERS.get(provider, provider)} {FLOW_OPERATIONS.get(operation, operation)}"
                 + (f" ID {account}" if account else "")
                 + (f" ({report_date.strftime('%d-%m-%Y')})" if report_date and operation != "update" else ""))
@@ -403,3 +459,19 @@ class Scheduler:
                 self.current["handle"] = None
         ok = status in ("completed", "done", "success")
         return name, ok, f"{name}: {status}{(' - ' + detail) if detail else ''}"
+
+    def _wait(self, minutes):
+        """The pause between the updates and the downloads; Stop ends it early."""
+        name = f"Wait {minutes} minutes"
+        end = time.time() + minutes * 60
+        while time.time() < end:
+            if self.stop_by:
+                return "wait", False, f"{name}: stopped by {self.stop_by}"
+            with self._lock:
+                if self.current is not None:
+                    left = max(0, int(end - time.time()))
+                    for step in self.current["steps"]:
+                        if step["operation"] == "wait" and step["state"] == "running":
+                            step["detail"] = f"{left // 60} min {left % 60:02d} s left"
+            time.sleep(min(WAIT_TICK_SECONDS, max(0.0, end - time.time())))
+        return "wait", True, f"{name}: done"

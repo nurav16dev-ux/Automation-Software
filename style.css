@@ -4790,3 +4790,110 @@ body.cyberpunk .stat-card {border-top:2px solid #00e5ff;} body.cyberpunk .stat-c
 .access-landing .auth-form input { background: var(--login-field); border-color: var(--login-stroke); color: var(--login-text); }
 .access-landing .auth-primary { background: var(--login-accent); color: #04121c; }
 .access-landing .auth-link { color: var(--login-accent); }
+
+/* Eye button inside sign-in password boxes */
+.auth-pass { position: relative; display: block; }
+.auth-pass input { width: 100%; padding-right: 44px; box-sizing: border-box; }
+.auth-eye { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: grid; place-items: center;
+    width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--login-muted, var(--muted)); cursor: pointer; }
+.auth-eye:hover { color: var(--login-accent, var(--accent)); background: rgba(127,127,127,.12); }
+
+/* Live summary of a timer run on the APIs page */
+.api-timer-live { grid-column: 1 / -1; }
+.api-timer-live .apis-summary-stats { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.api-timer-live .apis-progress > span { transition: width .4s ease; }
+.api-timer-live .danger { color: #c0392b; }
+
+/* Live summary inside one API row on the APIs page */
+#apisContent .panel > .provider-account-results { flex: 1 0 100%; grid-column: 1 / -1; width: 100%; margin-top: 12px; }
+
+/* Combined MROBO + RealROBO timer: wait row */
+.flow-step-wait { background: rgba(127, 127, 127, 0.06); border-radius: 8px; padding: 6px 8px; }
+.flow-timer .flow-wait-input { width: 80px; min-width: 0; flex: 0 0 auto; margin: 0 6px; display: inline-block; }
+
+/* Processing History: gap between the Timer runs panel and the file list */
+#page-history .panel + .panel { margin-top: 20px; }
+
+/* Schedule page: live summary of each timer step */
+.schedule-live-summary { display: flex; flex-direction: column; gap: 16px; margin: 20px 0; }
+.schedule-live-summary:empty { display: none; }
+.schedule-live-step .provider-account-results { margin-top: 0; }
+
+/* ---------- Daily auto-run card (Schedule page) ---------- */
+.flow-card { padding: 0; overflow: hidden; }
+.flow-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 22px 26px; border-bottom: 1px solid var(--border);
+    background: linear-gradient(135deg, var(--accent-light), transparent 70%); }
+.flow-card-title { display: flex; align-items: center; gap: 14px; }
+.flow-card-title h2 { margin: 0; font-size: 18px; }
+.flow-card-title p, .flow-extra-head p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+.flow-card-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--border); font-size: 20px; box-shadow: var(--shadow); flex: none; }
+.flow-card-icon.small { width: 34px; height: 34px; font-size: 16px; border-radius: 10px; color: var(--accent); font-weight: 700; }
+.flow-card-when { display: flex; align-items: center; gap: 14px; }
+.flow-chip { font-size: 12px; font-weight: 600; padding: 5px 12px; border-radius: 999px;
+    background: rgba(120, 135, 152, .14); color: var(--muted); white-space: nowrap; }
+.flow-chip[data-state="on"] { background: var(--green-light); color: var(--green); }
+.flow-chip[data-state="off"] { background: var(--orange-light); color: var(--orange); }
+.flow-time-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.flow-time-field .form-select { width: 150px; margin: 0; font-size: 15px; font-weight: 600; text-transform: none; letter-spacing: 0; }
+
+.flow-stages { list-style: none; margin: 0; padding: 22px 26px 6px; display: grid; gap: 0; }
+.flow-stage { display: grid; grid-template-columns: 34px 1fr; gap: 16px; position: relative; padding-bottom: 22px; }
+.flow-stage:not(:last-child)::before { content: ""; position: absolute; left: 16px; top: 36px; bottom: 4px;
+    width: 2px; background: var(--border); }
+.flow-stage-num { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-weight: 700; font-size: 14px; position: relative; z-index: 1; }
+.flow-stage-body { min-width: 0; padding-top: 4px; }
+.flow-stage-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; }
+.flow-stage-head h3 { margin: 0; font-size: 15px; }
+.flow-stage-head span { font-size: 12.5px; color: var(--muted); }
+
+.flow-checks { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.flow-card .flow-check { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid var(--border);
+    border-radius: 10px; background: var(--surface); font-weight: 600; font-size: 14px; cursor: pointer;
+    transition: border-color .15s, background .15s; }
+.flow-card .flow-check:has(input:checked) { border-color: var(--accent); background: var(--accent-light); }
+.flow-card .flow-check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+
+.flow-wait { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.flow-card .flow-wait-input { width: 90px; margin: 0; text-align: center; font-weight: 600; }
+.flow-wait > span:not(.flow-step-state) { font-size: 14px; color: var(--muted); }
+
+.flow-grid { display: grid; gap: 10px; }
+.flow-grid-row { display: grid; grid-template-columns: 96px repeat(3, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
+.flow-grid-name { display: flex; align-items: center; font-weight: 700; font-size: 14px; }
+.flow-cell { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border);
+    border-radius: 12px; background: var(--surface); transition: border-color .15s, opacity .15s; }
+.flow-cell:has(input[type=checkbox]:checked) { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.flow-cell:not(:has(input[type=checkbox]:checked)) .flow-date { opacity: .45; }
+.flow-card .flow-cell .flow-check { border: 0; padding: 0; background: none; }
+.flow-card .flow-cell .flow-check:has(input:checked) { background: none; }
+.flow-card .flow-date { width: 100%; margin: 0; padding-top: 6px; padding-bottom: 6px; font-size: 13px; }
+.flow-cell .flow-step-state { align-self: flex-start; }
+
+.flow-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 16px 26px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 55%, transparent); }
+.flow-card .flow-timer-status { margin: 0; flex: 1 1 280px; }
+.flow-card .flow-timer-actions { justify-content: flex-end; }
+
+.flow-extra { padding: 22px 26px 24px; border-top: 1px solid var(--border); }
+.flow-extra-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.flow-extra-head h3 { margin: 0; font-size: 15px; }
+.flow-extra .schedule-form { margin: 0; padding: 0; border: 0; box-shadow: none; background: none; }
+.flow-extra .schedule-fields label { flex: 1 1 200px; }
+.flow-extra .schedule-days { gap: 8px; margin: 14px 0; }
+.flow-extra .schedule-days label { padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px;
+    cursor: pointer; }
+.flow-extra .schedule-days label:has(input:checked) { border-color: var(--accent); background: var(--accent-light); color: var(--accent); }
+.flow-extra .schedule-days input { accent-color: var(--accent); margin: 0; }
+
+@media (max-width: 900px) {
+    .flow-grid-row { grid-template-columns: 1fr; }
+    .flow-card-head, .flow-stages, .flow-card-foot, .flow-extra { padding-left: 16px; padding-right: 16px; }
+}
+
+/* Single timers run every day: the Days picker is hidden (all days stay ticked). */
+.schedule-days[hidden] { display: none !important; }
+.flow-extra .schedule-form-actions { margin-top: 16px; }

@@ -22,8 +22,10 @@ _API_PORTAL_SLOTS = {
     "03": ("PB Airtel Instant Ridhi", "INSTANT_01"),
     "04": ("PB Airtel RRR", "RRRECHARGE_01"),
     "05": ("Roam Airtel Nexora Livelong Digital New", "NEXORA_01"),
-    "06": ("Roam Airtel Rechargepee AXOM_922", "RPEE_01"),
-    "07": ("Roam All Rechargepee Zaman Telecom", "RPEE_02"),
+    # The login saved as RPEE_01 is the Zaman Telecom ID (its data has every operator) and
+    # RPEE_02 is AXOM_922 (Airtel only), so the names follow the logins.
+    "06": ("Roam All Rechargepee Zaman Telecom", "RPEE_01"),
+    "07": ("Roam Airtel Rechargepee AXOM_922", "RPEE_02"),
     "08": ("Roam Airtels Allbill Vendolite New_55", "ALLBILLS_01"),
     "09": ("Roam All Allbill Ligiotec_9513", "ALLBILLS_02"),
     "10": ("Roam All Bansal", "NEWBANSAL_01"),

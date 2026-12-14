@@ -321,8 +321,8 @@ class NexoraTests(unittest.TestCase):
             self.assertEqual(dotenv_values(env)["NEXORA_01_USERNAME"], "only")
         rows = {a["account_id"]: a["name"] for a in next(p for p in result["providers"] if p["id"] == "apis")["accounts"]}
         self.assertEqual(rows["05"], "Roam Airtel Nexora Livelong Digital New")
-        self.assertEqual(rows["06"], "Roam Airtel Rechargepee AXOM_922")
-        self.assertEqual(rows["07"], "Roam All Rechargepee Zaman Telecom")
+        self.assertEqual(rows["06"], "Roam All Rechargepee Zaman Telecom")
+        self.assertEqual(rows["07"], "Roam Airtel Rechargepee AXOM_922")
         self.assertEqual(rows["08"], "Roam Airtels Allbill Vendolite New_55")
         self.assertEqual(rows["09"], "Roam All Allbill Ligiotec_9513")
         self.assertEqual(rows["10"], "Roam All Bansal")

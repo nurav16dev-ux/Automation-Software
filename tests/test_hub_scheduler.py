@@ -30,6 +30,48 @@ class ScheduleRules(unittest.TestCase):
         with self.assertRaises(ValueError):
             hub_scheduler.clean_flow_steps([{"operation": "nope"}])
 
+    def test_robo_flow_order(self):
+        from datetime import date, timedelta
+        y, t = date.today() - timedelta(days=1), date.today()
+        s = hub_scheduler.Scheduler(None, None, list, None)
+        steps = [{"provider": "realrobo", "operation": "stat", "date_rule": "today"},
+                 {"provider": "mrobo", "operation": "export"},
+                 {"operation": "wait", "minutes": 20},
+                 {"provider": "realrobo", "operation": "update"},
+                 {"provider": "mrobo", "operation": "update"},
+                 {"provider": "mrobo", "operation": "stat"}]
+        self.assertEqual(s._steps("flow:robo", "yesterday", steps),
+                         [("mrobo", "update", "", None), ("realrobo", "update", "", None),
+                          ("wait", "wait", "20", None),
+                          ("mrobo", "stat", "", y), ("mrobo", "export", "", y), ("realrobo", "stat", "", t)])
+        hub_scheduler.validate("flow:robo", "08:00", ["mon"], "yesterday")
+
+    def test_robo_flow_wait_rules(self):
+        clean = hub_scheduler.clean_robo_steps
+        # No wait without both updates and downloads; minutes capped at 120.
+        self.assertEqual(clean([{"provider": "mrobo", "operation": "update"}, {"operation": "wait", "minutes": 20}]),
+                         [{"provider": "mrobo", "operation": "update"}])
+        self.assertEqual(clean([{"provider": "mrobo", "operation": "update"}, {"operation": "wait", "minutes": 999},
+                                {"provider": "mrobo", "operation": "stat"}])[1], {"operation": "wait", "minutes": 120})
+        with self.assertRaises(ValueError):
+            clean([{"operation": "wait", "minutes": 20}])
+
+    def test_wait_step_stops_early(self):
+        import threading, time
+        old = hub_scheduler.WAIT_TICK_SECONDS
+        hub_scheduler.WAIT_TICK_SECONDS = 0.05
+        try:
+            s = hub_scheduler.Scheduler(None, None, list, None)
+            s.current = {"steps": [{"operation": "wait", "state": "running", "detail": ""}]}
+            threading.Timer(0.3, lambda: setattr(s, "stop_by", "ritesh")).start()
+            began = time.time()
+            name, ok, detail = s._run_one("wait", "wait", None, "5")
+        finally:
+            hub_scheduler.WAIT_TICK_SECONDS = old
+        self.assertFalse(ok)
+        self.assertLess(time.time() - began, 3)
+        self.assertIn("stopped by ritesh", detail)
+
     def test_validate_one_api_id(self):
         hub_scheduler.validate("apis:rex:02", "08:00", ["mon"], "today")
         with self.assertRaises(ValueError):

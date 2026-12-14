@@ -857,6 +857,26 @@ def export_statistics(page, download_folder, debug_folder):
     return destination
 
 
+def exported_dates(path):
+    """The distinct values of the "date" column in RealROBO's exported CSV (empty if no rows)."""
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as file:
+            reader = csv.reader(file)
+            header = next(reader, [])
+            names = [str(name or "").strip().lower() for name in header]
+            if "date" not in names:
+                return set()
+            column = names.index("date")
+            return {row[column].strip() for row in reader if len(row) > column and row[column].strip()}
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return set()
+
+
+def wrong_dates(path):
+    """Dates in the export that are not the requested date (the portal ignored the filter)."""
+    return sorted(value for value in exported_dates(path) if not requested_date_matches(value))
+
+
 # =========================================================
 # 11. PROCESS ONE ACCOUNT
 # =========================================================
@@ -894,6 +914,30 @@ def process_account(browser, account):
         downloaded_file = export_statistics(
             page, download_folder, debug_folder
         )
+
+        # The date box can show the right date while the portal still exports today's
+        # data (it had not applied the filter yet). Check the file's own date column,
+        # and if it is wrong, set the date again, wait longer and export once more.
+        bad = wrong_dates(downloaded_file)
+        if bad:
+            print(f"Export has {', '.join(bad)} instead of {DISPLAY_DATE}. Setting the date again...")
+            downloaded_file.unlink(missing_ok=True)
+            try:
+                page.reload(wait_until="domcontentloaded", timeout=60000)
+            except Exception as reload_error:
+                print("Reload did not finish:", reload_error)
+            page.wait_for_timeout(3000)
+            open_statistics_page(page, debug_folder)
+            select_statistics_date(page, debug_folder)
+            page.wait_for_timeout(4000)
+            downloaded_file = export_statistics(page, download_folder, debug_folder)
+            bad = wrong_dates(downloaded_file)
+            if bad:
+                downloaded_file.unlink(missing_ok=True)
+                raise RuntimeError(
+                    f"RealROBO exported {', '.join(bad)} data instead of {DISPLAY_DATE}, twice. "
+                    "Nothing was saved for this ID."
+                )
 
         print("\nSUCCESS:", account_name)
         return {

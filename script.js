@@ -217,7 +217,8 @@ function stateFilterPills(container, counts) {
             try { localStorage.setItem("rupeebiz-apis-state", id); } catch {}
             arrangeApiSections();
         });
-        container.append(pill);
+        // Before the search box (if any), so the box never has to move while typing.
+        container.insertBefore(pill, container.querySelector(":scope > .apis-single-search"));
     });
 }
 
@@ -314,7 +315,9 @@ function arrangeApiSections() {
         finder = box.querySelector("input");
         finder.addEventListener("input", arrangeApiSections);
     } else {
-        bar.append(finder.parentElement);  // keep it after the pills
+        // Keep it after the pills, but only move it when needed: moving the box
+        // while typing takes the cursor out of it after every letter.
+        if (bar.lastElementChild !== finder.parentElement) bar.append(finder.parentElement);
     }
 
     let empty = document.getElementById("apisStateEmpty");
@@ -783,8 +786,10 @@ function navigateTo(page) {
     }
 
     if (page === "files" || page === "admin-dashboard") renderReportLibrary();
-    if (page === "schedule") loadSchedules();
+    if (page === "schedule") { loadSchedules(); pollFlowLive(); }
+    if (page === "history") loadSchedules();
     if (page === "provider-mrobo" || page === "provider-realrobo") { loadCardTimers(); pollFlowLive(); }
+    if (page === "provider-apis") pollFlowLive();
     if (page === "credentials") {
         if (providerCredentialsAccessPassword) {
             loadProviderCredentials();
@@ -1701,6 +1706,7 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
     button.disabled = true;
     status.textContent = "";
     let liveAccounts = [];
+    let runError = "";
     const onLive = event => { liveAccounts = event.detail || []; };
     panel.addEventListener("api-live", onLive);
     try {
@@ -1721,11 +1727,43 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
         return file;
     } catch (error) {
         status.textContent = error.message;
+        runError = error.message;
         return null;
     } finally {
         panel.removeEventListener("api-live", onLive);
         button.disabled = false;
+        // A single API run saves its live summary to Downloads (a bulk run saves one for all APIs).
+        if (saveFile) {
+            saveApiLiveSummary(panel.querySelector("h2")?.textContent || label, fromDate,
+                [{ api: panel.querySelector("h2")?.textContent || label, accounts: liveAccounts, error: runError }]);
+        }
     }
+}
+
+// The live summary of an API download as a CSV in the browser's Downloads folder
+// (opens in Excel): one line per ID, or one per API when it reported no IDs.
+function saveApiLiveSummary(title, reportDate, apis) {
+    const quote = value => {
+        const text = String(value ?? "");
+        return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    const lines = [["API", "ID", "Status", "Rows", "Details", "Error", "Report date"]];
+    const day = reportDate ? formatIsoDateForDisplay(reportDate) : "";
+    apis.forEach(api => {
+        const accounts = Array.isArray(api.accounts) ? api.accounts : [];
+        if (!accounts.length) {
+            lines.push([api.api, "", api.error ? "FAILED" : (api.status || ""), "", api.details || "", api.error || "", day]);
+            return;
+        }
+        accounts.forEach(account => lines.push([api.api, account.account || "", account.status || "",
+            account.rows ?? "", account.details || "", account.error || (api.error && !account.status ? api.error : ""), day]));
+    });
+    const now = new Date();
+    const pad = number => String(number).padStart(2, "0");
+    const stamp = `${pad(now.getDate())}-${pad(now.getMonth() + 1)}-${now.getFullYear()} ${pad(now.getHours())}.${pad(now.getMinutes())}`;
+    const safeTitle = String(title || "API").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80);
+    const csv = "\ufeff" + lines.map(line => line.map(quote).join(",")).join("\r\n");
+    downloadReport({ name: `Live summary - ${safeTitle} - ${stamp}.csv`, blob: new Blob([csv], { type: "text/csv;charset=utf-8" }) });
 }
 
 
@@ -2012,6 +2050,9 @@ const providerUpdateResultColumns = [
 ];
 
 function getProviderAccountResultsTarget(panel) {
+    // APIs page: show the live summary right under the API that is running, not at the
+    // bottom of the long list where it can't be seen. (The Bulk view has its own summary.)
+    if (panel.closest("#apisContent")) return panel;
     const providerPage = panel.closest(".provider-page");
     return providerPage?.querySelector(".provider-operations")
         || panel.closest(".provider-operations")
@@ -3539,6 +3580,7 @@ const authBack = document.getElementById("authBack");
 var hubUser = null;
 
 function authStep(step, message = "") {
+    if (typeof hideAuthPasswords === "function") hideAuthPasswords();
     Object.entries(authForms).forEach(([name, form]) => { form.hidden = name !== step; });
     authSub.textContent = { login: "Enter your username and password.", setup: "Set up 2-step verification (one time only).", code: "Enter the 6-digit code from your authenticator app.", email: "Check your email for a sign-in code.", signup: "The admin turns it on before you can sign in." }[step];
     authBack.hidden = step === "login" || step === "signup";
@@ -3703,6 +3745,34 @@ async function openActivityLog() {
 activityFilter.addEventListener("input", renderActivity);
 document.getElementById("activityRefresh").addEventListener("click", openActivityLog);
 document.getElementById("activityClose").addEventListener("click", () => activityDialog.close());
+
+// Eye button on every password box of the sign-in card: show / hide what you typed.
+const AUTH_EYE = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const AUTH_EYE_OFF = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6A17.4 17.4 0 0 0 2 12s3.6 7 10 7a10.6 10.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+document.querySelectorAll('.auth-card input[type="password"]').forEach(input => {
+    const wrap = document.createElement("span");
+    wrap.className = "auth-pass";
+    input.replaceWith(wrap);
+    const eye = document.createElement("button");
+    eye.type = "button";
+    eye.className = "auth-eye";
+    eye.setAttribute("aria-label", "Show password");
+    eye.innerHTML = AUTH_EYE;
+    eye.addEventListener("click", () => {
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        eye.innerHTML = show ? AUTH_EYE_OFF : AUTH_EYE;
+        eye.setAttribute("aria-label", show ? "Hide password" : "Show password");
+        input.focus();
+    });
+    wrap.append(input, eye);
+});
+// Passwords go back to hidden whenever the card changes step or is submitted.
+function hideAuthPasswords() {
+    document.querySelectorAll(".auth-card .auth-pass input").forEach(input => { input.type = "password"; });
+    document.querySelectorAll(".auth-card .auth-eye").forEach(eye => { eye.innerHTML = AUTH_EYE; eye.setAttribute("aria-label", "Show password"); });
+}
+Object.values(authForms).forEach(form => form?.addEventListener("submit", hideAuthPasswords));
 
 document.getElementById("authShowSignup")?.addEventListener("click", () => {
     authForms.signup.reset();
@@ -4022,6 +4092,7 @@ function setupApisBatch() {
                 renderSummary(rows);
                 const onLive = event => {
                     const accounts = event.detail || [];
+                    row.accounts = accounts;
                     const total = accounts.reduce((sum, a) => sum + (Number(a.rows) || 0), 0);
                     row.rows = total ? total.toLocaleString("en-IN") : "";
                     row.details = accounts.map(a => a.error || a.details || a.status).filter(Boolean).join("; ");
@@ -4047,6 +4118,9 @@ function setupApisBatch() {
         }
         // Bulk saves into the day's workbook on Z: (1. Reports\<year>\<MM.Month>\API) only: no separate download.
         renderSummary(rows, true);
+        saveApiLiveSummary("Bulk download", dateInput?.value || "", rows.map(r => ({
+            api: r.name, accounts: r.accounts || [], status: r.state, details: r.details,
+            error: r.state === "failed" ? r.details : "" })));
         const savedCount = rows.filter(r => r.state === "saved").length;
         status.textContent = `Finished: ${savedCount} of ${rows.length} saved.`;
         showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved as sheets in ${workbook ? workbook.name : "the day's workbook"} (Z:\\1. Reports\\…\\API)`,
@@ -4232,6 +4306,8 @@ async function loadSchedules() {
         return;
     }
     setupScheduleForm(data.jobs || {});
+    addFlowTimers();
+    fillFlowTimers(data);
     document.getElementById("scheduleForm").hidden = !data.can_edit;
     note.textContent = data.can_edit ? "" : "Your account cannot add or change timers.";
     rows.innerHTML = data.schedules.length ? data.schedules.map(item => {
@@ -4245,7 +4321,7 @@ async function loadSchedules() {
             <td>${scheduleText(cardTimerName(item.job) || item.label)}${item.enabled ? "" : " <small>(paused)</small>"}</td>
             <td>${scheduleText(item.time)}</td>
             <td>${scheduleText(days)}</td>
-            <td>${item.date_rule === "today" ? "Today" : "Yesterday"}</td>
+            <td>${item.job.startsWith("flow:") ? "Set per step" : item.date_rule === "today" ? "Today" : "Yesterday"}</td>
             <td>${scheduleStatus(item.last_status)}${item.last_run_date && item.last_status ? ` <small>${scheduleText(item.last_run_date)}</small>` : ""}</td>
             <td class="schedule-actions">${actions}</td></tr>`;
     }).join("") : `<tr><td colspan="6">No timers yet.</td></tr>`;
@@ -4257,7 +4333,7 @@ async function loadSchedules() {
             <td class="schedule-detail">${scheduleText(run.detail)}</td></tr>`).join("")
         : `<tr><td colspan="5">No scheduled runs yet.</td></tr>`;
     // Keep the page fresh while it is open.
-    if (document.getElementById("page-schedule")?.classList.contains("active")) {
+    if (["page-schedule", "page-history"].some(id => document.getElementById(id)?.classList.contains("active"))) {
         scheduleTimer = setTimeout(loadSchedules, 20000);
     }
 }
@@ -4280,7 +4356,7 @@ document.getElementById("scheduleForm")?.addEventListener("submit", async event 
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.detail || "Could not save the timer.");
-        status.textContent = "Timer added.";
+        status.textContent = "Timer added. You can see, pause or delete it on the Processing History page.";
         loadSchedules();
     } catch (error) {
         status.textContent = error.message;
@@ -4394,7 +4470,6 @@ function fillCardTimers(data) {
 
 async function loadCardTimers() {
     addCardTimerBoxes();
-    addFlowTimers();
     try {
         const response = await fetch("/api/schedules", { cache: "no-store" });
         const data = await response.json().catch(() => ({}));
@@ -4436,45 +4511,122 @@ async function saveCardTimer(box, action) {
 }
 
 
-/* ---------- ONE DAILY TIMER FOR THE MROBO / REALROBO PAGE ---------- */
+/* ---------- ONE DAILY TIMER FOR MROBO + REALROBO ---------- */
 // Steps run one after another: each starts when the one before it has finished.
 
 const PURCHASE_UPDATE_JOBS_URL = "/api/providers/purchase-update/jobs/";
 const FLOW_STEPS = [["update", "Update Purchase", false], ["stat", "Statistics", true],
     ["purchase", "Purchase Report", true], ["export", "Export Report", true]];
 
+// One combined timer for both portals, shown on the MROBO and the RealROBO page.
+// Fixed order: MROBO update, RealROBO update, a wait, MROBO's 3 sheets, RealROBO's 3 sheets.
+const ROBO_FLOW_ROWS = [
+    ["mrobo", "update"], ["realrobo", "update"], ["wait", "wait"],
+    ["mrobo", "stat"], ["mrobo", "purchase"], ["mrobo", "export"],
+    ["realrobo", "stat"], ["realrobo", "purchase"], ["realrobo", "export"]];
+const ROBO_FLOW_DEFAULT_WAIT = 20;
+const ROBO_DOWNLOAD_COLUMNS = [["stat", "Statistics"], ["purchase", "Purchase"], ["export", "Export"]];
+
+function roboStepKey(step) {
+    return step.operation === "wait" ? "wait" : `${step.provider}:${step.operation}`;
+}
+
+function roboRowLabel(provider, operation) {
+    return `${provider === "mrobo" ? "MROBO" : "RealROBO"} ${FLOW_STEPS.find(entry => entry[0] === operation)?.[1] || operation}`;
+}
+
 function addFlowTimers() {
-    ["mrobo", "realrobo"].forEach(provider => {
-        const page = document.getElementById("page-provider-" + provider);
+    ["schedule"].forEach(pageName => {
+        const page = document.getElementById("page-" + pageName);
         if (!page || page.querySelector(".flow-timer")) return;
         const panel = document.createElement("div");
-        panel.className = "panel flow-timer";
-        panel.dataset.flowProvider = provider;
+        panel.className = "panel flow-timer flow-card";
+        panel.dataset.flowProvider = "robo";
+        const dateSelect = (key, label) => `<select class="form-select flow-date" data-flow-date="${key}" aria-label="${label} date">
+            <option value="yesterday">Yesterday</option><option value="today">Today</option></select>`;
+        const updateCheck = provider => {
+            const key = `${provider}:update`;
+            return `<label class="flow-check" data-robo-row="${key}"><input type="checkbox" data-flow-step="${key}" checked>
+                <span>${provider === "mrobo" ? "MROBO" : "RealROBO"}</span></label>`;
+        };
+        const downloadRow = provider => `<div class="flow-grid-row">
+            <div class="flow-grid-name">${provider === "mrobo" ? "MROBO" : "RealROBO"}</div>
+            ${ROBO_DOWNLOAD_COLUMNS.map(([operation, title]) => {
+                const key = `${provider}:${operation}`;
+                const label = roboRowLabel(provider, operation);
+                return `<div class="flow-cell" data-robo-row="${key}">
+                    <label class="flow-check"><input type="checkbox" data-flow-step="${key}" checked><span class="flow-cell-title">${title}</span></label>
+                    ${dateSelect(key, label)}</div>`;
+            }).join("")}</div>`;
         panel.innerHTML = `
-            <div class="flow-timer-head">
-                <h2><span aria-hidden="true">⏰</span> Daily auto-run</h2>
-                <label class="flow-timer-time">Start time <input type="time" class="form-select" data-flow-time></label>
+            <div class="flow-card-head">
+                <div class="flow-card-title">
+                    <span class="flow-card-icon" aria-hidden="true">⏰</span>
+                    <div><h2>Daily auto-run</h2><p>MROBO + RealROBO, every day, each step after the one before it finishes.</p></div>
+                </div>
+                <div class="flow-card-when">
+                    <span class="flow-chip" data-flow-chip>Not set</span>
+                    <label class="flow-time-field"><span>Start time</span><input type="time" class="form-select" data-flow-time></label>
+                </div>
             </div>
-            <p class="flow-timer-hint">At this time every day, the ticked steps run one after another. Each step starts when the one before it finishes.</p>
-            <ol class="flow-timer-steps">${FLOW_STEPS.map(([key, label, dated]) => `
-                <li><label class="flow-step-name"><input type="checkbox" data-flow-step="${key}" checked> ${label}</label>
-                ${dated ? `<select class="form-select" data-flow-date="${key}" aria-label="${label} date">
-                    <option value="yesterday">Yesterday's date</option><option value="today">Today's date</option></select>`
-                    : `<span class="flow-step-note">no date needed</span>`}</li>`).join("")}
+            <ol class="flow-stages">
+                <li class="flow-stage">
+                    <span class="flow-stage-num">1</span>
+                    <div class="flow-stage-body">
+                        <div class="flow-stage-head"><h3>Update purchase</h3><span>MROBO first, then RealROBO · no date needed</span></div>
+                        <div class="flow-checks">${updateCheck("mrobo")}${updateCheck("realrobo")}</div>
+                    </div>
+                </li>
+                <li class="flow-stage">
+                    <span class="flow-stage-num">2</span>
+                    <div class="flow-stage-body">
+                        <div class="flow-stage-head"><h3>Wait</h3><span>gives the portals time to finish updating · 0 = no wait</span></div>
+                        <div class="flow-wait" data-robo-row="wait">
+                            <input type="number" min="0" max="120" step="1" class="form-select flow-wait-input" data-flow-wait
+                                value="${ROBO_FLOW_DEFAULT_WAIT}" aria-label="Minutes to wait"><span>minutes</span>
+                        </div>
+                    </div>
+                </li>
+                <li class="flow-stage">
+                    <span class="flow-stage-num">3</span>
+                    <div class="flow-stage-body">
+                        <div class="flow-stage-head"><h3>Download sheets</h3><span>MROBO's 3 sheets, then RealROBO's 3 · choose the report date for each</span></div>
+                        <div class="flow-grid">${downloadRow("mrobo")}${downloadRow("realrobo")}</div>
+                    </div>
+                </li>
             </ol>
-            <div class="flow-timer-actions">
-                <button type="button" class="primary-button" data-flow-action="save">Save timer</button>
-                <button type="button" class="secondary-button" data-flow-action="pause" hidden>Pause</button>
-                <button type="button" class="secondary-button danger" data-flow-action="stop" hidden>Stop now</button>
-                <button type="button" class="secondary-button" data-flow-action="run-now" hidden>Run now</button>
-                <button type="button" class="secondary-button danger" data-flow-action="remove" hidden>Remove</button>
+            <div class="flow-card-foot">
+                <p class="flow-timer-status" role="status" aria-live="polite"></p>
+                <div class="flow-timer-actions">
+                    <button type="button" class="secondary-button danger" data-flow-action="remove" hidden>Remove</button>
+                    <button type="button" class="secondary-button" data-flow-action="pause" hidden>Pause</button>
+                    <button type="button" class="secondary-button danger" data-flow-action="stop" hidden>Stop now</button>
+                    <button type="button" class="secondary-button" data-flow-action="run-now" hidden>Run now</button>
+                    <button type="button" class="primary-button" data-flow-action="save">Save timer</button>
+                </div>
             </div>
-            <p class="flow-timer-status" role="status" aria-live="polite"></p>`;
+            <div class="flow-extra">
+                <div class="flow-extra-head">
+                    <span class="flow-card-icon small" aria-hidden="true">＋</span>
+                    <div><h3>Add a single timer</h3><p>One download at its own time, for example All APIs. See or change them in Processing History.</p></div>
+                </div>
+            </div>`;
         panel.addEventListener("click", event => {
             const action = event.target.closest("[data-flow-action]")?.dataset.flowAction;
             if (action) flowTimerAction(panel, action);
         });
+        // The Schedule page refreshes every 20 s: don't overwrite what is being typed.
+        panel.addEventListener("input", event => {
+            if (!event.target.closest(".flow-extra")) panel.dataset.dirty = "1";
+        });
         page.querySelector(".page-heading").after(panel);
+        // "Add a timer" lives inside this card now.
+        const form = document.getElementById("scheduleForm");
+        if (form) {
+            form.classList.remove("panel");
+            form.querySelector("h2")?.remove();
+            panel.querySelector(".flow-extra").append(form);
+        }
     });
 }
 
@@ -4483,11 +4635,15 @@ function fillFlowTimers(data) {
         const timer = (data.schedules || []).find(item => item.job === "flow:" + panel.dataset.flowProvider);
         panel.dataset.timerId = timer ? timer.id : "";
         panel.dataset.enabled = timer && timer.enabled ? "1" : "";
-        panel.querySelector("[data-flow-time]").value = timer ? timer.time : "";
-        const steps = timer && timer.steps ? Object.fromEntries(timer.steps.map(step => [step.operation, step])) : null;
-        FLOW_STEPS.forEach(([key]) => {
-            const box = panel.querySelector(`[data-flow-step="${key}"]`);
-            box.checked = steps ? Boolean(steps[key]) : true;
+        if (!panel.dataset.dirty) panel.querySelector("[data-flow-time]").value = timer ? timer.time : "";
+        const steps = timer && timer.steps ? Object.fromEntries(timer.steps.map(step => [roboStepKey(step), step])) : null;
+        if (!panel.dataset.dirty) ROBO_FLOW_ROWS.forEach(([provider, operation]) => {
+            if (operation === "wait") {
+                panel.querySelector("[data-flow-wait]").value = steps ? (steps.wait ? steps.wait.minutes : 0) : ROBO_FLOW_DEFAULT_WAIT;
+                return;
+            }
+            const key = `${provider}:${operation}`;
+            panel.querySelector(`[data-flow-step="${key}"]`).checked = steps ? Boolean(steps[key]) : true;
             const date = panel.querySelector(`[data-flow-date="${key}"]`);
             if (date) date.value = steps && steps[key] ? steps[key].date_rule : "yesterday";
         });
@@ -4497,6 +4653,11 @@ function fillFlowTimers(data) {
             (panel.querySelector(`[data-flow-action="${action}"]`).hidden = !timer || !data.can_edit));
         panel.querySelector('[data-flow-action="pause"]').textContent = timer && timer.enabled ? "Pause" : "Turn on";
         panel.classList.toggle("is-set", Boolean(timer && timer.enabled));
+        const chip = panel.querySelector("[data-flow-chip]");
+        if (chip) {
+            chip.textContent = !timer ? "Not set" : timer.enabled ? `Active · ${timer.time}` : "Paused";
+            chip.dataset.state = !timer ? "none" : timer.enabled ? "on" : "off";
+        }
         let text = data.can_edit ? "No timer set. Choose a start time and press Save timer."
             : "No timer set. Your account cannot set timers.";
         if (timer) {
@@ -4513,10 +4674,15 @@ async function flowTimerAction(panel, action) {
     let url, options;
     if (action === "save") {
         const time = panel.querySelector("[data-flow-time]").value;
-        const steps = FLOW_STEPS.filter(([key]) => panel.querySelector(`[data-flow-step="${key}"]`).checked)
-            .map(([key]) => ({ operation: key, date_rule: panel.querySelector(`[data-flow-date="${key}"]`)?.value || "yesterday" }));
+        const steps = ROBO_FLOW_ROWS.filter(([provider, operation]) => operation !== "wait"
+                && panel.querySelector(`[data-flow-step="${provider}:${operation}"]`).checked)
+            .map(([provider, operation]) => ({ provider, operation,
+                date_rule: panel.querySelector(`[data-flow-date="${provider}:${operation}"]`)?.value || "yesterday" }));
+        const wait = Number(panel.querySelector("[data-flow-wait]").value || 0);
         if (!time) { status.textContent = "Choose a start time first."; return; }
         if (!steps.length) { status.textContent = "Tick at least one step."; return; }
+        if (!Number.isInteger(wait) || wait < 0 || wait > 120) { status.textContent = "Wait must be 0 to 120 whole minutes."; return; }
+        steps.push({ operation: "wait", minutes: wait });
         url = "/api/schedules/flow/" + panel.dataset.flowProvider;
         options = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ time, steps }) };
     } else if (action === "stop") {
@@ -4542,8 +4708,9 @@ async function flowTimerAction(panel, action) {
         status.textContent = error.message;
         return;
     }
-    await loadCardTimers();
-    if (action === "run-now") status.textContent = "Starting... the live summary appears below in a few seconds.";
+    if (action === "save" || action === "remove") delete panel.dataset.dirty;
+    await loadSchedules();
+    if (action === "run-now") status.textContent = "Starting... each step shows its progress in a few seconds.";
     if (action === "stop") status.textContent = "Stopping the current run...";
     pollFlowLive();
 }
@@ -4560,7 +4727,7 @@ function flowStepBadge(state) {
 
 async function pollFlowLive() {
     clearTimeout(flowLiveTimer);
-    const pageOpen = ["page-provider-mrobo", "page-provider-realrobo"]
+    const pageOpen = ["page-schedule", "page-provider-mrobo", "page-provider-realrobo", "page-provider-apis"]
         .some(id => document.getElementById(id)?.classList.contains("active"));
     if (!pageOpen) return;
     let current = null;
@@ -4568,14 +4735,16 @@ async function pollFlowLive() {
         const response = await fetch("/api/schedules/live", { cache: "no-store" });
         if (response.ok) current = (await response.json()).current;
     } catch {}
+    renderApiTimerLive(current);
     document.querySelectorAll(".flow-timer").forEach(panel => {
         const mine = current && current.job === "flow:" + panel.dataset.flowProvider;
         panel.querySelector('[data-flow-action="stop"]').hidden = !mine;
         panel.classList.toggle("is-running", Boolean(mine));
-        FLOW_STEPS.forEach(([key]) => {
-            const item = panel.querySelector(`[data-flow-step="${key}"]`).closest("li");
+        ROBO_FLOW_ROWS.forEach(([provider, operation]) => {
+            const key = operation === "wait" ? "wait" : `${provider}:${operation}`;
+            const item = panel.querySelector(`[data-robo-row="${key}"]`);
             let badge = item.querySelector(".flow-step-state");
-            const step = mine ? current.steps.find(entry => entry.operation === key) : null;
+            const step = mine ? current.steps.find(entry => roboStepKey(entry) === key) : null;
             if (!step) { badge?.remove(); return; }
             if (!badge) {
                 badge = document.createElement("span");
@@ -4583,14 +4752,15 @@ async function pollFlowLive() {
                 item.appendChild(badge);
             }
             badge.dataset.state = step.state;
-            badge.textContent = flowStepBadge(step.state) + (step.date ? ` · ${step.date.split("-").reverse().join("-")}` : "");
+            badge.textContent = flowStepBadge(step.state) + (step.date ? ` · ${step.date.split("-").reverse().join("-")}` : "")
+                + (step.operation === "wait" && step.state === "running" && step.detail ? ` · ${step.detail}` : "");
             badge.title = step.detail || "";
         });
         if (mine) {
             const running = current.steps.find(entry => entry.state === "running");
-            panel.querySelector(".flow-timer-status").textContent = running
-                ? `Running now: ${FLOW_STEPS.find(entry => entry[0] === running.operation)?.[1] || running.operation}`
-                : "Running now...";
+            panel.querySelector(".flow-timer-status").textContent = !running ? "Running now..."
+                : running.operation === "wait" ? `Waiting before the downloads: ${running.detail || ""}`
+                : `Running now: ${roboRowLabel(running.provider, running.operation)}`;
         }
     });
     // Per-ID live results of the running step (any timer run, also single downloads from the Schedule page).
@@ -4617,10 +4787,209 @@ async function pollFlowLive() {
             } catch {}
         }
     }
+    await timerRunPopups(current);
+    if (document.getElementById("page-schedule")?.classList.contains("active")) await renderScheduleLive(current);
     if (!current && flowWasRunning) {
         flowLiveLast = null;
         loadCardTimers();  // run ended: show its result on the timer panel
+        if (document.getElementById("page-schedule")?.classList.contains("active")) loadSchedules();
     }
     flowWasRunning = Boolean(current);
     flowLiveTimer = setTimeout(pollFlowLive, current ? 2000 : 5000);
+}
+
+
+/* ---------- POP-UPS FOR A TIMER RUN ---------- */
+// Same pop-ups as a button download: one per ID as it finishes, then one when the
+// step's centralized file is made (or the step failed).
+let timerPopupJob = null;  // { jobId, kind, label, seen }
+
+function timerJobUrl(kind, jobId) {
+    return kind === "update" ? PURCHASE_UPDATE_JOBS_URL + encodeURIComponent(jobId)
+        : "/api/providers/downloads/jobs/" + encodeURIComponent(jobId);
+}
+
+function timerPopupAccounts(entry, accounts) {
+    (accounts || []).forEach(account => {
+        const key = String(account.account || "");
+        const status = String(account.status || "").trim().toUpperCase();
+        if (!key || !status) return;
+        if (status === "RETRYING") { if (entry.seen.has(key)) entry.seen.set(key, "RETRYING"); return; }
+        const before = entry.seen.get(key);
+        const retried = before === "RETRYING" || (/FAIL|ERROR|PARTIAL|TIMEOUT/.test(before || "") && before !== status);
+        if (before !== undefined && !retried) return;
+        entry.seen.set(key, status);
+        showIdPopup(entry.label, account, retried);
+    });
+}
+
+async function timerRunPopups(current) {
+    const jobId = current && current.job_id;
+    if (timerPopupJob && timerPopupJob.jobId !== jobId) {
+        // The step ended: its last IDs, then the closing pop-up.
+        const entry = timerPopupJob;
+        timerPopupJob = null;
+        try {
+            const response = await fetch(timerJobUrl(entry.kind, entry.jobId), { cache: "no-store" });
+            const job = await response.json().catch(() => ({}));
+            if (response.ok) {
+                const accounts = Array.isArray(job.accounts) ? job.accounts : [];
+                timerPopupAccounts(entry, accounts);
+                if (job.status === "completed" || job.status === "done" || job.status === "success") {
+                    showCentralizedPopup(entry.label + (entry.kind === "update" ? "" : " (timer)"), accounts);
+                } else {
+                    showPopupCard(`${entry.label} · ${job.status || "Failed"}`, job.detail || "Not completed.", true, true);
+                }
+            }
+        } catch {}
+    }
+    if (!jobId) return;
+    if (!timerPopupJob) {
+        const step = current.steps.find(entry => entry.state === "running");
+        if (!step) return;
+        timerPopupJob = {
+            jobId, kind: current.kind, seen: new Map(),
+            label: scheduleStepName(step) + (step.date ? " " + step.date.split("-").reverse().join("-") : "")
+        };
+    }
+    try {
+        const response = await fetch(timerJobUrl(timerPopupJob.kind, jobId), { cache: "no-store" });
+        const job = await response.json().catch(() => ({}));
+        if (response.ok && timerPopupJob) {
+            if (!timerPopupJob.primed) {
+                // Page opened partway through a step: don't pop up the IDs that finished before.
+                timerPopupJob.primed = true;
+                (job.accounts || []).forEach(account => {
+                    const status = String(account.status || "").trim().toUpperCase();
+                    if (account.account && status) timerPopupJob.seen.set(String(account.account), status);
+                });
+            } else {
+                timerPopupAccounts(timerPopupJob, job.accounts);
+            }
+        }
+    } catch {}
+}
+
+
+/* ---------- LIVE SUMMARY OF A TIMER RUN ON THE SCHEDULE PAGE ---------- */
+// One summary per step, listed one under the other, like on the MROBO / RealROBO pages.
+// Steps stay listed after they finish, until the next timer run starts.
+let scheduleLive = { runKey: null, steps: {} };
+
+function scheduleStepName(step) {
+    if (step.provider === "mrobo" || step.provider === "realrobo") return roboRowLabel(step.provider, step.operation);
+    return String(step.provider || "").toUpperCase() + (step.account ? ` ID ${step.account}` : "") + " transactions";
+}
+
+async function renderScheduleLive(current) {
+    const page = document.getElementById("page-schedule");
+    let box = document.getElementById("scheduleLiveSummary");
+    if (!box) {
+        box = document.createElement("div");
+        box.id = "scheduleLiveSummary";
+        box.className = "schedule-live-summary";
+        const anchor = page.querySelector(".flow-timer") || page.querySelector(".page-heading");
+        anchor.after(box);
+    }
+    if (current) {
+        const runKey = `${current.schedule_id}:${current.started_at}`;
+        if (scheduleLive.runKey !== runKey) {  // a new run: drop the last run's summaries
+            scheduleLive = { runKey, steps: {} };
+            box.replaceChildren();
+        }
+        const index = current.steps.findIndex(step => step.state === "running");
+        if (index >= 0 && current.job_id && !scheduleLive.steps[index]) {
+            const step = current.steps[index];
+            const host = document.createElement("div");
+            host.className = "schedule-live-step";
+            box.append(host);
+            scheduleLive.steps[index] = {
+                jobId: current.job_id, kind: current.kind, host, final: false,
+                name: `${index + 1}. ${scheduleStepName(step)}${step.date ? " · " + step.date.split("-").reverse().join("-") : ""}`
+            };
+        }
+    }
+    for (const entry of Object.values(scheduleLive.steps)) {
+        if (entry.final) continue;
+        const url = entry.kind === "update"
+            ? PURCHASE_UPDATE_JOBS_URL + encodeURIComponent(entry.jobId)
+            : "/api/providers/downloads/jobs/" + encodeURIComponent(entry.jobId);
+        try {
+            const response = await fetch(url, { cache: "no-store" });
+            const job = await response.json().catch(() => ({}));
+            if (!response.ok) { entry.final = true; continue; }
+            const state = job.status || "running";
+            renderProviderAccountResults(entry.host, Array.isArray(job.accounts) ? job.accounts : [], entry.jobId,
+                entry.name, entry.kind === "update" ? providerUpdateResultColumns : providerDownloadResultColumns, state);
+            if (state !== "running") entry.final = true;
+        } catch {}
+    }
+}
+
+
+/* ---------- LIVE SUMMARY OF A TIMER RUN ON THE APIS PAGE ---------- */
+
+function apiTimerName(provider, account) {
+    const buttons = [...document.querySelectorAll(`#apisContent [data-transactions-provider="${CSS.escape(provider)}"]`)];
+    const pick = account ? buttons.find(b => (b.dataset.transactionsAccount || "01") === account) : buttons[0];
+    const title = pick?.closest(".panel")?.querySelector("h2")?.textContent || provider.toUpperCase();
+    return !account && buttons.length > 1 ? title + " (all IDs)" : title;
+}
+
+let apiTimerJobRows = {};  // step index -> per-ID rows of that step's job
+
+async function renderApiTimerLive(current) {
+    const content = document.getElementById("apisContent");
+    if (!content) return;
+    let box = document.getElementById("apiTimerLive");
+    const mine = current && String(current.job || "").startsWith("apis:");
+    if (!mine) {
+        if (box && box.dataset.running === "true") {  // run just ended: keep the last view, marked finished
+            box.dataset.running = "false";
+            box.querySelector(".provider-summary-chip").textContent = "Finished";
+            box.querySelector(".provider-summary-chip").dataset.state = "saved";
+            box.querySelector(".apis-progress").dataset.state = "saved";
+        }
+        return;
+    }
+    if (!box) {
+        box = document.createElement("section");
+        box.id = "apiTimerLive";
+        box.className = "panel api-timer-live provider-live-summary";
+        (content.querySelector(".apis-shared-dates") || content.firstElementChild)?.after(box);
+    }
+    box.dataset.running = "true";
+    const running = current.steps.findIndex(step => step.state === "running");
+    if (running >= 0 && current.job_id) {
+        try {
+            const response = await fetch("/api/providers/downloads/jobs/" + encodeURIComponent(current.job_id), { cache: "no-store" });
+            if (response.ok) apiTimerJobRows[running] = (await response.json()).accounts || [];
+        } catch {}
+    }
+    const done = current.steps.filter(step => step.state === "done").length;
+    const failed = current.steps.filter(step => step.state === "failed" || step.state === "skipped").length;
+    const total = current.steps.length;
+    const rows = current.steps.map((step, index) => {
+        const ids = apiTimerJobRows[index] || [];
+        const idText = ids.length ? ids.map(row => `${row.account}: ${row.status}${row.rows ? " (" + row.rows + " rows)" : ""}`).join(", ") : "";
+        const detail = step.state === "running" ? (idText || "Working...") : (step.detail || idText);
+        return `<tr><td>${index + 1}</td><td>${scheduleText(apiTimerName(step.provider, step.account))}</td>
+            <td>${scheduleText((step.date || "").split("-").reverse().join("-"))}</td>
+            <td><span class="flow-step-state" data-state="${step.state}">${flowStepBadge(step.state)}</span></td>
+            <td class="schedule-detail">${scheduleText(detail)}</td></tr>`;
+    }).join("");
+    box.innerHTML = `
+        <div class="apis-summary-head">
+            <h3>${scheduleText(current.label || "APIs")} (timer) <span class="provider-summary-chip" data-state="running">Live summary</span></h3>
+            <div class="apis-summary-stats"><span><b>${done}</b> done</span><span><b>${failed}</b> failed</span><span><b>${total}</b> total</span>
+            <button type="button" class="secondary-button danger" id="apiTimerStop">Stop now</button></div>
+        </div>
+        <div class="apis-progress provider-progress-bar" data-state="running"><span style="width:${total ? Math.round((done + failed) / total * 100) : 0}%"></span></div>
+        <div class="table-responsive"><table class="schedule-table">
+            <thead><tr><th>#</th><th>API</th><th>Date</th><th>Status</th><th>Details</th></tr></thead>
+            <tbody>${rows}</tbody></table></div>`;
+    box.querySelector("#apiTimerStop").onclick = async () => {
+        await fetch("/api/schedules/stop", { method: "POST" });
+        pollFlowLive();
+    };
 }
