@@ -567,6 +567,22 @@ def recent_activity(limit: int = 200, username: str | None = None):
 
 # ---------------------------------------------------------------- ASGI middleware
 SESSION_COOKIE = "rb_session"
+# ---------------------------------------------------------------- sign-in switch
+# False = normal sign-in (keep it False on main and Varun).
+# True  = sign-in paused (only for the MyNewBranch branch): nobody has to sign in, every
+#         request is treated as the local admin, and only this PC itself may open the hub;
+#         other computers on the network get "403 sign-in is paused".
+LOGIN_PAUSED = False
+PAUSED_SESSION = {"stage": "full", "user_id": None, "username": "local", "role": "admin",
+                  "display_name": "Local (sign-in paused)", "totp_enabled": True}
+_LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost"}
+
+
+def paused_request_allowed(ip: str) -> bool:
+    """While sign-in is paused, only requests made on this PC itself are served."""
+    return (ip or "") in _LOCAL_CLIENTS
+
+
 _OPEN_PATHS = {"/api/activity/page", "/api/auth/me", "/api/auth/login", "/api/auth/signup", "/api/auth/logout", "/api/auth/totp/setup", "/api/auth/totp/verify",
                "/api/auth/email/resend", "/api/auth/email/verify"}
 _QUIET = re.compile(r"^/api/(auth/me|providers/downloads/jobs/[^/]+|.*/jobs/[^/]+)$")  # status polling: not logged
@@ -636,7 +652,12 @@ class HubSecurityMiddleware:
         agent = _header(scope, b"user-agent")
         token = _cookie(scope, SESSION_COOKIE)
         session = None
-        if path.startswith("/api/"):
+        if LOGIN_PAUSED:
+            if not paused_request_allowed(ip):
+                return await _json(send, 403, {"detail": "Sign-in is paused on this hub, so it only opens on the hub PC itself."})
+            session = dict(PAUSED_SESSION)
+            scope.setdefault("state", {})["hub_session"] = session
+        elif path.startswith("/api/"):
             try:
                 session = await run_in_threadpool(get_session, token)
             except Exception:

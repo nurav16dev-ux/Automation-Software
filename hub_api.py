@@ -1084,6 +1084,7 @@ def _provider_download_config(provider: str, operation: str):
         "export": PROVIDER_EXPORT_JOBS,
         "purchase": PROVIDER_PURCHASE_REPORT_JOBS,
         "transactions": PROVIDER_TRANSACTION_JOBS,
+        "ocpm": PROVIDER_TRANSACTION_JOBS,  # same API scripts, only the balance page (OCPM <date>.xlsx)
     }
     if operation not in configs:
         raise HTTPException(404, "Unknown provider download operation.")
@@ -1111,6 +1112,11 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
         candidates = list(
             folder.glob("*" + Path(centralized_name(job["label"] + " Export", business_date)).stem + "*.xlsx")
         ) if folder.is_dir() else []
+    elif operation == "ocpm":
+        # Opening / Purchase / Margin / Closing of every API: its own workbook,
+        # Z:\1. Reports\<year>\<MM.Month>\API\OCPM <date>.xlsx
+        api_folder = month_folder(date_from or business_date or date.today()) / "API"
+        candidates = list(api_folder.glob("OCPM *.xlsx")) if api_folder.is_dir() else []
     elif operation == "transactions":
         # Every API goes into the day's workbook on Z:, one sheet per API ID:
         # Z:\1. Reports\<year>\<MM.Month>\API\API <date>.xlsx (month of the From date).
@@ -1166,7 +1172,7 @@ def _short_failure(label, operation, result, progress_file):
 
 def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file, account="",
                                single_mode=""):
-    timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60}[operation]
+    timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60, "ocpm": 10 * 60}[operation]
     if job.get("timeout_minutes"):
         timeout = max(timeout, int(job["timeout_minutes"]) * 60)  # slow portals get longer
     started_ns = time.time_ns()
@@ -1177,13 +1183,15 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
     script_env["RUPEEBIZ_ALERT_FILE"] = str(_alert_file(progress_file))
     for name in ("RUPEEBIZ_API_ACCOUNT", "RUPEEBIZ_ONLY_ACCOUNT", "RUPEEBIZ_SINGLE_MODE"):
         script_env.pop(name, None)
-    if account and operation == "transactions":
+    if operation == "ocpm":
+        script_env["RUPEEBIZ_API_MODE"] = "ocpm"  # only read the balance page, no transaction download
+    if account and operation in ("transactions", "ocpm"):
         script_env["RUPEEBIZ_API_ACCOUNT"] = account  # download only this ID
     elif account:
         # MROBO / RealROBO single ID: add to the centralized workbook or keep it separate.
         script_env["RUPEEBIZ_ONLY_ACCOUNT"] = account
         script_env["RUPEEBIZ_SINGLE_MODE"] = single_mode or "merge"
-    if operation in ("purchase", "transactions"):
+    if operation in ("purchase", "transactions", "ocpm"):
         script_env["RUPEEBIZ_REPORT_DATE_FROM"] = date_from.isoformat()
         script_env["RUPEEBIZ_REPORT_DATE_TO"] = date_to.isoformat()
     else:
@@ -1261,12 +1269,12 @@ def start_provider_download(
     apis_password: str | None = Header(default=None, alias="X-APIs-Password"),
 ):
     job = _provider_download_config(provider, operation)
-    if operation == "transactions":
+    if operation in ("transactions", "ocpm"):
         require_apis_access(apis_password)  # APIs page is password protected
     # One ID of a multi-ID API (its slot number, e.g. "02"); empty = every ID.
     account = (account or "").strip()
     if account and (not re.fullmatch(r"\d{2}", account)
-                    or (operation != "transactions" and provider not in _SINGLE_ID_PREFIX)):
+                    or (operation not in ("transactions", "ocpm") and provider not in _SINGLE_ID_PREFIX)):
         raise HTTPException(400, "Invalid account slot.")
     single_mode = (single_mode or "merge").strip().lower()
     if single_mode not in ("merge", "separate"):
@@ -1280,7 +1288,7 @@ def start_provider_download(
             503, f"The {job['label']} {operation} script was not found at {job['script']}."
         )
 
-    if operation in ("purchase", "transactions"):
+    if operation in ("purchase", "transactions", "ocpm"):
         if date_from is None or date_to is None:
             raise HTTPException(422, "Choose both From and To dates.")
         if date_from > date_to:
@@ -1354,7 +1362,7 @@ def provider_download_status(job_id: str):
             accounts = [
                 {
                     field: row.get(field, "")
-                    for field in ("account", "status", "rows", "filename", "error", "started_at", "finished_at")
+                    for field in ("account", "status", "rows", "filename", "error", "details", "started_at", "finished_at")
                 }
                 for row in reader
             ]

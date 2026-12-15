@@ -1021,10 +1021,54 @@ def _keep_pending(master_path, sheet_name, built_file, after):
     (folder / f"{stem}.json").write_text(json.dumps({"sheet_name": sheet_name, "after": after}), encoding="utf-8")
 
 
-BALANCE_SUMMARY_SHEET = "Balance Summary"
-# The fixed first columns of the Balance Summary sheet; the portal's own
-# headings (openingbal, addbalance, ... closingbalance) follow in its order.
-BALANCE_SUMMARY_KEYS = ["API Name", "ID Name", "Date", "Read at"]
+BALANCE_SUMMARY_SHEET = "OCPM"
+# One row per API with the same columns for every API (Opening, Purchase,
+# Margin (Discount), Closing), then every figure the portal's page showed, in
+# "All figures". Every API in API_SHEET_ORDER gets its row when the sheet is made.
+OCPM_COLUMNS = ["Opening", "Purchase", "Margin (Discount)", "Closing"]
+BALANCE_SUMMARY_KEYS = ["API Name", *OCPM_COLUMNS, "Date", "Read at", "ID Name", "All figures"]
+
+# Which heading on each portal's page is which column. Headings are compared in
+# lower case with only letters and + / - kept ("OP_Bal" -> "opbal", "Payment (+)" -> "payment+").
+# Several headings for one column are added up (Nexora: upfront + normal commission).
+OCPM_MAP = {
+    "ledger": {"Opening": ["openingbal"], "Purchase": ["addbalance"], "Margin (Discount)": ["commission"],
+               "Closing": ["closingbalance"]},                                       # Transaction History Details
+    "rdp": {"Opening": ["opbal"], "Purchase": ["wramt"], "Margin (Discount)": ["cmamt"], "Closing": ["clbal"]},
+    "rex": {"Opening": ["opening"], "Purchase": ["topup"], "Margin (Discount)": ["discount"], "Closing": ["closing"]},
+    "jri": {"Opening": ["openingbalance"], "Purchase": ["paymentcredit"], "Margin (Discount)": ["commcredit"],
+            "Closing": ["closingbalance"]},
+    "kai": {"Opening": ["opbal", "openingbal"], "Purchase": ["purchase"], "Margin (Discount)": ["comm"],
+            "Closing": ["clbal", "closingbal", "closing", "closingbalance"]},
+    "nexora": {"Opening": ["opening"], "Purchase": ["purchase"], "Margin (Discount)": ["upfrontcomm", "commission"],
+               "Closing": ["closingbal"]},
+    "rpay": {"Opening": ["opening"], "Purchase": ["fundtransfer"], "Margin (Discount)": ["commission"],
+             "Closing": ["closing"]},
+    "o2pay": {"Opening": ["openingbal"], "Purchase": ["credit"], "Margin (Discount)": [], "Closing": ["closingbal"]},
+    "rpee": {"Opening": ["openingbalance"], "Purchase": ["payment+"], "Margin (Discount)": ["selfmargin+"],
+             "Closing": ["closingbalance", "cosingbalance"]},                       # Quick Summary (Goyal / Ye-Pe / Rechargepee)
+}
+OCPM_SUM_ALL = {"nexora"}  # add every listed heading for a column (others: the first one found)
+
+
+def _ocpm_key(heading):
+    return re.sub(r"[^a-z+\-]", "", str(heading or "").lower())
+
+
+def ocpm_row(pairs, kind=None):
+    """[(portal heading, value)] -> the four OCPM columns plus "All figures"."""
+    kind = kind or KIND
+    mapping = OCPM_MAP.get(kind, OCPM_MAP["ledger"])
+    values = {}
+    for heading, value in pairs:
+        values.setdefault(_ocpm_key(heading), _summary_number(value))
+    row = {}
+    for column, keys in mapping.items():
+        found = [values[key] for key in keys if isinstance(values.get(key), (int, float))]
+        if found:
+            row[column] = round(sum(found), 4) if kind in OCPM_SUM_ALL else found[0]
+    row["All figures"] = " | ".join(f"{heading}: {value}" for heading, value in pairs if heading)
+    return row
 
 
 def _keep_pending_summary(master_path, row):
@@ -1037,10 +1081,15 @@ def _keep_pending_summary(master_path, row):
 
 
 def _summary_number(text):
-    """'₹ 1,98,522.18' -> 198522.18; anything that is not a plain amount stays text."""
-    cleaned = re.sub(r"[₹,\s]|Rs\.?|INR", "", str(text or ""), flags=re.I)
-    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", cleaned):
-        return float(cleaned) if "." in cleaned else int(cleaned)
+    """'₹ 1,98,522.18' -> 198522.18 and '₹9,28,708 4142 failed' -> 928708 (the first
+    amount in the box); a box with no amount stays text."""
+    if isinstance(text, (int, float)):
+        return text
+    cleaned = re.sub(r"₹|Rs\.?|INR", " ", str(text or ""), flags=re.I)
+    found = re.search(r"[+-]?\d[\d,]*(?:\.\d+)?", cleaned)
+    if found:
+        number = found.group(0).replace(",", "")
+        return float(number) if "." in number else int(number)
     return str(text or "").strip()
 
 
@@ -1048,6 +1097,10 @@ def _put_summary_row(master, row):
     """Add or replace one ID's row on the Balance Summary sheet (first sheet)."""
     existing = _find_sheet(master, BALANCE_SUMMARY_SHEET)
     sheet = master[existing] if existing else master.create_sheet(BALANCE_SUMMARY_SHEET, 0)
+    if not existing:  # every API listed, in your order, filled in as each one is read
+        sheet.append(BALANCE_SUMMARY_KEYS)
+        for name in API_SHEET_ORDER:
+            sheet.append([name])
     headers = [cell.value for cell in sheet[1]] if sheet.max_row >= 1 and sheet["A1"].value else []
     if not headers:
         headers = list(BALANCE_SUMMARY_KEYS)
@@ -1060,9 +1113,11 @@ def _put_summary_row(master, row):
         cell.fill = PatternFill("solid", fgColor="1F4E78")
         cell.alignment = Alignment(horizontal="center")
         sheet.column_dimensions[get_column_letter(column)].width = max(14, min(len(str(heading)) + 4, 40))
+    sheet.column_dimensions["A"].width = 40  # API names
     target = None
+    wanted = sheet_title(row.get("API Name", "")).casefold()
     for r in range(2, sheet.max_row + 1):
-        if str(sheet.cell(r, 1).value or "").strip() == str(row.get("API Name", "")).strip():
+        if sheet_title(sheet.cell(r, 1).value or "").casefold() == wanted:
             target = r
             break
     if target is None:
@@ -1189,7 +1244,7 @@ def add_to_api_master(sheet_name, built_file, date_from, date_to, after=None, on
                             pass
                 for name, built, _, _ in pending:
                     if isinstance(built, dict):
-                        print(f"Balance Summary row saved for '{built.get('API Name', '')}'.")
+                        print(f"OCPM row saved for '{built.get('API Name', '')}'.")
                     else:
                         print(f"Also saved the waiting sheet '{sheet_title(name)}'.")
                 if built_file is not None:
@@ -3440,6 +3495,328 @@ BALANCE_SUMMARY_JS = r"""
 """
 
 
+# Any balance table on the page: the table whose headings include an opening
+# and a closing balance. Returns its headings and every day row (TOTAL rows left
+# out). A table laid out top-to-bottom (label in the first column, as GoyalPay's
+# Quick Summary) is read too: then each label is a heading and the last column
+# (TOTAL) its value.
+OCPM_TABLE_JS = r"""
+() => {
+  const norm = t => (t || '').replace(/\s+/g, ' ').trim();
+  const opening = h => /^op(ening)?[\s._-]*(bal(ance)?)?\.?$|opening\s*bal/i.test(h);
+  const closing = h => /^(cl|closing|cosing)[\s._-]*(bal(ance)?)?\.?$|clos\w*\s*bal|cosing\s*bal/i.test(h);
+  for (const table of document.querySelectorAll('table')) {
+    if (!table.getClientRects().length) continue;
+    const rows = [...table.querySelectorAll('tr')].map(tr => [...tr.querySelectorAll('th, td')].map(c => norm(c.innerText)));
+    const headIndex = rows.findIndex(r => r.some(opening) && r.some(closing));
+    if (headIndex >= 0) {
+      const heads = rows[headIndex];
+      const data = rows.slice(headIndex + 1).filter(r => r.length === heads.length && r.some(v => v) && !/^total\b/i.test(r[0] || ''));
+      if (data.length) return {heads, rows: data};
+      continue;
+    }
+    const labels = rows.filter(r => r.length >= 2);
+    if (labels.some(r => opening(r[0])) && labels.some(r => closing(r[0]))) {
+      return {heads: labels.map(r => r[0]), rows: [labels.map(r => r[r.length - 1])]};
+    }
+  }
+  return null;
+}
+"""
+
+
+def _ocpm_pairs(found):
+    """One (heading, value) list for the whole date range: opening from the first
+    day, closing from the last day, every other amount added up."""
+    heads, rows = found["heads"], found["rows"]
+    if len(rows) == 1:
+        return list(zip(heads, rows[0]))
+    pairs = []
+    for index, heading in enumerate(heads):
+        values = [row[index] for row in rows]
+        if re.search(r"date|day|user|name|sr\.?\s*no|action|txns", heading, re.I):
+            pairs.append((heading, values[0] if values[0] == values[-1] else f"{values[0]} to {values[-1]}"))
+        elif re.search(r"^op|opening", heading, re.I):
+            pairs.append((heading, values[0]))
+        elif re.search(r"^cl|clos|cosing", heading, re.I):
+            pairs.append((heading, values[-1]))
+        else:
+            numbers = [_summary_number(value) for value in values]
+            if all(isinstance(number, (int, float)) for number in numbers):
+                pairs.append((heading, str(round(sum(numbers), 4))))
+            else:
+                pairs.append((heading, " / ".join(values)))
+    return pairs
+
+
+def _ocpm_read_table(page, account_name, wait_seconds=30):
+    found = None
+    for _ in range(wait_seconds):
+        found = page.evaluate(OCPM_TABLE_JS)
+        if found:
+            break
+        page.wait_for_timeout(1000)
+    if not found:
+        save_debug(page, account_name, "ocpm_table_not_found")
+        raise RuntimeError("no opening / closing balance table on the page")
+    return _ocpm_pairs(found)
+
+
+def _ocpm_click_search(page):
+    button = _first_visible(page.locator("button, input[type=submit], input[type=button], a.btn").filter(
+        has_text=re.compile(r"^\s*search\s*$", re.I)))
+    if button is None:
+        button = _first_visible(page.locator("input[value='Search' i]"))
+    if button is None:  # icon-only search button (magnifier)
+        button = _first_visible(page.locator("button:has(i[class*='search' i]), button:has(svg[class*='search' i]), "
+                                             "a:has(i[class*='search' i]), button[title*='search' i]"))
+    if button is None:
+        raise RuntimeError("the Search button was not found")
+    button.click()
+    try:
+        page.wait_for_load_state("networkidle", timeout=60000)
+    except Exception:
+        pass
+    page.wait_for_timeout(2500)
+
+
+def _ocpm_open_rdp(page, account_name, date_from, date_to):
+    # The User-DayBook keeps the dates in its address: ?i=1&f=MM/DD/YYYY&e=MM/DD/YYYY.
+    page.goto(f"{BASE_URL}/DailyReport/UserDayBook?i=1&f={date_from:%m/%d/%Y}&e={date_to:%m/%d/%Y}",
+              wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(2500)
+    boxes = [_rdp_date_box(page, "from-Date"), _rdp_date_box(page, "to-Date")]
+    shown = [_shown_date((box.input_value() if box is not None else "") or "") for box in boxes]
+    if shown != [date_from, date_to]:
+        for label, box, target in (("from-Date", boxes[0], date_from), ("to-Date", boxes[1], date_to)):
+            set_o2pay_date(page, label, target, account_name, box=box, typed_format="%m/%d/%Y")
+        _ocpm_click_search(page)
+
+
+def _ocpm_open_rex(page, account_name, date_from, date_to):
+    page.goto(f"{BASE_URL}/User/ReportUser/BuyerDayBook", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(2000)
+    boxes = page.locator("input[type=date]:visible")
+    if boxes.count() < 2:
+        boxes = page.locator("main input:visible, .card input:visible, form input:visible")
+    if boxes.count() < 2:
+        raise RuntimeError("the From Date / To Date boxes were not found")
+    set_o2pay_date(page, "From Date", date_from, account_name, box=boxes.nth(0), typed_format="%Y-%m-%d")
+    set_o2pay_date(page, "To Date", date_to, account_name, box=boxes.nth(1), typed_format="%Y-%m-%d")
+    _ocpm_click_search(page)
+
+
+def _ocpm_open_jri(page, account_name, date_from, date_to):
+    reports = _first_visible(page.locator("a, span").filter(has_text=re.compile(r"^\s*Reports\s*$", re.I)))
+    if reports is not None:
+        reports.click()
+        page.wait_for_timeout(800)
+    _jri_open_menu(page, "Business Report", account_name)
+    start_text, end_text = f"{date_from:%d/%m/%Y} 12:00 AM", f"{date_to:%d/%m/%Y} 11:59 PM"
+    boxes = _jri_date_boxes(page)
+    page.evaluate(JRI_SET_DATE_JS, [boxes[0].element_handle(), start_text])
+    page.evaluate(JRI_SET_DATE_JS, [boxes[1].element_handle(), end_text])
+    page.keyboard.press("Escape")
+    _ocpm_click_search(page)
+    shown = [(box.input_value() or "").strip() for box in _jri_date_boxes(page)[:2]]
+    if shown != [start_text, end_text]:
+        raise RuntimeError(f"Business Report shows {' to '.join(shown) or 'no dates'}, not {start_text} to {end_text}")
+
+
+def _ocpm_open_kai(page, account_name, date_from, date_to):
+    page.evaluate("""() => {
+        const link = [...document.querySelectorAll('a[href]')].find(a => /\\/UserLedger\\/?$/i.test(a.getAttribute('href')));
+        if (link) { link.click(); return; }
+        history.pushState({}, '', '/UserLedger');
+        window.dispatchEvent(new PopStateEvent('popstate', {state: {}}));
+    }""")
+    page.locator("input[name='FromDate']").first.wait_for(state="visible", timeout=30000)
+    page.wait_for_timeout(1500)
+    pick_mui_date(page, "From Date", date_from, account_name)
+    pick_mui_date(page, "To Date", date_to, account_name)
+    _ocpm_click_search(page)
+
+
+def _nexora_range_text(date_from, date_to):
+    return f"{date_from:%b} {date_from.day}, {date_from.year} → {date_to:%b} {date_to.day}, {date_to.year}"
+
+
+def _nexora_shown_range(page):
+    """(button, "Dec 13, 2026 → Dec 13, 2026") with the days written without a leading 0,
+    whether the page shows "Dec 01" or "Dec 1", so it compares with _nexora_range_text."""
+    trigger = _first_visible(page.locator("button[data-slot='popover-trigger'], button[aria-haspopup='dialog']").filter(
+        has_text=re.compile(r"[A-Z][a-z]{2} \d{1,2}, \d{4}")))
+    if trigger is None:
+        return None, ""
+    found = re.findall(r"([A-Z][a-z]{2}) (\d{1,2}), (\d{4})", trigger.inner_text())
+    if not found:
+        return trigger, ""
+    parts = [f"{mon} {int(day)}, {year}" for mon, day, year in found]
+    return trigger, " → ".join(parts if len(parts) > 1 else parts * 2)
+
+
+def _nexora_pick_day(page, target):
+    """Click one day in the open calendar, moving month by month to it."""
+    from datetime import datetime as _dt
+    label = re.compile(rf"{target:%B} {target.day}(st|nd|rd|th)?,? {target.year}", re.I)
+    for _ in range(36):
+        day = _first_visible(page.locator(f"[data-day='{target:%Y-%m-%d}'] button, button[data-day='{target:%Y-%m-%d}']"))
+        if day is None:
+            candidates = page.locator("[role='dialog'] button[aria-label], [data-slot='popover-content'] button[aria-label]")
+            for index in range(candidates.count()):
+                item = candidates.nth(index)
+                if label.search(item.get_attribute("aria-label") or "") and item.is_visible():
+                    day = item
+                    break
+        if day is not None:
+            day.click()
+            page.wait_for_timeout(400)
+            return
+        caption = _first_visible(page.locator("[role='dialog'] .rdp-caption_label, [role='dialog'] [class*='caption_label'], "
+                                              "[data-slot='popover-content'] [class*='caption'], [role='dialog'] [role='status']"))
+        shown = None
+        if caption is not None:
+            try:
+                shown = _dt.strptime(re.sub(r"\s+", " ", caption.inner_text()).strip()[:20], "%B %Y").date()
+            except ValueError:
+                shown = None
+        backwards = shown is None or (shown.year, shown.month) > (target.year, target.month)
+        arrow = _first_visible(page.locator("[role='dialog'] button, [data-slot='popover-content'] button").filter(
+            has=page.locator("xpath=self::*[contains(translate(@aria-label,'PREVIOUSNEXT','previousnext'),'"
+                             + ("previous" if backwards else "next") + "')]")))
+        if arrow is None:
+            arrow = _first_visible(page.locator(
+                "[role='dialog'] button[aria-label*='%s' i], [data-slot='popover-content'] button[aria-label*='%s' i]"
+                % (("previous", "previous") if backwards else ("next", "next"))))
+        if arrow is None:
+            raise RuntimeError(f"could not move the Day Book calendar to {target:%B %Y}")
+        arrow.click()
+        page.wait_for_timeout(300)
+    raise RuntimeError(f"{target:%d %b %Y} was not found in the Day Book calendar")
+
+
+def _ocpm_open_nexora(page, account_name, date_from, date_to):
+    page.goto(f"{BASE_URL}/dashboard/user/day-book", wait_until="domcontentloaded", timeout=60000)
+    try:
+        page.wait_for_load_state("networkidle", timeout=30000)
+    except Exception:
+        pass
+    page.wait_for_timeout(2000)
+    dismiss_popups(page)
+    wanted = _nexora_range_text(date_from, date_to)
+    trigger, shown = _nexora_shown_range(page)
+    if trigger is None:
+        raise RuntimeError("the Day Book date button was not found")
+    if shown != wanted:
+        trigger.click()  # opens the calendar
+        page.wait_for_timeout(800)
+        _nexora_pick_day(page, date_from)
+        _, shown = _nexora_shown_range(page)
+        if date_to != date_from or shown != wanted:
+            _nexora_pick_day(page, date_to)
+        apply = _first_visible(page.locator("[role='dialog'] button, [data-slot='popover-content'] button").filter(
+            has_text=re.compile(r"^\s*(Apply|Done|OK|Search)\s*$", re.I)))
+        if apply is not None:
+            apply.click()
+        page.keyboard.press("Escape")
+        try:
+            page.wait_for_load_state("networkidle", timeout=30000)
+        except Exception:
+            pass
+        page.wait_for_timeout(2500)
+        _, shown = _nexora_shown_range(page)
+    if shown != wanted:
+        raise RuntimeError(f"Day Book shows {shown or 'no dates'}, not {wanted}")
+    print(f"Day Book set to {shown}.")
+
+
+def _ocpm_open_rpay(page, account_name, date_from, date_to):
+    page.goto(f"{BASE_URL}/APIUser/DailyLedger.aspx", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(1500)
+    days = None
+    for index in range(page.locator("select").count()):
+        candidate = page.locator("select").nth(index)
+        if candidate.is_visible() and "custom" in candidate.inner_text().lower():
+            days = candidate
+            break
+    if days is None:
+        raise RuntimeError("the Days box has no Custom choice")
+    days.select_option(label="Custom")
+    try:
+        page.wait_for_load_state("networkidle", timeout=30000)
+    except Exception:
+        pass
+    page.wait_for_timeout(1500)
+    boxes = page.locator("input[placeholder='dd-MMM-yyyy' i]:visible")
+    if boxes.count() < 2:
+        boxes = page.locator("input[type=text]:visible")
+    if boxes.count() < 2:
+        raise RuntimeError("the From / To boxes did not appear after choosing Custom")
+    set_o2pay_date(page, "From", date_from, account_name, box=boxes.nth(0), typed_format="%d-%b-%Y")
+    set_o2pay_date(page, "To", date_to, account_name, box=boxes.nth(1), typed_format="%d-%b-%Y")
+    _ocpm_click_search(page)
+
+
+def _ocpm_open_o2pay(page, account_name, date_from, date_to):
+    page.goto(f"{BASE_URL}/Report/BalSummary", wait_until="domcontentloaded", timeout=60000)
+    page.locator("input[placeholder='From Date' i], input[id*='from' i]").first.wait_for(state="visible", timeout=30000)
+    page.wait_for_timeout(1500)
+    set_o2pay_date(page, "From Date", date_from, account_name)
+    set_o2pay_date(page, "To Date", date_to, account_name)
+    _ocpm_click_search(page)
+
+
+def _ocpm_open_rpee(page, account_name, date_from, date_to):
+    page.goto(f"{BASE_URL}/accounts/account_ledger", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(2000)
+    if page.locator("#txtFromDate").count() and page.locator("#txtToDate").count():
+        from_text, to_text = f"{date_from:%d-%m-%Y}", f"{date_to:%d-%m-%Y}"
+        if page.evaluate(RPEE_SET_DATES_JS, [from_text, to_text]) != "ok":
+            raise RuntimeError("could not set the dates")
+    else:
+        boxes = [box for box in (_o2pay_date_box(page, "From Date"), _o2pay_date_box(page, "To Date")) if box is not None]
+        if len(boxes) < 2:
+            save_debug(page, account_name, "ocpm_dates_not_found")
+            raise RuntimeError("the date boxes on Account Ledger were not found (send a screenshot of the top of that page)")
+        set_o2pay_date(page, "From Date", date_from, account_name, box=boxes[0])
+        set_o2pay_date(page, "To Date", date_to, account_name, box=boxes[1])
+    quick = _first_visible(page.locator("button, a, input[type=submit], input[type=button]").filter(
+        has_text=re.compile(r"quick|search|submit|show", re.I)))
+    if quick is None:
+        raise RuntimeError("the Search / Quick Summary button was not found")
+    quick.click()
+    try:
+        page.wait_for_load_state("networkidle", timeout=60000)
+    except Exception:
+        pass
+    page.wait_for_timeout(2500)
+
+
+OCPM_OPENERS = {"rdp": _ocpm_open_rdp, "rex": _ocpm_open_rex, "jri": _ocpm_open_jri, "kai": _ocpm_open_kai,
+                "nexora": _ocpm_open_nexora, "rpay": _ocpm_open_rpay, "o2pay": _ocpm_open_o2pay, "rpee": _ocpm_open_rpee}
+
+
+def read_ocpm_page(page, account_name, date_from, date_to):
+    """After the download: open this portal's balance page (Day Book, Ledger,
+    Business Report ...) for the same dates, click Search and read the figures.
+    Never stops the download: a problem is only noted in the log."""
+    opener = OCPM_OPENERS.get(KIND)
+    if opener is None or page.is_closed():
+        return None
+    try:
+        opener(page, account_name, date_from, date_to)
+        pairs = _ocpm_read_table(page, account_name)
+    except Exception as error:
+        try:
+            save_debug(page, account_name, "ocpm_not_read", str(error))
+        except Exception:
+            pass
+        print(f"{account_name}: OCPM figures could not be read ({key_error(error)}); the download itself is kept.")
+        return None
+    print(f"{account_name}: OCPM figures read: " + ", ".join(f"{h} {v}" for h, v in pairs))
+    return pairs
+
+
 def read_balance_summary(page, account_name):
     """The balance boxes for the searched dates, as [(heading, value)], or None.
     Never stops the download: if the page has no such boxes, it is only noted."""
@@ -3669,6 +4046,8 @@ def nexora_export(page, account_name, wait_minutes=10):
 def process_account(browser, account, date_from, date_to):
     """Download one account's portal file. The combined workbook is built in main()."""
     name = account["name"]
+    if OCPM_MODE and KIND != "ledger" and KIND not in OCPM_OPENERS:
+        return ocpm_account(None, account, date_from, date_to)  # no balance page set up yet: no sign-in
     isolated = (KIND in ("recharge_search", "rr_report", "nexora", "rpee", "allbills", "kai", "o2pay", "rdp", "rex", "rpay", "jri")
                 and not SHARED_SESSION) or not browser.contexts
     # Kohinoor/A2Z: reuse Chrome's own profile (its security check expects a
@@ -3741,8 +4120,9 @@ def process_account(browser, account, date_from, date_to):
         else:
             minimize_window(page)  # headed Chrome, kept minimized
         login(page, account)
+        if OCPM_MODE:
+            return ocpm_account(page, account, date_from, date_to)
         open_report_and_search(page, name, date_from, date_to)
-        balance_summary = read_balance_summary(page, name)  # before Export, while the results are on screen
         raw_file = name_raw_file(export_report(page, name), account, date_from, date_to)
         rows = len(read_export(raw_file)[1])
         print(f"{name}: {rows} rows downloaded.")
@@ -3754,7 +4134,7 @@ def process_account(browser, account, date_from, date_to):
             extra_file = str(card_file)
         return {"account": name, "status": "SUCCESS", "rows": rows, "filename": raw_file.name,
                 "file_path": str(raw_file), "id_name": account["username"], "api_name": account.get("api_name", ""), "error": "", "details": "",
-                "extra_file": extra_file, "balance_summary": balance_summary}
+                "extra_file": extra_file}
     except Exception as error:
         report_alert(f"{account.get('api_name') or name} · not downloaded", short_reason(error))
         print(f"\nFAILED: {name}\nReason: {error}")
@@ -3776,6 +4156,98 @@ def process_account(browser, account, date_from, date_to):
                 context.close()
         except Exception:
             pass
+
+
+# ---------- OCPM: its own run and its own workbook ----------
+# The hub's "Fetch OCPM" button runs the API scripts with RUPEEBIZ_API_MODE=ocpm:
+# sign in, open the balance page for the dates, Search, read Opening / Purchase /
+# Margin / Closing. No transactions are downloaded. Saved in
+# Z:\1. Reports\<year>\<MM.Month>\API\OCPM <date>.xlsx, one row per API.
+OCPM_MODE = (os.environ.get("RUPEEBIZ_API_MODE") or "").strip().lower() == "ocpm"
+
+
+def ocpm_account(page, account, date_from, date_to):
+    name = account["name"]
+    if KIND != "ledger" and KIND not in OCPM_OPENERS:
+        return {"account": name, "id_name": account["username"], "api_name": account.get("api_name", ""),
+                "rows": "", "filename": "", "file_path": "", "status": "NOT SET UP", "details": "",
+                "error": f"OCPM is not set up for {LABEL} yet: send a screenshot of its balance page."}
+    if KIND == "ledger":
+        open_report_and_search(page, name, date_from, date_to)
+        pairs = read_balance_summary(page, name)
+    else:
+        pairs = read_ocpm_page(page, name, date_from, date_to)
+    result = {"account": name, "id_name": account["username"], "api_name": account.get("api_name", ""),
+              "rows": "", "filename": "", "file_path": "", "details": ""}
+    if not pairs:
+        result.update(status="FAILED", error="The opening / closing figures could not be read from the balance page.")
+        report_alert(f"{account.get('api_name') or name} · OCPM not read", result["error"])
+        return result
+    row = ocpm_row(pairs)
+    result.update(status="SUCCESS", error="", ocpm=row,
+                  details=", ".join(f"{key} {row[key]:,}" for key in OCPM_COLUMNS if isinstance(row.get(key), (int, float))))
+    return result
+
+
+def ocpm_path(date_from, date_to):
+    folder = Path(API_MASTER_FOLDER) if API_MASTER_FOLDER else api_folder(date_from)
+    return folder / f"OCPM {date_label(date_from, date_to)}.xlsx"
+
+
+def finish_ocpm(results, date_from, date_to):
+    """Write this run's OCPM rows into OCPM <date>.xlsx (one row per API, replaced
+    when fetched again). Waits up to 3 minutes if the file is open in Excel."""
+    rows = []
+    for r in results:
+        if r.get("status") == "SUCCESS" and r.get("ocpm"):
+            row = {"API Name": r.get("api_name") or r["id_name"], **r["ocpm"], "Date": date_label(date_from, date_to),
+                   "Read at": datetime.now().strftime("%d-%m-%Y %H:%M"), "ID Name": r["id_name"]}
+            row["All figures"] = row.pop("All figures", "")  # keep it the last column
+            rows.append(row)
+    if not rows:
+        return None
+    path = ocpm_path(date_from, date_to)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.time() + EXCEL_WAIT_SECONDS
+    warned = False
+    while True:
+        lock = _master_lock(path)
+        try:
+            book = load_workbook(path) if path.exists() else Workbook()
+            if not path.exists():
+                book.remove(book.active)
+            for row in rows:
+                _put_summary_row(book, row)
+            RAW_ROOT.mkdir(parents=True, exist_ok=True)
+            temporary = RAW_ROOT / f"{path.stem}_{datetime.now():%Y%m%d_%H%M%S_%f}.tmp.xlsx"
+            book.save(temporary)
+            try:
+                shutil.move(str(temporary), str(path))
+            except PermissionError:
+                temporary.unlink(missing_ok=True)
+                if time.time() >= deadline:
+                    message = f"{path.name} is open in Excel, so the OCPM figures were not saved. Close it and fetch again."
+                    for r in results:
+                        if r.get("status") == "SUCCESS":
+                            r["status"], r["error"] = "NOT SAVED - EXCEL OPEN", message
+                    print(message)
+                    return None
+                if not warned:
+                    print(f"{path.name} is open in Excel. Close it and the figures will be saved "
+                          f"(waiting up to {EXCEL_WAIT_SECONDS // 60} minutes)...")
+                    warned = True
+                time.sleep(3)
+                continue
+        finally:
+            try:
+                lock.unlink()
+            except OSError:
+                pass
+        for r in results:
+            if r.get("status") == "SUCCESS":
+                r["filename"] = path.name
+        print(f"OCPM figures saved for {len(rows)} API(s) in {path}")
+        return path
 
 
 def latest_raw_file(account_name):
@@ -3813,13 +4285,6 @@ def finish(results, date_from, date_to):
                 report=f"{api} Corporate Card", centralized=False)
             _keep_pending(master_path, f"{api_name} Corporate Card", card_output, api_name)
             print(f"{r['account']}: {card_rows} Corporate Card rows.")
-        if r.get("balance_summary"):
-            row = {"API Name": api_name, "ID Name": r["id_name"], "Date": date_label(date_from, date_to),
-                   "Read at": datetime.now().strftime("%d-%m-%Y %H:%M")}
-            for heading, value in r["balance_summary"]:
-                if heading and heading not in row:
-                    row[heading] = _summary_number(value)
-            _keep_pending_summary(master_path, row)
         details = f"Data dates {data_from:%d %b %Y} to {data_to:%d %b %Y}" if data_from else "No dated rows returned"
         summaries.append((r, api_name, rows, details))
 
@@ -3863,13 +4328,13 @@ def main():
             f"(saved as {ENV_PREFIX}_NN_USERNAME / {ENV_PREFIX}_NN_PASSWORD in Playwright/DailyReport/.env)."
         )
     print("=" * 65)
-    print(f"{LABEL.upper()} TRANSACTION DOWNLOAD")
+    print(f"{LABEL.upper()} {'OCPM FETCH (opening / purchase / margin / closing)' if OCPM_MODE else 'TRANSACTION DOWNLOAD'}")
     print("=" * 65)
     print(f"Requested: {date_from:%d %b %Y} to {date_to:%d %b %Y}")
     print("Accounts:", len(accounts))
-    print("Saving to:", api_master_path(date_from, date_to))
+    print("Saving to:", ocpm_path(date_from, date_to) if OCPM_MODE else api_master_path(date_from, date_to))
     # Sheets that waited earlier because Excel had the workbook open go in now.
-    if _pending_items(api_master_path(date_from, date_to)):
+    if not OCPM_MODE and _pending_items(api_master_path(date_from, date_to)):
         try:
             add_to_api_master("", None, date_from, date_to, wait=False)
         except WorkbookOpenInExcel:
@@ -3903,8 +4368,11 @@ def main():
             # Timeouts / Playwright glitches: run those IDs once more before the workbook is built.
             retry_failed_once(accounts, results,
                               lambda account: process_account(browser, account, date_from, date_to),
-                              ["SUCCESS"], save_provider_progress)
-            finish(results, date_from, date_to)
+                              ["SUCCESS", "NOT SET UP"], save_provider_progress)
+            if OCPM_MODE:
+                finish_ocpm(results, date_from, date_to)
+            else:
+                finish(results, date_from, date_to)
             save_provider_progress(results)
             print("Chrome session remains open.")
 

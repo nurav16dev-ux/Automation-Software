@@ -1737,7 +1737,7 @@ async function runProviderAction(operation, button, panel, status, standalone = 
     }
 }
 
-async function downloadProviderTransactions(button, panel, status, { saveFile = true } = {}) {
+async function downloadProviderTransactions(button, panel, status, { saveFile = true, operation = "transactions" } = {}) {
     const provider = button.dataset.transactionsProvider;
     const account = button.dataset.transactionsAccount || "";  // one ID of a multi-ID API
     const panelName = account ? (panel.querySelector("h2")?.textContent || "") : "";
@@ -1768,7 +1768,7 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
     try {
         const file = await runProviderDownloadJob(
             provider,
-            "transactions",
+            operation,
             account ? { date_from: fromDate, date_to: toDate, account } : { date_from: fromDate, date_to: toDate },
             panel,
             status
@@ -1777,8 +1777,9 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
         status.textContent = "";  // no success line: the results table shows each account
         // A single API run ends here, so its pop-up stays until closed; in a bulk run
         // the "Bulk download · Completed" pop-up is the one that stays.
-        showApiSavedPopup(panel.querySelector("h2")?.textContent || label, liveAccounts, "Sheet saved", "ID", saveFile);
-        addAudit("Transaction History Download", label + " · " + formatIsoDateForDisplay(fromDate)
+        showApiSavedPopup(panel.querySelector("h2")?.textContent || label, liveAccounts,
+            operation === "ocpm" ? "OCPM saved" : "Sheet saved", "ID", saveFile);
+        addAudit(operation === "ocpm" ? "OCPM Fetch" : "Transaction History Download", label + " · " + formatIsoDateForDisplay(fromDate)
             + " to " + formatIsoDateForDisplay(toDate));
         return file;
     } catch (error) {
@@ -2359,18 +2360,19 @@ async function saveProviderPurchaseSummary(label, accounts) {
 }
 
 async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
-    const providerName = (payload.account && operation === "transactions" && panel.querySelector("h2")?.textContent) || { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
+    const providerName = (payload.account && (operation === "transactions" || operation === "ocpm") && panel.querySelector("h2")?.textContent) || { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI" }[provider] || provider;
     const reportName = {
         stat: "Statistics Report",
         purchase: "Purchase Report",
         export: "Export Report",
-        transactions: "Transaction History"
+        transactions: "Transaction History",
+        ocpm: "OCPM (opening / purchase / margin / closing)"
     }[operation] || "Provider Report";
     const resultTitle = providerName + " " + reportName;
     if (clearPrevious) clearProviderAccountResults(panel);
     renderProviderAccountResults(panel, [], null, resultTitle);
     const startHeaders = { "Content-Type": "application/x-www-form-urlencoded" };
-    if (operation === "transactions") startHeaders["X-APIs-Password"] = apisAccessPassword;
+    if (operation === "transactions" || operation === "ocpm") startHeaders["X-APIs-Password"] = apisAccessPassword;
     const startResponse = await fetch("/api/providers/downloads/" + provider + "/" + operation, {
         method: "POST",
         headers: startHeaders,
@@ -4149,13 +4151,14 @@ function setupApisBatch() {
 
     // Live summary: progress bar plus one row per chosen API, updated while it runs.
     const statusText = { waiting: "Waiting", running: "Downloading", saved: "Saved", failed: "Not saved" };
+    let bulkIsOcpm = false;
     const renderSummary = (rows, finished = false) => {
         const done = rows.filter(r => r.state === "saved").length;
         const bad = rows.filter(r => r.state === "failed").length;
         const head = document.createElement("div");
         head.className = "apis-summary-head";
         const title = document.createElement("h3");
-        title.textContent = finished ? "Download summary" : "Live summary";
+        title.textContent = (bulkIsOcpm ? "OCPM fetch · " : "") + (finished ? "Download summary" : "Live summary");
         const stats = document.createElement("div");
         stats.className = "apis-summary-stats";
         stats.innerHTML = `<span><b>${done}</b> saved</span><span><b>${bad}</b> not saved</span><span><b>${rows.length - done - bad}</b> to go</span>`;
@@ -4197,8 +4200,11 @@ function setupApisBatch() {
         summary.hidden = false;
     };
 
-    run.addEventListener("click", async () => {
+    const ocpmRun = document.getElementById("apisOcpmRun");
+    const runBulk = async (operation) => {
+        const ocpm = operation === "ocpm";
         if (workspaceRole() !== "employee") return;
+        if (!providerWorkspaceBusy) bulkIsOcpm = ocpm;
         status.hidden = false;
         if (providerWorkspaceBusy) {
             status.textContent = "Another download is still running.";
@@ -4221,6 +4227,7 @@ function setupApisBatch() {
         summary.scrollIntoView({ behavior: "smooth", block: "nearest" });
         providerWorkspaceBusy = true;
         run.disabled = true;
+        if (ocpmRun) ocpmRun.disabled = true;
         list.querySelectorAll("input").forEach(b => b.disabled = true);
         let workbook = null;
         try {
@@ -4229,7 +4236,7 @@ function setupApisBatch() {
                 const panel = row.button.closest(".panel");
                 const panelStatus = panel.querySelector('[role="status"]');
                 status.textContent = `${index + 1} of ${rows.length}: ${row.name}`;
-                run.textContent = "Downloading…";
+                if (ocpm && ocpmRun) ocpmRun.textContent = "Fetching OCPM…"; else run.textContent = "Downloading…";
                 row.state = "running";
                 row.startedAt = new Date();
                 renderSummary(rows);
@@ -4242,12 +4249,12 @@ function setupApisBatch() {
                     renderSummary(rows);
                 };
                 panel.addEventListener("api-live", onLive);
-                const file = await downloadProviderTransactions(row.button, panel, panelStatus, { saveFile: false });
+                const file = await downloadProviderTransactions(row.button, panel, panelStatus, { saveFile: false, operation });
                 panel.removeEventListener("api-live", onLive);
                 row.finishedAt = new Date();
                 if (file) {
                     row.state = "saved";
-                    row.details = row.details || "Saved on its sheet";
+                    row.details = row.details || (ocpm ? "Saved in the OCPM workbook" : "Saved on its sheet");
                     workbook = file;
                 } else {
                     row.state = "failed";
@@ -4257,20 +4264,28 @@ function setupApisBatch() {
             }
         } finally {
             providerWorkspaceBusy = false;
+            if (ocpmRun) { ocpmRun.disabled = false; ocpmRun.textContent = "Fetch OCPM"; }
             list.querySelectorAll("input").forEach(b => b.disabled = b.closest(".apis-tile")?.classList.contains("is-inactive"));
             refresh();
         }
         // Bulk saves into the day's workbook on Z: (1. Reports\<year>\<MM.Month>\API) only: no separate download.
         renderSummary(rows, true);
-        saveApiLiveSummary("Bulk download", dateInput?.value || "", rows.map(r => ({
+        saveApiLiveSummary(ocpm ? "OCPM fetch" : "Bulk download", dateInput?.value || "", rows.map(r => ({
             api: r.name, accounts: r.accounts || [], status: r.state, details: r.details,
             startedAt: r.startedAt, finishedAt: r.finishedAt,
             error: r.state === "failed" ? r.details : "" })));
         const savedCount = rows.filter(r => r.state === "saved").length;
         status.textContent = `Finished: ${savedCount} of ${rows.length} saved.`;
-        showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved as sheets in ${workbook ? workbook.name : "the day's workbook"} (Z:\\1. Reports\\…\\API)`,
-            savedCount < rows.length, true);
-    });
+        if (ocpm) {
+            showPopupCard("OCPM fetch · Completed", `${savedCount} of ${rows.length} APIs saved in ${workbook ? workbook.name : "the OCPM workbook"} (1. Reports\\…\\API)`,
+                savedCount < rows.length, true);
+        } else {
+            showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved as sheets in ${workbook ? workbook.name : "the day's workbook"} (Z:\\1. Reports\\…\\API)`,
+                savedCount < rows.length, true);
+        }
+    };
+    run.addEventListener("click", () => runBulk("transactions"));
+    ocpmRun?.addEventListener("click", () => runBulk("ocpm"));
 
 }
 async function onProviderOperationClick(button) {
