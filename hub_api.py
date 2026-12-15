@@ -1084,7 +1084,7 @@ def _provider_download_config(provider: str, operation: str):
         "export": PROVIDER_EXPORT_JOBS,
         "purchase": PROVIDER_PURCHASE_REPORT_JOBS,
         "transactions": PROVIDER_TRANSACTION_JOBS,
-        "ocpm": PROVIDER_TRANSACTION_JOBS,  # same API scripts, only the balance page (OCPM <date>.xlsx)
+        "ocpm": PROVIDER_TRANSACTION_JOBS,  # same API scripts, only the balance page (Balance <date>.xlsx)
     }
     if operation not in configs:
         raise HTTPException(404, "Unknown provider download operation.")
@@ -1114,9 +1114,9 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
         ) if folder.is_dir() else []
     elif operation == "ocpm":
         # Opening / Purchase / Margin / Closing of every API: its own workbook,
-        # Z:\1. Reports\<year>\<MM.Month>\API\OCPM <date>.xlsx
+        # Z:\1. Reports\<year>\<MM.Month>\API\Balance <date>.xlsx
         api_folder = month_folder(date_from or business_date or date.today()) / "API"
-        candidates = list(api_folder.glob("OCPM *.xlsx")) if api_folder.is_dir() else []
+        candidates = list(api_folder.glob("Balance *.xlsx")) if api_folder.is_dir() else []
     elif operation == "transactions":
         # Every API goes into the day's workbook on Z:, one sheet per API ID:
         # Z:\1. Reports\<year>\<MM.Month>\API\API <date>.xlsx (month of the From date).
@@ -1172,7 +1172,7 @@ def _short_failure(label, operation, result, progress_file):
 
 def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file, account="",
                                single_mode=""):
-    timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60, "ocpm": 10 * 60}[operation]
+    timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60, "ocpm": 30 * 60}[operation]
     if job.get("timeout_minutes"):
         timeout = max(timeout, int(job["timeout_minutes"]) * 60)  # slow portals get longer
     started_ns = time.time_ns()
@@ -1215,7 +1215,13 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
         except OSError:
             pass
         if job_id in _stopped_jobs:
-            raise RuntimeError(f"Stopped by {_stopped_jobs.pop(job_id)}.")
+            who = _stopped_jobs.pop(job_id)
+            if who.startswith("skip:"):  # Skip button on the APIs bulk summary
+                with _provider_download_jobs_lock:
+                    _provider_download_jobs[job_id].update(
+                        {"status": "skipped", "detail": f"Skipped by {who[5:]}.", "finished_at": _now_text()})
+                return
+            raise RuntimeError(f"Stopped by {who}.")
         if result.returncode != 0:
             raise RuntimeError(_short_failure(job["label"], operation, result, progress_file))
 
@@ -1383,6 +1389,20 @@ def provider_download_status(job_id: str):
         "finished_at": job_status.get("finished_at"),
         "alerts": _read_alerts(job_status["progress_file"]),
     }
+
+
+@app.post("/api/providers/downloads/jobs/{job_id}/skip")
+def provider_download_skip(job_id: str, request: Request):
+    """Stop this one API's run (Skip on the APIs bulk summary); the bulk run goes on with the next API."""
+    with _provider_download_jobs_lock:
+        job = _provider_download_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Provider download job was not found.")
+        if job.get("status") != "running":
+            return {"job_id": job_id, "skipped": False, "status": job.get("status")}
+    session = getattr(request.state, "hub_session", None) or {}
+    who = session.get("display_name") or session.get("username") or "someone"
+    return {"job_id": job_id, "skipped": stop_script(job_id, "skip:" + who), "status": "running"}
 
 
 @app.get("/api/providers/downloads/jobs/{job_id}/file")

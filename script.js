@@ -2373,22 +2373,34 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
     renderProviderAccountResults(panel, [], null, resultTitle);
     const startHeaders = { "Content-Type": "application/x-www-form-urlencoded" };
     if (operation === "transactions" || operation === "ocpm") startHeaders["X-APIs-Password"] = apisAccessPassword;
-    const startResponse = await fetch("/api/providers/downloads/" + provider + "/" + operation, {
-        method: "POST",
-        headers: startHeaders,
-        body: new URLSearchParams(payload),
-        cache: "no-store"
-    });
+    let startResponse;
+    for (let attempt = 0; ; attempt++) {
+        startResponse = await fetch("/api/providers/downloads/" + provider + "/" + operation, {
+            method: "POST",
+            headers: startHeaders,
+            body: new URLSearchParams(payload),
+            cache: "no-store"
+        });
+        // Right after a Skip the stopped bot may need a moment to close: try again briefly.
+        if (startResponse.status !== 409 || !panel.dataset.afterSkip || attempt >= 20) break;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
     const started = await startResponse.json().catch(() => ({}));
     if (!startResponse.ok) {
         throw new Error(typeof started.detail === "string" ? started.detail : "Could not start the " + operation + " download.");
     }
     if (!started.job_id) throw new Error("The server did not return a download job ID.");
+    panel.dataset.jobId = started.job_id;  // the APIs bulk summary's Skip button stops this job
 
     const jobUrl = "/api/providers/downloads/jobs/" + encodeURIComponent(started.job_id);
     let alertsShown = 0;
     while (true) {
         await new Promise(resolve => setTimeout(resolve, 900));
+        if (panel.dataset.skipNow) {  // Skip pressed and the hub stopped this API's bot: move on now
+            const skipped = new Error(panel.dataset.skipNow);
+            skipped.skipped = true;
+            throw skipped;
+        }
         const response = await fetch(jobUrl, { cache: "no-store" });
         const job = await response.json().catch(() => ({}));
         noteJobTimes(job);
@@ -2420,6 +2432,11 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
             throw new Error(detail);
         }
         if (job.status === "completed") break;
+        if (job.status === "skipped") {
+            const skipped = new Error(job.detail || "Skipped.");
+            skipped.skipped = true;
+            throw skipped;
+        }
         if (job.status !== "running") {
             throw new Error("The provider download returned an unknown job status.");
         }
@@ -4150,23 +4167,26 @@ function setupApisBatch() {
     setMode(savedMode === "bulk" ? "bulk" : "single");
 
     // Live summary: progress bar plus one row per chosen API, updated while it runs.
-    const statusText = { waiting: "Waiting", running: "Downloading", saved: "Saved", failed: "Not saved" };
+    const statusText = { waiting: "Waiting", running: "Downloading", saved: "Saved", failed: "Not saved", skipped: "Skipped" };
     let bulkIsOcpm = false;
     const renderSummary = (rows, finished = false) => {
         const done = rows.filter(r => r.state === "saved").length;
         const bad = rows.filter(r => r.state === "failed").length;
+        const skippedCount = rows.filter(r => r.state === "skipped").length;
         const head = document.createElement("div");
         head.className = "apis-summary-head";
         const title = document.createElement("h3");
         title.textContent = (bulkIsOcpm ? "OCPM fetch · " : "") + (finished ? "Download summary" : "Live summary");
         const stats = document.createElement("div");
         stats.className = "apis-summary-stats";
-        stats.innerHTML = `<span><b>${done}</b> saved</span><span><b>${bad}</b> not saved</span><span><b>${rows.length - done - bad}</b> to go</span>`;
+        stats.innerHTML = `<span><b>${done}</b> saved</span><span><b>${bad}</b> not saved</span>`
+            + (skippedCount ? `<span><b>${skippedCount}</b> skipped</span>` : "")
+            + `<span><b>${rows.length - done - bad - skippedCount}</b> to go</span>`;
         head.append(title, stats);
         const bar = document.createElement("div");
         bar.className = "apis-progress";
         const fill = document.createElement("span");
-        fill.style.width = (rows.length ? Math.round(((done + bad) / rows.length) * 100) : 0) + "%";
+        fill.style.width = (rows.length ? Math.round(((done + bad + skippedCount) / rows.length) * 100) : 0) + "%";
         bar.append(fill);
         const runStart = rows.map(r => r.startedAt).filter(Boolean)[0];
         const runEnd = finished ? rows.map(r => r.finishedAt).filter(Boolean).pop() : null;
@@ -4188,6 +4208,17 @@ function setupApisBatch() {
                     pill.dataset.state = row.state;
                     pill.textContent = statusText[row.state] || row.state;
                     td.append(pill);
+                    // Skip: stop this API now (running) or leave it out (waiting); the run goes on.
+                    if (!finished && (row.state === "running" || row.state === "waiting")) {
+                        const skip = document.createElement("button");
+                        skip.type = "button";
+                        skip.className = "apis-skip";
+                        skip.dataset.skipIndex = String(index);
+                        skip.disabled = Boolean(row.skipRequested);
+                        skip.textContent = row.skipRequested ? "Skipping…" : "Skip";
+                        skip.title = row.state === "running" ? "Stop this API and go on with the next one" : "Leave this API out of this run";
+                        td.append(skip);
+                    }
                 } else {
                     td.textContent = value;
                 }
@@ -4199,6 +4230,49 @@ function setupApisBatch() {
         summary.replaceChildren(...[head, bar, timesLine, table].filter(Boolean));
         summary.hidden = false;
     };
+
+    let bulkRows = [];
+    const skipBulkRow = async index => {
+        const row = bulkRows[index];
+        if (!row || row.skipRequested || !(row.state === "running" || row.state === "waiting")) return;
+        if (row.state === "waiting") {  // left out when its turn comes
+            row.skipRequested = true;
+            row.state = "skipped";
+            row.details = "Skipped before it started.";
+            row.startedAt = row.finishedAt = new Date();
+            renderSummary(bulkRows);
+            return;
+        }
+        row.skipRequested = true;
+        renderSummary(bulkRows);
+        const panel = row.button?.closest(".panel");
+        for (let attempt = 0; attempt < 20; attempt++) {  // the job may still be starting
+            const jobId = panel?.dataset.jobId;
+            if (jobId) {
+                const response = await fetch("/api/providers/downloads/jobs/" + encodeURIComponent(jobId) + "/skip",
+                    { method: "POST", cache: "no-store" }).catch(() => null);
+                if (response && (response.status === 404 || response.status === 405)) {
+                    row.skipRequested = false;
+                    row.details = "Skip did not work: restart run.bat once so the hub has the Skip feature.";
+                    renderSummary(bulkRows);
+                    return;
+                }
+                const result = await response?.json().catch(() => ({})) || {};
+                if (result.skipped || (result.status && result.status !== "running")) {
+                    panel.dataset.skipNow = "Skipped by you.";
+                    return;
+                }
+            }
+            await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        row.skipRequested = false;
+        row.details = "Could not skip this API. Try again.";
+        renderSummary(bulkRows);
+    };
+    summary.addEventListener("click", event => {
+        const button = event.target.closest("[data-skip-index]");
+        if (button) skipBulkRow(Number(button.dataset.skipIndex));
+    });
 
     const ocpmRun = document.getElementById("apisOcpmRun");
     const runBulk = async (operation) => {
@@ -4223,6 +4297,7 @@ function setupApisBatch() {
             const button = buttons.find(b => apiKey(b) === key);
             return { key, button, name: button ? apiName(button) : key, state: "waiting", rows: "", details: "" };
         });
+        bulkRows = rows;
         renderSummary(rows);
         summary.scrollIntoView({ behavior: "smooth", block: "nearest" });
         providerWorkspaceBusy = true;
@@ -4233,7 +4308,11 @@ function setupApisBatch() {
         try {
             for (const [index, row] of rows.entries()) {
                 if (!row.button) { row.state = "failed"; row.details = "Not found on this page."; row.startedAt = row.finishedAt = new Date(); continue; }
+                if (row.state === "skipped") continue;
                 const panel = row.button.closest(".panel");
+                delete panel.dataset.jobId;
+                delete panel.dataset.skipNow;
+                if (rows.slice(0, index).some(r => r.state === "skipped" && r.startedAt !== r.finishedAt)) panel.dataset.afterSkip = "1";
                 const panelStatus = panel.querySelector('[role="status"]');
                 status.textContent = `${index + 1} of ${rows.length}: ${row.name}`;
                 if (ocpm && ocpmRun) ocpmRun.textContent = "Fetching OCPM…"; else run.textContent = "Downloading…";
@@ -4252,9 +4331,14 @@ function setupApisBatch() {
                 const file = await downloadProviderTransactions(row.button, panel, panelStatus, { saveFile: false, operation });
                 panel.removeEventListener("api-live", onLive);
                 row.finishedAt = new Date();
-                if (file) {
+                delete panel.dataset.skipNow;
+                delete panel.dataset.afterSkip;
+                if (row.skipRequested && !file) {
+                    row.state = "skipped";
+                    row.details = "Skipped by you.";
+                } else if (file) {
                     row.state = "saved";
-                    row.details = row.details || (ocpm ? "Saved in the OCPM workbook" : "Saved on its sheet");
+                    row.details = row.details || (ocpm ? "Saved in the Balance workbook" : "Saved on its sheet");
                     workbook = file;
                 } else {
                     row.state = "failed";
@@ -4277,7 +4361,7 @@ function setupApisBatch() {
         const savedCount = rows.filter(r => r.state === "saved").length;
         status.textContent = `Finished: ${savedCount} of ${rows.length} saved.`;
         if (ocpm) {
-            showPopupCard("OCPM fetch · Completed", `${savedCount} of ${rows.length} APIs saved in ${workbook ? workbook.name : "the OCPM workbook"} (1. Reports\\…\\API)`,
+            showPopupCard("OCPM fetch · Completed", `${savedCount} of ${rows.length} APIs saved in ${workbook ? workbook.name : "the Balance workbook"} (1. Reports\\…\\API)`,
                 savedCount < rows.length, true);
         } else {
             showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved as sheets in ${workbook ? workbook.name : "the day's workbook"} (Z:\\1. Reports\\…\\API)`,

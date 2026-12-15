@@ -4956,3 +4956,7 @@ body.is-employee-user #employeeWorkspace .auth-user-name { display: none !import
 .live-times { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 4px; font-size: 0.86rem; color: var(--muted, #94a3b8); }
 .live-times b { color: var(--text, inherit); font-weight: 600; }
 .live-time-cell { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.apis-pill[data-state="skipped"] {background:var(--surface2);color:var(--muted);text-decoration:line-through;}
+.apis-skip {margin-left:8px;padding:2px 10px;border-radius:999px;border:1px solid var(--border, #cbd5e1);background:transparent;color:inherit;font-size:12px;font-weight:600;cursor:pointer;}
+.apis-skip:hover:not(:disabled) {border-color:var(--red);color:var(--red);}
+.apis-skip:disabled {opacity:.6;cursor:default;}
