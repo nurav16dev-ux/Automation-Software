@@ -14,6 +14,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import struct
@@ -122,6 +123,7 @@ def ensure_schema():
         if not _schema_ready:
             with connect_db() as conn:
                 conn.execute(DDL)
+                _protect_totp_secrets(conn)
             _schema_ready = True
 
 
@@ -176,6 +178,77 @@ def check_totp(secret: str, code: str, last_step: int | None, now: float | None 
         if hmac.compare_digest(_totp(secret, step), code) and (last_step is None or step > last_step):
             return step
     return None
+
+
+# ---------------------------------------------------------------- 2-step keys at rest
+# totp_secret is kept encrypted ("enc1:..."): a copy of the table alone cannot make codes.
+# The encryption key is RUPEEBIZ_HUB_TOTP_KEY in .env if set, otherwise a key file made once
+# on this PC (outside the Automation folder, so it is not copied with the code or backups).
+TOTP_PREFIX = "enc1:"
+TOTP_KEY_FILE = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "RupeeBiz" / "hub_totp.key"
+_fernet = None
+
+
+class TotpKeyError(Exception):
+    pass
+
+
+def _totp_cipher():
+    """The Fernet cipher for 2-step keys, or None if the cryptography package is missing."""
+    global _fernet
+    if _fernet is not None:
+        return _fernet
+    try:
+        from cryptography.fernet import Fernet
+    except ImportError:
+        print("Warning: the 'cryptography' package is missing, so 2-step keys are not encrypted. "
+              "Restart run.bat to install it.")
+        return None
+    key = (os.environ.get("RUPEEBIZ_HUB_TOTP_KEY") or "").strip().encode()
+    if not key:
+        if TOTP_KEY_FILE.is_file():
+            key = TOTP_KEY_FILE.read_bytes().strip()
+        else:
+            key = Fernet.generate_key()
+            TOTP_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+            TOTP_KEY_FILE.write_bytes(key)
+    _fernet = Fernet(key)
+    return _fernet
+
+
+def seal_totp_secret(secret):
+    if not secret or str(secret).startswith(TOTP_PREFIX):
+        return secret
+    cipher = _totp_cipher()
+    return TOTP_PREFIX + cipher.encrypt(secret.encode()).decode() if cipher else secret
+
+
+def open_totp_secret(stored):
+    """The plain 2-step key. A key saved before encryption (no prefix) is used as it is."""
+    if not stored or not str(stored).startswith(TOTP_PREFIX):
+        return stored
+    cipher = _totp_cipher()
+    if cipher is None:
+        raise TotpKeyError("The 2-step keys are encrypted but the 'cryptography' package is missing. Restart run.bat.")
+    try:
+        return cipher.decrypt(stored[len(TOTP_PREFIX):].encode()).decode()
+    except Exception as error:
+        raise TotpKeyError("This account's 2-step key cannot be read on this PC (the encryption key changed). "
+                           "Ask the admin to reset your 2-step sign-in.") from error
+
+
+def _protect_totp_secrets(conn):
+    """At hub start: app mode -> encrypt any plain 2-step keys; email / off -> remove them."""
+    if two_step_mode() != "app":
+        conn.execute("UPDATE app.hub_users SET totp_secret = NULL, totp_enabled = false, totp_last_step = NULL "
+                     "WHERE totp_secret IS NOT NULL OR totp_enabled")
+        return
+    if _totp_cipher() is None:
+        return
+    rows = conn.execute("SELECT id, totp_secret FROM app.hub_users WHERE totp_secret IS NOT NULL "
+                        "AND totp_secret NOT LIKE %s", (TOTP_PREFIX + "%",)).fetchall()
+    for user_id, secret in rows:
+        conn.execute("UPDATE app.hub_users SET totp_secret = %s WHERE id = %s", (seal_totp_secret(secret), user_id))
 
 
 def otpauth_uri(username: str, secret: str) -> str:
@@ -443,7 +516,8 @@ def start_two_step_setup(user_id: int) -> str:
     """A new 2-step key for a user who has not finished setting one up."""
     secret = new_totp_secret()
     with connect_db() as conn:
-        conn.execute("UPDATE app.hub_users SET totp_secret = %s WHERE id = %s AND NOT totp_enabled", (secret, user_id))
+        conn.execute("UPDATE app.hub_users SET totp_secret = %s WHERE id = %s AND NOT totp_enabled",
+                     (seal_totp_secret(secret), user_id))
     return secret
 
 
@@ -454,7 +528,11 @@ def check_code(user_id: int, code: str):
         raise AuthError("This account is not active.")
     if _locked(user):
         raise AuthError(f"Too many wrong attempts. Try again in {LOCK_MINUTES} minutes.")
-    step = check_totp(user["totp_secret"], code, user["totp_last_step"])
+    try:
+        secret = open_totp_secret(user["totp_secret"])
+    except TotpKeyError as error:
+        raise AuthError(str(error)) from error
+    step = check_totp(secret, code, user["totp_last_step"])
     if step is None:
         _record_failure(user_id)
         raise AuthError("That code is not right. Use the newest 6-digit code from your authenticator app.")
@@ -565,6 +643,37 @@ def recent_activity(limit: int = 200, username: str | None = None):
              "ip": ip, "details": details} for at, user, role, action, status, ip, details in rows]
 
 
+def my_audit_history(user_id, limit: int = 200, username: str | None = None):
+    """Audit History page rows for one person: sign-ins and sign-outs, page visits, buttons
+    clicked and the hub's own audit notes (one line per bulk run, not one per API)."""
+    ensure_schema()
+    limit = max(1, min(int(limit), 500))
+    with connect_db() as conn:
+        rows = conn.execute(
+            "SELECT at, method, action, details FROM app.hub_activity "
+            "WHERE (user_id = %s OR (user_id IS NULL AND lower(username) = lower(%s))) AND ("
+            "  method IN ('PAGE', 'AUDIT')"
+            "  OR action LIKE 'Signed in%%' OR action = 'Signed out' OR action LIKE 'Sign-in failed%%')"
+            "ORDER BY at DESC LIMIT %s",
+            (user_id, username or "", limit)).fetchall()
+    history = []
+    for at, method, action, details in rows:
+        details = details or {}
+        if method == "PAGE":
+            event, text = "Navigation", "Opened " + action.removeprefix("Opened page: ")
+        elif method == "AUDIT":
+            event, text = action.removeprefix("Audit: "), details.get("text", "")
+            event = event.replace("OCPM Fetch", "Balance Fetch").replace("OCPM fetch", "Balance fetch")  # older lines
+        elif action.startswith("Signed in"):
+            event, text = "Login", action
+        elif action == "Signed out":
+            event, text = "Logout", "Signed out"
+        else:  # Sign-in failed (...)
+            event, text = "Login failed", action
+        history.append({"at": at.isoformat(), "event": event, "details": text})
+    return history
+
+
 # ---------------------------------------------------------------- ASGI middleware
 SESSION_COOKIE = "rb_session"
 # ---------------------------------------------------------------- sign-in switch
@@ -583,7 +692,7 @@ def paused_request_allowed(ip: str) -> bool:
     return (ip or "") in _LOCAL_CLIENTS
 
 
-_OPEN_PATHS = {"/api/activity/page", "/api/auth/me", "/api/auth/login", "/api/auth/signup", "/api/auth/logout", "/api/auth/totp/setup", "/api/auth/totp/verify",
+_OPEN_PATHS = {"/api/activity/page", "/api/activity/audit", "/api/activity/mine", "/api/auth/me", "/api/auth/login", "/api/auth/signup", "/api/auth/logout", "/api/auth/totp/setup", "/api/auth/totp/verify",
                "/api/auth/email/resend", "/api/auth/email/verify"}
 _QUIET = re.compile(r"^/api/(auth/me|providers/downloads/jobs/[^/]+|.*/jobs/[^/]+)$")  # status polling: not logged
 _BODY_LIMIT = 64 * 1024

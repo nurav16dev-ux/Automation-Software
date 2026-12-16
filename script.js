@@ -673,20 +673,53 @@ function showToast(message) {
 
 /* ---------- AUDIT ---------- */
 
-function addAudit(event, details) {
+function auditTimeText(when) {
+    const day = when.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }).replace(/\//g, "-");
+    const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return when.toDateString() === new Date().toDateString() ? time : day + " " + time;
+}
 
-    const time = new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit"
-    });
+function addAudit(event, details) {
 
     auditHistory.unshift({
         event,
         details,
-        time
+        time: auditTimeText(new Date())
     });
 
     renderAudit();
+    // Saved in PostgreSQL so the list is still there after sign-out (page visits are saved by navigateTo).
+    if (event !== "Navigation" && typeof hubUser !== "undefined" && hubUser) {
+        fetch("/api/activity/audit", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ event: String(event), details: String(details ?? "") }) }).catch(() => {});
+    }
+}
+
+// Every button press goes to Audit History (and the database): "<button> · <page>".
+// Left out: menu items (saved as Navigation), theme picks (saved as Theme Changed),
+// show/hide password eyes, calendar buttons and the sign-in screen.
+document.addEventListener("click", event => {
+    if (typeof hubUser === "undefined" || !hubUser) return;
+    const control = event.target.closest("button, [role='button'], a[href], input[type='submit'], input[type='button']");
+    if (!control || control.closest(".nav-item, .theme-picker, .password-eye, .date-picker-button, .auth-signout, .auth-card")) return;
+    const label = (control.getAttribute("aria-label") || control.innerText || control.value || control.title || "")
+        .replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!label) return;
+    const page = (typeof breadcrumbTitle !== "undefined" && breadcrumbTitle?.textContent || "").trim();
+    addAudit("Button clicked", page ? `${label} · ${page}` : label);
+}, true);
+
+async function loadAuditHistory() {
+    // The signed-in person's earlier Audit History from the database, newest first.
+    try {
+        const response = await fetch("/api/activity/mine?limit=200", { credentials: "same-origin" });
+        if (!response.ok) return;
+        const data = await response.json();
+        auditHistory = (data.rows || []).map(row => ({
+            event: row.event, details: row.details, time: auditTimeText(new Date(row.at))
+        }));
+        renderAudit();
+    } catch {}
 }
 
 
@@ -1778,9 +1811,11 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
         // A single API run ends here, so its pop-up stays until closed; in a bulk run
         // the "Bulk download · Completed" pop-up is the one that stays.
         showApiSavedPopup(panel.querySelector("h2")?.textContent || label, liveAccounts,
-            operation === "ocpm" ? "OCPM saved" : "Sheet saved", "ID", saveFile);
-        addAudit(operation === "ocpm" ? "OCPM Fetch" : "Transaction History Download", label + " · " + formatIsoDateForDisplay(fromDate)
-            + " to " + formatIsoDateForDisplay(toDate));
+            operation === "ocpm" ? "Balance saved" : "Sheet saved", "ID", saveFile);
+        if (saveFile) {  // a bulk run writes one Audit History line for all APIs instead
+            addAudit(operation === "ocpm" ? "Balance Fetch" : "Transaction History Download", label + " · " + formatIsoDateForDisplay(fromDate)
+                + " to " + formatIsoDateForDisplay(toDate));
+        }
         return file;
     } catch (error) {
         status.textContent = error.message;
@@ -2366,7 +2401,7 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
         purchase: "Purchase Report",
         export: "Export Report",
         transactions: "Transaction History",
-        ocpm: "OCPM (opening / purchase / margin / closing)"
+        ocpm: "Balance (opening / purchase / margin / closing)"
     }[operation] || "Provider Report";
     const resultTitle = providerName + " " + reportName;
     if (clearPrevious) clearProviderAccountResults(panel);
@@ -3748,6 +3783,8 @@ function authStep(step, message = "") {
 
 function showAuthScreen(message = "") {
     hubUser = null;
+    auditHistory = [];  // the next person sees only their own history
+    if (typeof renderAudit === "function") renderAudit();
     authScreen.hidden = true;
     authCard.hidden = false;
     accessPanel.hidden = true;
@@ -3787,6 +3824,7 @@ async function showTwoStepSetup() {
 
 function applySignedInUser(user) {
     hubUser = user;
+    loadAuditHistory();
     authScreen.hidden = true;
     authCard.hidden = true;
     accessPanel.hidden = false;
@@ -4176,7 +4214,7 @@ function setupApisBatch() {
         const head = document.createElement("div");
         head.className = "apis-summary-head";
         const title = document.createElement("h3");
-        title.textContent = (bulkIsOcpm ? "OCPM fetch · " : "") + (finished ? "Download summary" : "Live summary");
+        title.textContent = (bulkIsOcpm ? "Balance fetch · " : "") + (finished ? "Download summary" : "Live summary");
         const stats = document.createElement("div");
         stats.className = "apis-summary-stats";
         stats.innerHTML = `<span><b>${done}</b> saved</span><span><b>${bad}</b> not saved</span>`
@@ -4315,7 +4353,7 @@ function setupApisBatch() {
                 if (rows.slice(0, index).some(r => r.state === "skipped" && r.startedAt !== r.finishedAt)) panel.dataset.afterSkip = "1";
                 const panelStatus = panel.querySelector('[role="status"]');
                 status.textContent = `${index + 1} of ${rows.length}: ${row.name}`;
-                if (ocpm && ocpmRun) ocpmRun.textContent = "Fetching OCPM…"; else run.textContent = "Downloading…";
+                if (ocpm && ocpmRun) ocpmRun.textContent = "Fetching Balance…"; else run.textContent = "Downloading…";
                 row.state = "running";
                 row.startedAt = new Date();
                 renderSummary(rows);
@@ -4348,20 +4386,27 @@ function setupApisBatch() {
             }
         } finally {
             providerWorkspaceBusy = false;
-            if (ocpmRun) { ocpmRun.disabled = false; ocpmRun.textContent = "Fetch OCPM"; }
+            if (ocpmRun) { ocpmRun.disabled = false; ocpmRun.textContent = "Fetch Balance"; }
             list.querySelectorAll("input").forEach(b => b.disabled = b.closest(".apis-tile")?.classList.contains("is-inactive"));
             refresh();
         }
         // Bulk saves into the day's workbook on Z: (1. Reports\<year>\<MM.Month>\API) only: no separate download.
         renderSummary(rows, true);
-        saveApiLiveSummary(ocpm ? "OCPM fetch" : "Bulk download", dateInput?.value || "", rows.map(r => ({
+        saveApiLiveSummary(ocpm ? "Balance fetch" : "Bulk download", dateInput?.value || "", rows.map(r => ({
             api: r.name, accounts: r.accounts || [], status: r.state, details: r.details,
             startedAt: r.startedAt, finishedAt: r.finishedAt,
             error: r.state === "failed" ? r.details : "" })));
         const savedCount = rows.filter(r => r.state === "saved").length;
         status.textContent = `Finished: ${savedCount} of ${rows.length} saved.`;
+        const failedCount = rows.filter(r => r.state === "failed").length;
+        const skippedCount = rows.filter(r => r.state === "skipped").length;
+        addAudit(ocpm ? "Balance fetch (bulk)" : "Bulk download", [
+            formatIsoDateForDisplay(dateInput?.value || ""),
+            `${savedCount} of ${rows.length} APIs saved`,
+            failedCount ? `${failedCount} failed` : "",
+            skippedCount ? `${skippedCount} skipped` : ""].filter(Boolean).join(" · "));
         if (ocpm) {
-            showPopupCard("OCPM fetch · Completed", `${savedCount} of ${rows.length} APIs saved in ${workbook ? workbook.name : "the Balance workbook"} (1. Reports\\…\\API)`,
+            showPopupCard("Balance fetch · Completed", `${savedCount} of ${rows.length} APIs saved in ${workbook ? workbook.name : "the Balance workbook"} (1. Reports\\…\\API)`,
                 savedCount < rows.length, true);
         } else {
             showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved as sheets in ${workbook ? workbook.name : "the day's workbook"} (Z:\\1. Reports\\…\\API)`,

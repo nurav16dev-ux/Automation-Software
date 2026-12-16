@@ -57,6 +57,7 @@ from report_database import (
 )
 from cutoff_report import generate_cutoff_report
 from report_formulas import save_report_cells
+import download_log  # path + summary of every download in app.hub_downloads
 from stock_upload_formats import EXCEL_EXTENSIONS, stock_workbook_bytes
 from purchase_tracker import UPLOAD_EXTENSIONS, daily_input_review, provider_inputs
 from purchase_month import monthly_tracker
@@ -1261,6 +1262,12 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
             )
     finally:
         _provider_stat_lock.release()
+        with _provider_download_jobs_lock:
+            finished = dict(_provider_download_jobs.get(job_id) or {})
+        if finished:
+            download_log.record(job_id, finished, provider=finished.get("provider", ""), operation=operation,
+                                account=account, date_from=date_from, date_to=date_to,
+                                business_date=business_date)
 
 
 @app.post("/api/providers/downloads/{provider}/{operation}")
@@ -1273,8 +1280,12 @@ def start_provider_download(
     account: str | None = Form(None),
     single_mode: str | None = Form(None),
     apis_password: str | None = Header(default=None, alias="X-APIs-Password"),
+    request: Request = None,
 ):
     job = _provider_download_config(provider, operation)
+    session = (getattr(request.state, "hub_session", None) or {}) if request is not None else {}
+    started_by = (session.get("display_name") or session.get("username") or "Hub") if request is not None \
+        else "Scheduler"
     if operation in ("transactions", "ocpm"):
         require_apis_access(apis_password)  # APIs page is password protected
     # One ID of a multi-ID API (its slot number, e.g. "02"); empty = every ID.
@@ -1323,6 +1334,7 @@ def start_provider_download(
                 "report": None,
                 "detail": "",
                 "started_at": _now_text(),
+                "started_by": started_by,
                 "finished_at": None,
             }
         worker = threading.Thread(
@@ -1885,6 +1897,35 @@ def activity_page(body: PageViewBody, request: Request):
     return {"ok": True}
 
 
+class AuditBody(BaseModel):
+    event: str
+    details: str = ""
+
+
+@app.post("/api/activity/audit")
+def activity_audit(body: AuditBody, request: Request):
+    """One Audit History line (download fetched, report made...), kept so it is still there after sign-out."""
+    session = _session(request)
+    if not session or session.get("stage") != "full":
+        raise HTTPException(401, "Please sign in.")
+    ip, agent = _client(request)
+    hub_auth.log_activity(f"Audit: {body.event[:80]}", session=session, method="AUDIT", path="#audit",
+                          status=200, ip=ip, user_agent=agent, details={"text": body.details[:500]})
+    return {"ok": True}
+
+
+@app.get("/api/activity/mine")
+def activity_mine(request: Request, limit: int = 200):
+    """The signed-in person's own Audit History, newest first."""
+    session = _session(request)
+    if not session or session.get("stage") != "full":
+        raise HTTPException(401, "Please sign in.")
+    if not session.get("user_id"):  # sign-in paused: no personal history
+        return JSONResponse({"rows": []}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"rows": hub_auth.my_audit_history(session["user_id"], limit, session.get("username"))},
+                        headers={"Cache-Control": "no-store"})
+
+
 # ---------------------------------------------------------------- users (Admin Dashboard)
 def _require_admin(request: Request):
     session = _session(request)
@@ -2019,6 +2060,10 @@ _scheduler = hub_scheduler.Scheduler(_scheduled_step, _scheduled_wait, _schedule
 @app.on_event("startup")
 def _start_scheduler():
     _scheduler.start()  # database down: the watcher keeps retrying every 30 seconds
+    try:
+        download_log.ensure_schema()  # app.hub_downloads shows in pgAdmin before the first download
+    except Exception as error:
+        logging.getLogger(__name__).warning("Download history table not ready: %s", error)
 
 
 class ScheduleBody(BaseModel):
