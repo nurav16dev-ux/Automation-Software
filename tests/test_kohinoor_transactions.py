@@ -131,7 +131,7 @@ class AddedApiIdTests(unittest.TestCase):
         kohinoor.use_portal("allbills")
         env = {"ALLBILLS_01_USERNAME": "a", "ALLBILLS_01_PASSWORD": "p",
                "ALLBILLS_05_USERNAME": "new", "ALLBILLS_05_PASSWORD": "p",
-               "APIS_35_SLOT": "ALLBILLS_05", "APIS_35_NAME": "Roam All Allbill New_77"}
+               "APIS_36_SLOT": "ALLBILLS_05", "APIS_36_NAME": "Roam All Allbill New_77"}
         accounts = kohinoor.load_accounts(env)
         self.assertEqual([a["name"] for a in accounts], ["Account_01", "Account_05"])
         self.assertEqual(accounts[1]["api_name"], "Roam All Allbill New_77")

@@ -232,12 +232,12 @@ class AddApiIdTests(unittest.TestCase):
 
     def test_added_id_gets_next_number_and_shows_under_its_api(self):
         added = add_api_account(self.env_file, "allbills", " Roam All  Allbill New_77 ", "new-user", "new-pass")
-        self.assertEqual(added, {"account_id": "35", "slot": "ALLBILLS_05", "name": "Roam All Allbill New_77"})
+        self.assertEqual(added, {"account_id": "36", "slot": "ALLBILLS_05", "name": "Roam All Allbill New_77"})
         values = dotenv_values(self.env_file)
         self.assertEqual(values["ALLBILLS_05_USERNAME"], "new-user")
         self.assertEqual(values["ALLBILLS_05_PASSWORD"], "new-pass")
         apis = self.apis()
-        row = next(a for a in apis["accounts"] if a["account_id"] == "35")
+        row = next(a for a in apis["accounts"] if a["account_id"] == "36")
         self.assertEqual((row["name"], row["group"], row["username"], row["added"]),
                          ("Roam All Allbill New_77", "Allbill", "new-user", True))
         self.assertIn({"id": "ALLBILLS", "label": "Allbill"}, apis["groups"])
@@ -247,7 +247,7 @@ class AddApiIdTests(unittest.TestCase):
         added = add_api_account(self.env_file, "NEWBANSAL", "Roam All Bansal II", "u", "p")
         self.assertEqual(added["slot"], "NEWBANSAL_03")
         second = add_api_account(self.env_file, "NEWBANSAL", "Roam All Bansal III", "u", "p")
-        self.assertEqual((second["account_id"], second["slot"]), ("36", "NEWBANSAL_04"))
+        self.assertEqual((second["account_id"], second["slot"]), ("37", "NEWBANSAL_04"))
 
     def test_add_rejects_bad_input_without_changing_file(self):
         before = self.env_file.read_text(encoding="utf-8")
@@ -259,18 +259,18 @@ class AddApiIdTests(unittest.TestCase):
 
     def test_added_id_can_be_saved_and_deleted(self):
         add_api_account(self.env_file, "RDP", "Roam All RDP Pakhi III", "u", "p")
-        save_provider_credentials(self.env_file, "apis", [{"account_id": "35", "username": "u2", "password": ""}])
+        save_provider_credentials(self.env_file, "apis", [{"account_id": "36", "username": "u2", "password": ""}])
         self.assertEqual(dotenv_values(self.env_file)["RDP_03_USERNAME"], "u2")
         with self.assertRaisesRegex(ValueError, "Archive first"):
-            delete_provider_account(self.env_file, "apis", "35")
-        set_api_account_archived(self.env_file, "35", True)
-        delete_provider_account(self.env_file, "apis", "35")
+            delete_provider_account(self.env_file, "apis", "36")
+        set_api_account_archived(self.env_file, "36", True)
+        delete_provider_account(self.env_file, "apis", "36")
         values = dotenv_values(self.env_file)
-        self.assertEqual((values["RDP_03_USERNAME"], values["APIS_35_SLOT"], values["APIS_35_NAME"], values["APIS_35_STATE"]),
+        self.assertEqual((values["RDP_03_USERNAME"], values["APIS_36_SLOT"], values["APIS_36_NAME"], values["APIS_36_STATE"]),
                          ("", "", "", ""))
-        self.assertFalse(any(a["account_id"] == "35" for a in self.apis()["accounts"]))
+        self.assertFalse(any(a["account_id"] == "36" for a in self.apis()["accounts"]))
         # The row number is free again for the next added ID.
-        self.assertEqual(add_api_account(self.env_file, "RDP", "Roam All RDP Pakhi IV", "u", "p")["account_id"], "35")
+        self.assertEqual(add_api_account(self.env_file, "RDP", "Roam All RDP Pakhi IV", "u", "p")["account_id"], "36")
 
     def test_archive_keeps_login_and_restore_brings_it_back(self):
         name = set_api_account_archived(self.env_file, "08", True)  # built-in Allbill 01

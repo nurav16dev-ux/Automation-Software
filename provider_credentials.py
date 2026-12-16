@@ -12,7 +12,7 @@ from dotenv import dotenv_values, set_key
 _PROVIDERS = {
     "mrobo": ("MROBO", 30, "MROBOTICS"),
     "realrobo": ("RealROBO", 30, "ACCOUNT"),
-    "apis": ("APIS", 99, "APIS"),  # 01-34 built in, 35-99 for IDs added in Settings
+    "apis": ("APIS", 99, "APIS"),  # 01-35 built in, 36-99 for IDs added in Settings
 }
 # One APIS block in Settings; each row is one API portal login.
 # Row number -> (portal name shown in Settings, .env key prefix).
@@ -53,6 +53,7 @@ _API_PORTAL_SLOTS = {
     "32": ("Roam VI Allbill Hado_1213", "ALLBILLS_03"),
     "33": ("Roam Jio Allbill Vendolite New_22", "ALLBILLS_04"),
     "34": ("Utility Marval Nixo New", "MARVALPAY_02"),
+    "35": ("Roam All ProRecharge", "PRORECHARGE_01"),
 }
 # The API (portal) each APIs row belongs to, shown as a heading over its IDs.
 _API_PORTAL_GROUPS = {
@@ -61,13 +62,13 @@ _API_PORTAL_GROUPS = {
     "DIGITALBIZ": "Digitalbiz", "KAI": "KAI", "MARVALPAY": "Marval Nixo", "MRECHARGE": "Mrecharge",
     "O2PAY": "O2pay", "RDP": "RDP Pakhi", "REX": "Recharge Exchange (Erech)", "RPAY": "Rechargepay",
     "YEPE": "Ye-Pe", "ALLINONE": "All In One (AOP SR Comm)", "AMBIKA": "Ambika", "FRIENDS": "Friends",
-    "BROTHER": "Brothers", "GOYALPAY": "Goyal", "YTCPAY": "YTC", "JRI": "JRI",
+    "BROTHER": "Brothers", "GOYALPAY": "Goyal", "YTCPAY": "YTC", "JRI": "JRI", "PRORECHARGE": "ProRecharge",
 }
-# IDs added from Settings are rows 35-99. Each one is kept in .env as
+# IDs added from Settings are rows 36-99. Each one is kept in .env as
 #   APIS_<row>_SLOT="ALLBILLS_05"   (the API and its next ID number)
 #   APIS_<row>_NAME="Roam All Allbill New"
 # plus the usual ALLBILLS_05_USERNAME / ALLBILLS_05_PASSWORD.
-FIRST_ADDED_API_ROW = 35
+FIRST_ADDED_API_ROW = 36
 _ADDED_SLOT_PATTERN = re.compile(r"^([A-Z0-9]+)_(\d{2})$")
 _credentials_lock = threading.RLock()
 

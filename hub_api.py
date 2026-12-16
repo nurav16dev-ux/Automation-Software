@@ -245,6 +245,12 @@ PROVIDER_TRANSACTION_JOBS = {
         "folder": REPORTS_ROOT / "MRecharge_Reports",
         "prefix": "MRecharge_Recharge_Report_",
     },
+    "prorecharge": {
+        "label": "ProRecharge",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_ProRecharge_Transactions.py",
+        "folder": REPORTS_ROOT / "ProRecharge_Reports",
+        "prefix": "ProRecharge_Recharge_Report_",
+    },
     "o2pay": {
         "label": "O2Pay",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_O2Pay_Transactions.py",

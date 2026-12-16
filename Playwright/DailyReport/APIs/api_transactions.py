@@ -230,6 +230,18 @@ PORTALS = {
         "max_slots": 1,
         "shared_session": True,
     },
+    "prorecharge": {
+        # Same portal software as rrrecharge.org / Marvalpay / MRecharge (ApplicationUser
+        # login, User Report > Recharge Report; Balance from User Report > User Ledger).
+        "label": "ProRecharge",
+        "base_url": "https://www.prorecharge.in",
+        "env_prefix": "PRORECHARGE",
+        "folder": "ProRecharge_Reports",
+        "output_prefix": "ProRecharge_Recharge_Report_",
+        "kind": "rr_report",
+        "max_slots": 1,
+        "shared_session": True,
+    },
     "ambika": {
         # Same portal software as rrrecharge.org / Marvalpay; advert pop-up on the
         # login page and Security warning after login are closed with X only.
