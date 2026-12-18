@@ -32,6 +32,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
 from retry_failed import retry_failed_once  # failed IDs run once more after the loop
+import retry_failed  # retry_failed.IN_RETRY: no accept / OK clicks while retrying
 from report_paths import REPORTS_ROOT, centralized_name  # dynamic save folder (this PC's Desktop)
 try:
     from chrome_window import minimize_window, show_window
@@ -72,6 +73,8 @@ CONSOLIDATED_FILE = (
 SUMMARY_FILE = BASE_FOLDER / "MROBO_Purchase_Update_Summary.csv"
 
 PURCHASE_OPERATORS = ("Airtel", "Vodafone")
+# Operators already clicked per ID in this run: a retry never clicks them again.
+CLICKED_THIS_RUN = {}
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -560,17 +563,24 @@ def update_purchase_operator(page, account_name, operator):
     print(f"Update Purchase menu opened. Clicking {operator}...")
 
     dialog_seen = {"value": False}
+    retrying = retry_failed.IN_RETRY
     def accept_portal_dialog(dialog):
         dialog_seen["value"] = True
         print(f"Portal dialog ({dialog.type}): {dialog.message}")
-        dialog.accept()
+        if retrying:  # retry pass: never accept a portal prompt
+            print("Retry: the portal prompt is closed without accepting it.")
+            dialog.dismiss()
+        else:
+            dialog.accept()
     page.once("dialog", accept_portal_dialog)
 
     option.click()
     print(f"Clicked {operator}.")
+    CLICKED_THIS_RUN.setdefault(account_name, set()).add(operator)
     # MROBO can show a blocking OK prompt. Acknowledge it briefly if present;
     # do not wait for any success/completion popup before the next operator.
-    if not dialog_seen["value"]:
+    # On the retry pass no OK / accept button is clicked.
+    if not dialog_seen["value"] and not retrying:
         _click_visible_ok(page, timeout_ms=500)
     print(f"Finished the {operator} click step; proceeding without waiting for final update confirmation.")
 
@@ -579,6 +589,10 @@ def run_purchase_updates(page, account_name):
     open_purchase_report(page, account_name)
     completed = []
     for operator in PURCHASE_OPERATORS:
+        if retry_failed.IN_RETRY and operator in CLICKED_THIS_RUN.get(account_name, set()):
+            print(f"Retry: {operator} was already clicked for {account_name}; not clicking it again.")
+            completed.append(operator)
+            continue
         update_purchase_operator(page, account_name, operator)
         completed.append(operator)
     return completed
@@ -1711,7 +1725,7 @@ def main():
             summary_path = save_summary(results)
         # Timeouts / Playwright glitches: run those IDs once more.
         retry_failed_once(accounts_to_process, results, lambda account: process_account(context, account),
-                          ["CLICKED"], lambda current: (save_provider_progress(current), save_summary(current)))
+                          ["CLICKED"], lambda current: (save_provider_progress(current), save_summary(current)), no_login_retry=True)
         if results:
             summary_path = save_summary(results)
         successful = sum(item["status"] == "CLICKED" for item in results)

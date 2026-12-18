@@ -18,6 +18,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
 from retry_failed import retry_failed_once  # failed IDs run once more after the loop
+import retry_failed  # retry_failed.IN_RETRY: never click an operator twice
 from report_paths import REPORTS_ROOT, centralized_name  # dynamic save folder (this PC's Desktop)
 try:
     from chrome_window import minimize_window, show_window
@@ -49,6 +50,8 @@ DEBUG_BASE_FOLDER = BASE_FOLDER
 
 SUMMARY_FILE = BASE_FOLDER / "RealRobo_Purchase_Update_Summary.csv"
 PURCHASE_OPERATORS = (("Airtel", "Airtel"), ("Vodafone Idea", "Vodafone"))
+# Operators already clicked per ID in this run: a retry never clicks them again.
+CLICKED_THIS_RUN = {}
 
 
 # =========================================================
@@ -879,6 +882,11 @@ def update_purchase_for_account(page, account_name, debug_folder):
     clicked_operators = []
     click_errors = []
     for menu_label, display_name in PURCHASE_OPERATORS:
+        if retry_failed.IN_RETRY and display_name in CLICKED_THIS_RUN.get(account_name, set()):
+            print(f"Retry: {display_name} was already clicked for this ID; not clicking it again.")
+            attempted.append(f"{display_name}: CLICKED")
+            clicked_operators.append(display_name)
+            continue
         try:
             status, message = click_purchase_operator(
                 page, debug_folder, menu_label, display_name
@@ -891,6 +899,7 @@ def update_purchase_for_account(page, account_name, debug_folder):
 
         attempted.append(f"{display_name}: CLICKED")
         clicked_operators.append(display_name)
+        CLICKED_THIS_RUN.setdefault(account_name, set()).add(display_name)
 
     if len(clicked_operators) == len(PURCHASE_OPERATORS):
         return "CLICKED", ", ".join(clicked_operators), attempted, "; ".join(click_errors)
@@ -1376,7 +1385,7 @@ def main():
 
         # Timeouts / Playwright glitches: run those IDs once more.
         retry_failed_once(ACCOUNTS, results, lambda account: process_account(browser, account),
-                          ["CLICKED"], lambda current: (save_provider_progress(current), save_summary(current)))
+                          ["CLICKED"], lambda current: (save_provider_progress(current), save_summary(current)), no_login_retry=True)
 
         succeeded=sum(item["status"] == "CLICKED" for item in results)
         print("\n" + "=" * 65)

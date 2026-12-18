@@ -55,3 +55,33 @@ class RetryOnceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoginRetriedOnlyOnceTests(unittest.TestCase):
+    def test_login_and_later_failures_get_exactly_one_retry(self):
+        errors = ["Website displayed a login error.", "Login page remained open.",
+                  "Timeout 30000ms exceeded waiting for Reports menu"]
+        accounts = [{"name": f"Account_{i}"} for i in range(len(errors))]
+        results = [{"status": "FAILED", "error": e} for e in errors]
+        ran = []
+        retry_failed_once(accounts, results,
+                          lambda a: ran.append(a["name"]) or {"status": "FAILED", "error": "Website displayed a login error."},
+                          ["SUCCESS"], lambda r: None, no_login_retry=True)
+        self.assertEqual(ran, ["Account_0", "Account_1", "Account_2"])  # one retry each, no second round
+
+    def test_wrong_password_is_still_not_retried(self):
+        self.assertFalse(should_retry({"status": "FAILED", "error": "Invalid user-name or password"}))
+
+
+class RetryPassFlagTests(unittest.TestCase):
+    def test_in_retry_is_true_only_during_the_retry_pass(self):
+        import retry_failed
+        seen = []
+        accounts = [{"name": "Account_01"}]
+        results = [{"status": "FAILED", "error": "Timeout waiting for Purchase Report"}]
+        retry_failed.retry_failed_once(accounts, results,
+                                       lambda a: seen.append(retry_failed.IN_RETRY) or {"status": "CLICKED"},
+                                       ["CLICKED"], lambda r: None, no_login_retry=True)
+        self.assertEqual(seen, [True])
+        self.assertFalse(retry_failed.IN_RETRY)
+        self.assertEqual(results[0]["status"], "CLICKED")

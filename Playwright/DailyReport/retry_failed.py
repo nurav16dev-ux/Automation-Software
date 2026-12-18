@@ -21,21 +21,38 @@ NO_RETRY = re.compile(
 )
 
 
+# MROBO / RealROBO: a failure while signing in is tried again only once (the one
+# retry pass below), never more, so an ID is signed in at most twice per run.
+LOGIN_FAILURE = re.compile(
+    r"log\s*-?\s*in|sign\s*-?\s*in|dashboard\s*not\s*reached|did\s*not\s*reach\s*the\s*dashboard"
+    r"|\bpin\b|\botp\b|captcha",
+    re.IGNORECASE,
+)
+
+
+# True while the retry pass runs. Update Purchase then never accepts a portal
+# confirm / OK prompt and never clicks an operator again that was already clicked.
+IN_RETRY = False
+
+
 # Only these first-pass results are tried again (not "CONFIG ERROR", "NO DATA", "EXCEL OPEN" ...).
 RETRY_STATUSES = {"FAILED", "PARTIAL", "ERROR", "TIMEOUT", "DOWNLOAD FAILED"}
 
 
-def should_retry(result, ok_statuses=()):
+def should_retry(result, ok_statuses=(), no_login_retry=False):
     if str(result.get("status", "")).strip().upper() not in RETRY_STATUSES:
         return False
-    error = " ".join(str(result.get(k) or "") for k in ("error", "details"))
-    return not NO_RETRY.search(error.replace("\u200b", ""))
+    error = " ".join(str(result.get(k) or "") for k in ("error", "details")).replace("\u200b", "")
+    return not NO_RETRY.search(error)
 
 
-def retry_failed_once(accounts, results, run_one, ok_statuses, save, label=lambda a: a["name"]):
+def retry_failed_once(accounts, results, run_one, ok_statuses, save, label=lambda a: a["name"],
+                      no_login_retry=False):
     """accounts[i] produced results[i]. Each retryable failure is run once more with
     run_one(account); its result replaces the first one. save(results) is called after
-    every change so the hub's live summary follows along."""
+    every change so the hub's live summary follows along.
+    no_login_retry=True (MROBO / RealROBO): the log says which retries are a login retry;
+    there is only this one pass, so a failed login is retried once and never more."""
     ok = {s.upper() for s in ok_statuses}
     todo = [i for i, result in enumerate(results) if i < len(accounts) and should_retry(result, ok)]
     if not todo:
@@ -44,10 +61,22 @@ def retry_failed_once(accounts, results, run_one, ok_statuses, save, label=lambd
     print("\n" + "=" * 65)
     print(f"RETRYING {len(todo)} FAILED ID(S) ONCE MORE")
     print("=" * 65)
+    global IN_RETRY
+    IN_RETRY = True
+    try:
+        _retry_each(todo, accounts, results, run_one, ok, save, label, no_login_retry)
+    finally:
+        IN_RETRY = False
+    return results
+
+
+def _retry_each(todo, accounts, results, run_one, ok, save, label, no_login_retry):
     for number, i in enumerate(todo, start=1):
         account = accounts[i]
         first = results[i]
-        print(f"\nRETRY {number}/{len(todo)}: {label(account)} (first error: {first.get('error') or first.get('status')})")
+        login = no_login_retry and LOGIN_FAILURE.search(str(first.get("error") or ""))
+        kind = "LOGIN RETRY (last login try for this ID)" if login else "RETRY"
+        print(f"\n{kind} {number}/{len(todo)}: {label(account)} (first error: {first.get('error') or first.get('status')})")
         results[i] = {**first, "status": "RETRYING", "error": ""}
         save(results)
         try:
@@ -60,4 +89,3 @@ def retry_failed_once(accounts, results, run_one, ok_statuses, save, label=lambd
             print(f"RETRY FAILED AGAIN: {label(account)} -> {result.get('error') or result.get('status')}")
         results[i] = result
         save(results)
-    return results

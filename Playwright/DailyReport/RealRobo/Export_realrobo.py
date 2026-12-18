@@ -840,7 +840,7 @@ def main():
 
         # Timeouts / Playwright glitches: run those IDs once more before combining.
         retry_failed_once(ACCOUNTS, results, lambda account: process_account(browser, account),
-                          ["SUCCESS"], lambda current: (save_summary(current), save_provider_progress(current)))
+                          ["SUCCESS"], lambda current: (save_summary(current), save_provider_progress(current)), no_login_retry=True)
 
         output = consolidate(results)
         output = single_id.finish(output, STANDARD_FILE, results)

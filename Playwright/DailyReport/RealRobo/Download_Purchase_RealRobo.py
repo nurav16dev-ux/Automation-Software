@@ -593,7 +593,7 @@ def main() -> None:
                 save_provider_progress(results)
             # Timeouts / Playwright glitches: run those IDs once more before combining.
             retry_failed_once(ACCOUNTS, results, lambda account: process_account(browser, account, temp_dir),
-                              ["SUCCESS"], save_provider_progress)
+                              ["SUCCESS"], save_provider_progress, no_login_retry=True)
             standard = provider_date_folder("realrobo", DATE_FROM) / centralized_name("RealROBO Purchase", DATE_FROM, DATE_TO)  # Centralized RealROBO Purchase 06-12-2026.xlsx
             output = consolidate(results, single_id.output_path(standard))
             output = single_id.finish(output, standard, results)
