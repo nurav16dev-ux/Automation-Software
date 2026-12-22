@@ -1923,24 +1923,14 @@ function saveApiLiveSummary(title, reportDate, apis) {
 // Collects the per-account rows a provider job reports while it runs. With
 // popupLabel set (MROBO / RealROBO), each account gets its own pop-up as it finishes.
 function watchJobAccounts(panel, popupLabel = "") {
-    const watch = { accounts: [], seen: new Map() };
+    const watch = { accounts: [], seen: new Map(), pending: new Map() };
     watch.update = accounts => {
         watch.accounts = accounts || [];
         if (!popupLabel) return;
-        watch.accounts.forEach(account => {
-            const key = String(account.account || "");
-            const status = String(account.status || "").trim().toUpperCase();
-            if (!key || !status) return;
-            // A failed ID runs once more after the loop: RETRYING, then its new result.
-            if (status === "RETRYING") { if (watch.seen.has(key)) watch.seen.set(key, "RETRYING"); return; }
-            const before = watch.seen.get(key);
-            const retried = before === "RETRYING"
-                || (/FAIL|ERROR|PARTIAL|TIMEOUT/.test(before || "") && before !== status);
-            if (before !== undefined && !retried) return;
-            watch.seen.set(key, status);
-            showIdPopup(popupLabel, account, retried);
-        });
+        watch.accounts.forEach(account => idPopupStep(watch, popupLabel, account));
     };
+    // Failures that were never retried (e.g. a wrong password): shown when the run ends.
+    watch.flush = () => { if (popupLabel) flushIdPopups(watch, popupLabel); };
     watch.onLive = event => watch.update(event.detail);
     panel.addEventListener("api-live", watch.onLive);
     watch.stop = () => panel.removeEventListener("api-live", watch.onLive);
@@ -1948,9 +1938,44 @@ function watchJobAccounts(panel, popupLabel = "") {
 }
 
 
+// One ID's result -> its pop-up. A first failure gets no pop-up yet: a failed ID
+// runs once more after the loop (RETRYING, then its new result), so its pop-up
+// comes after that retry ("Done on retry" / "Failed again"). A failure that is not
+// retried is shown by flushIdPopups() when the run ends.
+function idPopupStep(state, label, account) {
+    const key = String(account.account || "");
+    const status = String(account.status || "").trim().toUpperCase();
+    if (!key || !status) return;
+    if (status === "RETRYING") {
+        if (state.seen.has(key)) state.seen.set(key, "RETRYING");
+        state.pending.delete(key);
+        return;
+    }
+    const before = state.seen.get(key);
+    const retried = before === "RETRYING"
+        || (/FAIL|ERROR|PARTIAL|TIMEOUT/.test(before || "") && before !== status);
+    if (before !== undefined && !retried) return;
+    state.seen.set(key, status);
+    const ok = ID_OK_STATUSES.includes(status) && !account.error;
+    if (!ok && !retried) { state.pending.set(key, account); return; }
+    state.pending.delete(key);
+    showIdPopup(label, account, retried);
+}
+
+
+function flushIdPopups(state, label) {
+    state.pending.forEach(account => showIdPopup(label, account, false));
+    state.pending.clear();
+}
+
+
+// Every status a script reports for an ID that worked (MROBO Purchase says DOWNLOADED).
+const ID_OK_STATUSES = ["SUCCESS", "CLICKED", "SAVED", "COMPLETED", "DONE", "UPDATED", "DOWNLOADED"];
+
+
 function showIdPopup(label, account, retried = false) {
     const status = String(account.status || "").toUpperCase();
-    const ok = ["SUCCESS", "CLICKED", "SAVED", "COMPLETED"].includes(status) && !account.error;
+    const ok = ID_OK_STATUSES.includes(status) && !account.error;
     const rows = Number(account.rows) || 0;
     // The ID name is the heading; the report and result go underneath.
     showPopupCard(
@@ -1966,7 +1991,7 @@ function showIdPopup(label, account, retried = false) {
 // Last pop-up of a MROBO / RealROBO run: every ID done and the centralized file made.
 function showCentralizedPopup(label, accounts, fileName = "") {
     const total = accounts.length;
-    const good = accounts.filter(a => ["SUCCESS", "CLICKED", "SAVED", "COMPLETED"]
+    const good = accounts.filter(a => ID_OK_STATUSES
         .includes(String(a.status || "").toUpperCase()) && !a.error).length;
     showPopupCard(
         `${label} · Completed`,
@@ -2526,11 +2551,13 @@ async function downloadPurchaseReport(button, mode, status) {
         downloadReport({ name: file.name, blob: file });
         status.textContent = "";  // no success line: the results table shows each account
         addAudit("Purchase Report Download", label + " · " + formatIsoDateForDisplay(fromDate));
+        watch.flush();
         showCentralizedPopup(label + " Purchase Report", watch.accounts, file.name);
     } catch (error) {
         status.textContent = error.message;
     } finally {
         watch.stop();
+        watch.flush();  // run ended early: still show its failed IDs
         buttons.forEach(item => item.disabled = false);
     }
 }
@@ -2600,6 +2627,7 @@ async function runProviderPurchaseUpdate(button, panel, status) {
             if (job.status === "completed") {
                 status.textContent = "";
                 addAudit("Provider Purchase Update", label + " · finished");
+                watch.flush();
                 showCentralizedPopup(label + " Purchase Update", Array.isArray(job.accounts) ? job.accounts : []);
                 break;
             }
@@ -2608,6 +2636,7 @@ async function runProviderPurchaseUpdate(button, panel, status) {
     } catch (error) {
         status.textContent = error.message;
     } finally {
+        watch.flush();
         actionButtons.forEach(item => item.disabled = false);
     }
 }
@@ -2682,6 +2711,7 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
 
             downloadReport({ name: file.name, blob: file });
             addAudit(isDataExport ? "Provider export fetched" : "Provider Statistics fetched", label + " · " + file.name);
+            watch.flush();
             showCentralizedPopup(`${label} ${isDataExport ? "Export" : "Statistics"} ${formatIsoDateForDisplay(currentDate)}`,
                 watch.accounts, file.name);
             watch.seen.clear();  // the next date's accounts pop up again
@@ -2699,6 +2729,7 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
             : error.message;
     } finally {
         watch.stop();
+        watch.flush();  // run ended early: still show its failed IDs
         statButtons.forEach(item => item.disabled = false);
     }
 }
@@ -4509,12 +4540,14 @@ async function runSingleIdDownload(panel) {
         status.textContent = "";
         addAudit(`Single ID ${reportName}`, `${label} · ${idName} · ${formatIsoDateForDisplay(day)} · `
             + (mode === "merge" ? "added to centralized" : "separate"));
+        watch.flush();
         showCentralizedPopup(`${label} ${reportName} · ${idName}`
             + (mode === "merge" ? " · added to centralized" : " · separate sheet"), watch.accounts, file.name);
     } catch (error) {
         status.textContent = error.message;
     } finally {
         watch.stop();
+        watch.flush();  // run ended early: still show its failed IDs
         button.disabled = false;
     }
 }
@@ -5194,17 +5227,8 @@ function timerJobUrl(kind, jobId) {
 }
 
 function timerPopupAccounts(entry, accounts) {
-    (accounts || []).forEach(account => {
-        const key = String(account.account || "");
-        const status = String(account.status || "").trim().toUpperCase();
-        if (!key || !status) return;
-        if (status === "RETRYING") { if (entry.seen.has(key)) entry.seen.set(key, "RETRYING"); return; }
-        const before = entry.seen.get(key);
-        const retried = before === "RETRYING" || (/FAIL|ERROR|PARTIAL|TIMEOUT/.test(before || "") && before !== status);
-        if (before !== undefined && !retried) return;
-        entry.seen.set(key, status);
-        showIdPopup(entry.label, account, retried);
-    });
+    if (!entry.pending) entry.pending = new Map();
+    (accounts || []).forEach(account => idPopupStep(entry, entry.label, account));
 }
 
 async function timerRunPopups(current) {
@@ -5220,6 +5244,7 @@ async function timerRunPopups(current) {
             if (response.ok) {
                 const accounts = Array.isArray(job.accounts) ? job.accounts : [];
                 timerPopupAccounts(entry, accounts);
+                flushIdPopups(entry, entry.label);
                 if (job.status === "completed" || job.status === "done" || job.status === "success") {
                     showCentralizedPopup(entry.label + (entry.kind === "update" ? "" : " (timer)"), accounts);
                 } else {
