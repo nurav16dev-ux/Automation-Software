@@ -298,7 +298,7 @@ PROVIDER_TRANSACTION_JOBS = {
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_FriendsRecharge_Transactions.py",
         "folder": REPORTS_ROOT / "FriendsRecharge_Reports",
         "prefix": "FriendsRecharge_Transaction_History_",
-        "timeout_minutes": 25,  # slow Search and Export (up to 5 minutes each)
+        "timeout_minutes": 50,  # very slow Search and Export (up to 10 minutes each, plus one retry)
     },
     "brother": {
         "label": "Brother Group",

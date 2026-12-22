@@ -57,6 +57,7 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 from retry_failed import retry_failed_once  # noqa: E402  failed IDs run once more after the loop
+import retry_failed  # noqa: E402  retry_failed.IN_RETRY: alert only when no retry follows
 try:
     from provider_progress import save_provider_progress
 except ImportError:  # pragma: no cover - allows importing from tests
@@ -99,9 +100,9 @@ PORTALS = {
         "env_prefix": "FRIENDS",
         "folder": "FriendsRecharge_Reports",
         "output_prefix": "FriendsRecharge_Transaction_History_",
-        # Its Search and Export are slow: wait up to 5 minutes for each, not 1-2.
-        "search_wait_seconds": 5 * 60,
-        "export_wait_seconds": 5 * 60,
+        # Its Search and Export are very slow: wait up to 10 minutes for each, not 1-2.
+        "search_wait_seconds": 10 * 60,
+        "export_wait_seconds": 10 * 60,
     },
     "ytcpay": {
         # ytcpay.co.in: same portal software as Kohinoor (Mobile Number + Password,
@@ -253,6 +254,9 @@ PORTALS = {
         "kind": "rr_report",
         "max_slots": 1,
         "shared_session": True,
+        # Login asks for an emailed OTP (same box as Recharge Exchange): read from Gmail.
+        # AMBIKA_OTP_SEARCH in .env can change the Gmail search words.
+        "otp_gmail_search": "ambika",
     },
     "brother": {
         # brothersgroup.live: same portal software as rrrecharge.org / Marvalpay
@@ -438,7 +442,7 @@ AMOUNT_COLUMNS = re.compile(
     r"total\s*txn\s*amount|total\s*txn\s*cost|txn\s*cost)$",
     re.I,
 )
-TIMESTAMP_COLUMNS = re.compile(r"^(timestamp|date|date\s*/?\s*time|date\s*&\s*time|datetime|txn\s*date|request\s*date|update\s*on|rec\s*date|request\s*on|time)$", re.I)
+TIMESTAMP_COLUMNS = re.compile(r"^(timestamp|date|date\s*/?\s*time|date\s*&\s*time|datetime|txn\s*date|request\s*date|update\s*on|rec\s*date|request\s*on|time)(\s*\(ist\))?$", re.I)  # Nexora: "Date (IST)" / "Time (IST)"
 TIMESTAMP_FORMATS = (
     "%d-%m-%Y %H:%M:%S",
     "%d-%m-%Y %H:%M",
@@ -1553,13 +1557,13 @@ def login_rr(page, account):
         login_type.select_option(label="ApplicationUser")
     page.locator("#txtUser").fill(account["username"])
     page.locator("#txtPassword").fill(account["password"])
-    page.locator("#btnLogin").click()
+    watcher = _start_otp_watcher(page, account)  # before Login: only a NEW OTP email is used
     try:
-        page.wait_for_url(lambda url: "/login" not in url.lower(), timeout=45000)
-    except Exception:
-        text = re.sub(r"\s+", " ", body_text(page))
-        save_debug(page, account["name"], "login_failed")
-        raise RuntimeError(f"{LABEL} login did not complete. Page says: " + text[:200])
+        page.locator("#btnLogin").click()
+        _rr_wait_for_sign_in(page, account, watcher)
+    finally:
+        if watcher is not None:
+            watcher.close()
     page.wait_for_load_state("domcontentloaded")
     if page.locator("input[type=password]:visible, input[placeholder*='OTP' i]:visible").count():
         save_debug(page, account["name"], "extra_login_step")
@@ -1567,6 +1571,138 @@ def login_rr(page, account):
     print(f"Signed in to {LABEL}:", page.url)
     page.wait_for_timeout(1500)
     dismiss_popups(page)
+
+
+class OtpLoginError(RuntimeError):
+    """The portal asked for a login OTP and Gmail did not give a working code."""
+
+
+# Any box a portal shows for a login OTP.
+OTP_BOX = ("#txtOTP, input.otpField, .otpField input, input[autocomplete='one-time-code'], "
+           "input[name*='otp' i], input[id*='otp' i], input[placeholder*='OTP' i]")
+
+
+def _otp_box(page):
+    try:
+        return _first_visible(page.locator(OTP_BOX))
+    except Exception:
+        return None
+
+
+def _otp_search_words():
+    """Gmail search words for this portal's OTP email: <PREFIX>_OTP_SEARCH in .env,
+    else the portal's setting, else its web address name (e.g. "rechargepee").
+    None for Recharge Exchange, which searches by its sender."""
+    words = (os.getenv(f"{ENV_PREFIX}_OTP_SEARCH") or PORTALS[PORTAL_KEY].get("otp_gmail_search") or "").strip()
+    if words or KIND == "rex":
+        return words or None
+    host = (urlparse(BASE_URL).hostname or "").lower()
+    host = host[4:] if host.startswith("www.") else host
+    return host.split(".")[0] or None
+
+
+def _open_gmail_watcher(page, account, query, recent_minutes=None):
+    """Open Gmail in the bot Chrome's own profile (where you signed in to Google).
+    Returns (watcher, problem): watcher is None if Gmail could not be read."""
+    if not gmail_otp.enabled():
+        return None, "reading the OTP from Gmail is switched off (REX_OTP_FROM_GMAIL)"
+    browser = page.context.browser
+    gmail_context = browser.contexts[0] if browser is not None and browser.contexts else page.context
+    watcher = gmail_otp.GmailOtpWatcher(gmail_context, query=query)
+    if watcher.start(opener_page=page, recent_minutes=recent_minutes):
+        return watcher, ""
+    return None, watcher.problem or "Gmail could not be opened"
+
+
+def _start_otp_watcher(page, account):
+    """Portals whose login always emails an OTP (Ambika): open Gmail BEFORE Login and
+    note the emails already there. None when this portal has no emailed OTP."""
+    search = (os.getenv(f"{ENV_PREFIX}_OTP_SEARCH") or PORTALS[PORTAL_KEY].get("otp_gmail_search") or "").strip()
+    if not search or not gmail_otp.enabled():
+        return None
+    watcher, problem = _open_gmail_watcher(page, account, search)
+    if watcher is None:
+        print(f"Could not open Gmail before the {LABEL} login ({problem}); it is tried again if the OTP is asked.")
+    return watcher
+
+
+def _otp_fail(page, account, reason):
+    """Stop this ID with the hub alert "Login error due to OTP" (it is not retried)."""
+    name = account.get("api_name") or account["name"]
+    save_debug(page, account["name"], "login_error_otp")
+    print(f"Login error due to OTP for {account['name']}: {reason}")
+    report_alert(f"{name} · Login error due to OTP", reason, "error")
+    raise OtpLoginError(f"Login error due to OTP: {reason}")
+
+
+def _enter_otp(page, code):
+    """Type the code into the OTP box and press the button next to it (Verify,
+    Submit, Login...), or Enter if there is none."""
+    box = _otp_box(page)
+    if box is None:
+        raise RuntimeError("the OTP box closed before the code could be typed")
+    box.click()
+    box.fill("")
+    page.keyboard.type(code, delay=60)  # also fills split one-digit-per-box OTP fields
+    form = box.locator("xpath=ancestor::form[1]")
+    scope = form if form.count() else page
+    button = _first_visible(scope.locator("button, input[type=submit], input[type=button], a.btn").filter(
+        has_text=re.compile(r"verify|submit|log\s*-?\s*in|sign\s*-?\s*in|continue|confirm|proceed", re.I)))
+    if button is None and form.count():
+        button = _first_visible(form.locator("input[type=submit], button[type=submit]"))
+    if button is not None:
+        button.click()
+    else:
+        page.keyboard.press("Enter")
+
+
+def _otp_via_gmail_once(page, account, watcher=None, signed_in=None, enter=None):
+    """The portal asks for a login OTP: read it from Gmail ONCE and submit it.
+    Returns when signed in; otherwise stops with "Login error due to OTP".
+    A code is never guessed and never typed by hand here."""
+    signed_in = signed_in or (lambda: _otp_box(page) is None)
+    enter = enter or (lambda code: _enter_otp(page, code))
+    opened_here = False
+    if watcher is None:  # Gmail was not opened before Login: accept an email from the last 10 minutes
+        watcher, problem = _open_gmail_watcher(page, account, _otp_search_words(), recent_minutes=10)
+        if watcher is None:
+            _otp_fail(page, account, f"{LABEL} asked for a login OTP and Gmail could not be read ({problem}).")
+        opened_here = True
+    try:
+        print(f"{LABEL} asked for a login OTP for {account['name']}; reading it from Gmail once (up to 90 seconds)…")
+        code = watcher.wait_for_code(90)
+        if not code:
+            _otp_fail(page, account, f"{LABEL} asked for a login OTP and no OTP email was found in Gmail "
+                                     f"({watcher.problem or 'no code in the email'}).")
+        enter(code)
+        for _ in range(25):  # up to 25 s for the portal to accept it
+            page.wait_for_timeout(1000)
+            if signed_in():
+                print(f"OTP from Gmail accepted for {account['name']}.")
+                return
+        _otp_fail(page, account, f"{LABEL} did not accept the OTP read from Gmail.")
+    finally:
+        if opened_here:
+            watcher.close()
+
+
+def _rr_wait_for_sign_in(page, account, watcher):
+    """Wait until the login page is left. If the portal asks for an emailed OTP
+    (#txtOTP), read it from Gmail once and press Login again; if Gmail has no
+    working code, stop with "Login error due to OTP"."""
+    deadline = time.time() + 45
+    while "/login" in page.url.lower():
+        if page.locator("#txtOTP:visible").count():
+            def enter(code):
+                page.locator("#txtOTP").fill(code)
+                page.locator("#btnLogin").click()
+            _otp_via_gmail_once(page, account, watcher, signed_in=lambda: "/login" not in page.url.lower(), enter=enter)
+            break
+        if time.time() > deadline:
+            save_debug(page, account["name"], "login_failed")
+            text = re.sub(r"\s+", " ", body_text(page))
+            raise RuntimeError(f"{LABEL} login did not complete. Page says: " + text[:200])
+        page.wait_for_timeout(1000)
 
 
 def login_nexora(page, account):
@@ -1754,9 +1890,6 @@ def login_rdp(page, account):
     dismiss_popups(page)
 
 
-REX_OTP_WAIT_SECONDS = 300
-
-
 def _clear_site_cookies(page):
     """Delete only this portal's cookies (works on every Playwright version)."""
     host = urlparse(BASE_URL).hostname.replace("www.", "")
@@ -1831,14 +1964,9 @@ def login_rex(page, account):
     elif gmail_otp.enabled():
         # Gmail opens in the bot Chrome's own profile (where you signed in to Google),
         # not in this portal's private login window, which has no Google sign-in.
-        browser = page.context.browser
-        gmail_context = browser.contexts[0] if browser is not None and browser.contexts else page.context
-        watcher = gmail_otp.GmailOtpWatcher(gmail_context)
-        if not watcher.start(opener_page=page):
-            print(f"Could not read Gmail for the {LABEL} OTP ({watcher.problem}); you can type it by hand.")
-            report_alert(f"{account.get('api_name') or account['name']} · Gmail",
-                         f"Could not read the OTP from Gmail ({watcher.problem}). Type the OTP in the Chrome window.", "warning")
-            watcher = None
+        watcher, problem = _open_gmail_watcher(page, account, None)
+        if watcher is None:
+            print(f"Could not open Gmail before the {LABEL} login ({problem}); it is tried again if the OTP is asked.")
     try:
         page.locator("#btnLogin").click()
         _rex_wait_for_sign_in(page, account, watcher)
@@ -1989,45 +2117,18 @@ def _rex_enter_otp(page, code):
 
 def _rex_wait_for_sign_in(page, account, watcher):
     deadline = time.time() + 45
-    told = False
-    tried_gmail = False
     while True:
         if "/user/" in page.url.lower():
             break
         if page.locator("#txtOTP:visible").count():
-            if watcher is not None and not tried_gmail:
-                tried_gmail = True
-                print(f"{LABEL} sent a login OTP for {account['name']}; reading it from Gmail (up to 90 seconds)…")
-                code = watcher.wait_for_code(90)
-                if code:
-                    _rex_enter_otp(page, code)
-                    for _ in range(25):  # up to 25 s for the portal to accept it
-                        page.wait_for_timeout(1000)
-                        if "/user/" in page.url.lower():
-                            break
-                    if "/user/" in page.url.lower():
-                        print(f"OTP from Gmail accepted for {account['name']}.")
-                        break
-                    print(f"The OTP from Gmail was not accepted for {account['name']}; type it by hand.")
-                    report_alert(f"{account.get('api_name') or account['name']} · OTP",
-                                 "The OTP from Gmail was not accepted. Type it in the Chrome window.", "warning")
-                else:
-                    print(f"No OTP found in Gmail for {account['name']} ({watcher.problem}); type it by hand.")
-                    report_alert(f"{account.get('api_name') or account['name']} · OTP",
-                                 f"No OTP found in Gmail ({watcher.problem}). Type it in the Chrome window.", "warning")
-            if not told:
-                show_window(page)  # the OTP must be typed by you, so bring Chrome up
-                print(f"{LABEL} sent a login OTP for {account['name']} to that ID's email. Type it in the Chrome window and "
-                      f"click Verify; the bot waits up to {REX_OTP_WAIT_SECONDS // 60} minutes.")
-                told = True
-                deadline = time.time() + REX_OTP_WAIT_SECONDS
+            _otp_via_gmail_once(page, account, watcher, signed_in=lambda: "/user/" in page.url.lower(),
+                                enter=lambda code: _rex_enter_otp(page, code))
+            break
         if time.time() > deadline:
             save_debug(page, account["name"], "login_failed")
-            if told:
-                raise RuntimeError(f"The {LABEL} OTP was not entered within {REX_OTP_WAIT_SECONDS // 60} minutes.")
             text = re.sub(r"\s+", " ", body_text(page))
             raise RuntimeError(f"{LABEL} login did not complete. Page says: " + text[:200])
-        if not told and re.search(r"invalid ip|invalid location", body_text(page), re.I):
+        if re.search(r"invalid ip|invalid location", body_text(page), re.I):
             save_debug(page, account["name"], "invalid_ip_location")
             raise RuntimeError(f"{LABEL} says 'invalid ip and location'. This portal also shows this when "
                                "the saved password is wrong: check this ID's password in the hub's credentials.")
@@ -2150,6 +2251,22 @@ def login_jri(page, account):
 
 
 def login(page, account):
+    """Sign in. If the portal stops at a login OTP (any API), the code is read from
+    Gmail once; with no working code there the ID stops with "Login error due to OTP"."""
+    try:
+        return _login_portal(page, account)
+    except OtpLoginError:
+        raise
+    except Exception:
+        if _otp_box(page) is None:
+            raise
+    _otp_via_gmail_once(page, account)
+    print(f"Signed in to {LABEL}:", page.url)
+    page.wait_for_timeout(1500)
+    dismiss_popups(page)
+
+
+def _login_portal(page, account):
     if KIND == "jri":
         return login_jri(page, account)
     if KIND == "rpay":
@@ -4141,7 +4258,10 @@ def export_report(page, account_name):
     if EXPORT_WAIT_SECONDS > 120:
         print(f"Clicking Export; waiting up to {EXPORT_WAIT_SECONDS // 60} minutes for {LABEL} to send the file.")
     with page.expect_download(timeout=EXPORT_WAIT_SECONDS * 1000) as info:
-        trigger.click()
+        # Slow portals keep Export greyed out while the results load, and the click
+        # then waits for the page to post back: allow the full export time for both
+        # (the default 30 seconds was not enough for Friends Recharge).
+        trigger.click(timeout=EXPORT_WAIT_SECONDS * 1000)
     return save_download(info.value, folder)
 
 
@@ -4396,7 +4516,13 @@ def process_account(browser, account, date_from, date_to):
                 "file_path": str(raw_file), "id_name": account["username"], "api_name": account.get("api_name", ""), "error": "", "details": "",
                 "extra_file": extra_file}
     except Exception as error:
-        report_alert(f"{account.get('api_name') or name} · not downloaded", short_reason(error))
+        failed = {"status": "FAILED", "error": str(error)}
+        # A failure the retry pass will try again gets no hub alert yet: if the retry
+        # succeeds there is nothing to report. The retry alerts if it fails again.
+        if retry_failed.IN_RETRY or not retry_failed.should_retry(failed):
+            report_alert(f"{account.get('api_name') or name} · not downloaded", short_reason(error))
+        else:
+            print(f"{name}: no alert yet; this ID is tried once more after the others.")
         print(f"\nFAILED: {name}\nReason: {error}")
         if network_problems:
             print("Site requests that failed:", "; ".join(network_problems[-5:]))

@@ -32,5 +32,19 @@ class GmailOtpTests(unittest.TestCase):
         self.assertFalse(gmail_otp.enabled({"REX_OTP_FROM_GMAIL": "0"}))
 
 
+    def test_search_link_for_other_portal(self):
+        url = gmail_otp.search_url({}, query="ambika")
+        self.assertIn("ambika%20newer_than%3A1d", url)
+        self.assertNotIn("rechargeexchange", url)
+        self.assertIn("rechargeexchange", gmail_otp.search_url({}))
+
+    def test_recent_email_kept_when_gmail_opened_after_the_otp_prompt(self):
+        from datetime import datetime
+        now = datetime(2026, 12, 21, 18, 10)
+        self.assertTrue(gmail_otp.is_recent("Ambika Your OTP is 123456 6:07 PM", 10, now))
+        self.assertFalse(gmail_otp.is_recent("Ambika Your OTP is 123456 5:40 PM", 10, now))
+        self.assertFalse(gmail_otp.is_recent("Ambika Your OTP is 123456 Dec 20", 10, now))
+
+
 if __name__ == "__main__":
     unittest.main()
