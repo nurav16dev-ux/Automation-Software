@@ -69,6 +69,7 @@ def load_accounts() -> list[dict[str, str]]:
     skipped = []
     shared_pin = env_value("MROBOTICS_PASSKEY")
     separate_pin = env_value("ACCOUNT_15_PASSKEY")
+    separate_pin = separate_pin or shared_pin  # Account 15 uses the shared PIN unless ACCOUNT_15_PASSKEY is set
     for number in range(1, MAX_ACCOUNT_SLOTS + 1):
         suffix = f"{number:02d}"
         username = env_value(f"ACCOUNT_{suffix}_USERNAME")
@@ -81,7 +82,7 @@ def load_accounts() -> list[dict[str, str]]:
                              "password": password, "passkey": "", "config_error": "Username or password missing in .env."})
             continue
         pin = separate_pin if number == 15 else shared_pin
-        pin_name = "ACCOUNT_15_PASSKEY" if number == 15 else "MROBOTICS_PASSKEY"
+        pin_name = "ACCOUNT_15_PASSKEY" if number == 15 and os.getenv("ACCOUNT_15_PASSKEY") else "MROBOTICS_PASSKEY"
         if not pin:
             accounts.append({"name": f"Account_{suffix}", "username": username,
                              "password": password, "passkey": "", "config_error": f"Missing {pin_name} in .env."})
@@ -596,6 +597,7 @@ def main() -> None:
                               ["SUCCESS"], save_provider_progress, no_login_retry=True)
             standard = provider_date_folder("realrobo", DATE_FROM) / centralized_name("RealROBO Purchase", DATE_FROM, DATE_TO)  # Centralized RealROBO Purchase 06-12-2026.xlsx
             output = consolidate(results, single_id.output_path(standard))
+            save_provider_progress(results)  # the hub shows each ID's row count, not 0
             output = single_id.finish(output, standard, results)
     successful = sum(item["status"] == "SUCCESS" for item in results)
     print(f"Centralized workbook: {output}")

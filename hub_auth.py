@@ -32,7 +32,8 @@ ISSUER = "RupeeBiz Hub"
 MAIL_NAME = "RupeeBiz Automation"  # sender name and subject of the sign-in code emails
 ROLES = ("employee", "admin")
 PASSWORD_STAGE_MINUTES = 10      # time allowed between password and 2-step code
-SESSION_HOURS = 12               # a signed-in browser stays signed in this long
+SESSION_HOURS = 12               # signed out after this long WITHOUT using the hub (renewed while you use it)
+SESSION_COOKIE_DAYS = 30         # the browser keeps the cookie; the hub decides when the sign-in ends
 MAX_FAILED = 5                   # wrong passwords / codes before the account is locked
 LOCK_MINUTES = 15
 MIN_PASSWORD_LENGTH = 10
@@ -571,12 +572,45 @@ def get_session(token: str | None):
         return None
     try:  # last time this browser did something (at most once a minute)
         with connect_db() as conn:
-            conn.execute("UPDATE app.hub_sessions SET last_seen_at = now() WHERE token_hash = %s "
+            # A browser in use stays signed in: each use moves the end 12 hours on,
+            # so a long bulk download never signs you out half-way.
+            conn.execute("UPDATE app.hub_sessions SET last_seen_at = now(), expires_at = CASE WHEN stage = 'full' "
+                         "THEN GREATEST(expires_at, now() + make_interval(hours => %s)) ELSE expires_at END "
+                         "WHERE token_hash = %s "
                          "AND (last_seen_at IS NULL OR last_seen_at < now() - interval '1 minute')",
-                         (_token_hash(token),))
+                         (SESSION_HOURS, _token_hash(token)))
     except Exception:
         pass
     return dict(zip(("stage", "user_id", "username", "role", "display_name", "totp_enabled"), row))
+
+
+def session_problem(token: str | None) -> str:
+    """Why this browser's sign-in is not (or no longer) valid, in plain words, for the sign-in screen and the log."""
+    if not token:
+        return ("This browser sent no sign-in cookie. It may have been cleared, or the hub was opened at a "
+                "different address (for example localhost instead of 127.0.0.1).")
+    try:
+        with connect_db() as conn:
+            row = conn.execute(
+                "SELECT s.stage, s.revoked_at, s.ended_reason, s.expires_at <= now(), "
+                "to_char(COALESCE(s.last_seen_at, s.created_at), 'DD-MM-YYYY HH24:MI'), u.is_active "
+                "FROM app.hub_sessions s JOIN app.hub_users u ON u.id = s.user_id WHERE s.token_hash = %s",
+                (_token_hash(token),)).fetchone()
+    except Exception:
+        return "The hub could not check the sign-in."
+    if not row:
+        return "The hub database does not know this sign-in (the database may have been reset or changed)."
+    stage, revoked_at, reason, expired, last_used, active = row
+    if revoked_at is not None:
+        return "Ended: " + (reason or "password changed or user switched off by an admin") + "."
+    if not active:
+        return "This user has been switched off."
+    if expired:
+        return f"Not used for {SESSION_HOURS} hours (last used {last_used})."
+    if stage != "full":
+        return ("A new sign-in was started in this browser (password entered, 2-step code not finished), "
+                "which replaced this one.")
+    return ""
 
 
 def revoke_session(token: str | None, reason: str | None = None):
@@ -675,7 +709,7 @@ def my_audit_history(user_id, limit: int = 200, username: str | None = None):
 
 
 # ---------------------------------------------------------------- ASGI middleware
-SESSION_COOKIE = "rb_session"
+SESSION_COOKIE = "rb_hub_session"  # its own name: ReeBootz and the Reports Dashboard on 127.0.0.1 use "rb_session"
 # ---------------------------------------------------------------- sign-in switch
 # False = normal sign-in (keep it False on main and Varun).
 # True  = sign-in paused (only for the MyNewBranch branch): nobody has to sign in, every
@@ -773,9 +807,14 @@ class HubSecurityMiddleware:
                 return await _json(send, 503, {"detail": "The hub database (PostgreSQL) is not reachable, so nobody can sign in. Start PostgreSQL and try again."})
             scope.setdefault("state", {})["hub_session"] = session
             if path not in _OPEN_PATHS and (not session or session["stage"] != "full"):
+                problem = ""
                 if token:  # an ended or half-finished sign-in (page loads before sign-in are not logged)
-                    await run_in_threadpool(log_activity, "Blocked: not signed in", session, None, method, path, 401, 0, ip, agent)
-                return await _json(send, 401, {"detail": "Please sign in.", "login": True})
+                    problem = await run_in_threadpool(session_problem, token)
+                    await run_in_threadpool(log_activity, "Blocked: not signed in", session, None, method, path, 401, 0,
+                                            ip, agent, {"reason": problem})
+                elif session is None:
+                    problem = session_problem(None)
+                return await _json(send, 401, {"detail": "Please sign in.", "login": True, "reason": problem})
         if not path.startswith("/api/") or path in _OPEN_PATHS or (method == "GET" and _QUIET.match(path)):
             return await self.app(scope, receive, send)
 

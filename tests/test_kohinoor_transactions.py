@@ -844,6 +844,37 @@ class KohinoorHubTests(unittest.TestCase):
         self.assertIs(hub_api._provider_download_config("kohinoor", "transactions"),
                       hub_api.PROVIDER_TRANSACTION_JOBS["kohinoor"])
 
+    def test_report_finder_accepts_a_changed_file_with_an_older_clock(self):
+        """Z: network drive whose clock is behind this PC: the file the run rewrote
+        looks older than the start, but it changed, so it still counts as saved."""
+        with tempfile.TemporaryDirectory() as folder:
+            job = dict(hub_api.PROVIDER_TRANSACTION_JOBS["kohinoor"], folder=Path(folder))
+            old_root = os.environ.get("RUPEEBIZ_Z_REPORTS_ROOT")
+            os.environ["RUPEEBIZ_Z_REPORTS_ROOT"] = folder
+            try:
+                api = Path(folder) / "2026" / "12.December" / "API"
+                api.mkdir(parents=True)
+                made = api / "API 23-12-2026.xlsx"
+                made.write_bytes(b"old")
+                past = time.time() - 3600
+                os.utime(made, (past, past))
+                day = date(2026, 12, 23)
+                before = hub_api._provider_report_snapshot(job, "transactions", date_from=day, date_to=day)
+                started = time.time_ns()
+                untouched = hub_api._find_provider_download_report(
+                    job, "transactions", started, date_from=day, date_to=day, before=before)
+                made.write_bytes(b"new sheet added")
+                os.utime(made, (past + 60, past + 60))  # written, but stamped by a slow clock
+                found = hub_api._find_provider_download_report(
+                    job, "transactions", started, date_from=day, date_to=day, before=before)
+            finally:
+                if old_root is None:
+                    os.environ.pop("RUPEEBIZ_Z_REPORTS_ROOT", None)
+                else:
+                    os.environ["RUPEEBIZ_Z_REPORTS_ROOT"] = old_root
+            self.assertIsNone(untouched)
+            self.assertEqual(found, made)
+
 
 if __name__ == "__main__":
     unittest.main()

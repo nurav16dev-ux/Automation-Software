@@ -55,5 +55,52 @@ class FirstPassAlertTests(unittest.TestCase):
         self.assertFalse(retry_failed.should_retry({"status": "FAILED", "error": "Login error due to OTP: x"}))
 
 
+class AdsBeforeOtpTests(unittest.TestCase):
+    def test_adverts_close_but_the_otp_popup_stays(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright is not installed")
+        if not Path("/usr/bin/google-chrome").exists():
+            self.skipTest("No Chrome for the browser test")
+        html = """<div class="modal show" id="ad" style="display:block">Big offer!
+                    <button class="close" onclick="document.getElementById('ad').remove()">x</button>
+                    <button onclick="window.accepted=1">Accept</button></div>
+                  <div class="modal show" id="otp" style="display:block"><input id="txtOTP">
+                    <button class="close" onclick="document.getElementById('otp').remove()">x</button></div>"""
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True)
+            page = browser.new_page()
+            page.set_content(html)
+            at._close_ads_keep_otp(page)
+            self.assertEqual(page.locator("#ad").count(), 0)      # advert closed
+            self.assertEqual(page.locator("#otp").count(), 1)     # OTP pop-up untouched
+            self.assertIsNone(page.evaluate("window.accepted"))   # Accept never clicked
+            browser.close()
+
+    def test_ok_is_pressed_only_on_the_enter_otp_notice(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright is not installed")
+        if not Path("/usr/bin/google-chrome").exists():
+            self.skipTest("No Chrome for the browser test")
+        notice = """<div class="swal2-popup" id="n"><h2>Info!!!</h2>
+                    <p>Please enter OTP sent on mobile/email/whatsapp.</p>
+                    <button onclick="document.getElementById('n').remove()">OK</button></div>"""
+        other = """<div class="swal2-popup" id="o"><p>Delete all data?</p>
+                   <button onclick="window.deleted=1">OK</button></div>"""
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path="/usr/bin/google-chrome", headless=True)
+            page = browser.new_page()
+            page.set_content(notice)
+            self.assertTrue(at._ack_otp_notice(page))
+            self.assertEqual(page.locator("#n").count(), 0)
+            page.set_content(other)
+            self.assertFalse(at._ack_otp_notice(page))
+            self.assertIsNone(page.evaluate("window.deleted"))
+            browser.close()
+
+
 if __name__ == "__main__":
     unittest.main()

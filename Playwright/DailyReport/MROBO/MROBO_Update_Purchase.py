@@ -494,7 +494,10 @@ def open_purchase_report(page, account_name):
         save_debug(page, account_name, "purchase_reports_menu_not_found")
         raise RuntimeError("Reports menu not found.")
     reports.first.click()
-    page.wait_for_timeout(700)
+    try:  # go on as soon as the menu item shows, not after a fixed wait
+        page.get_by_text("Purchase Report", exact=True).first.wait_for(state="visible", timeout=5000)
+    except PlaywrightTimeoutError:
+        pass
 
     candidates = [
         page.get_by_text("Purchase Report", exact=True),
@@ -504,7 +507,11 @@ def open_purchase_report(page, account_name):
         if is_visible(candidate):
             candidate.first.click()
             page.wait_for_load_state("domcontentloaded", timeout=30000)
-            page.wait_for_timeout(1200)
+            try:  # ready once the Update Purchase button shows
+                page.get_by_role("button", name=re.compile(r"update\s+purchase", re.I)).first.wait_for(
+                    state="visible", timeout=10000)
+            except PlaywrightTimeoutError:
+                page.wait_for_timeout(1200)
             print("Purchase Report opened:", page.url)
             return
 
@@ -533,7 +540,10 @@ def update_purchase_operator(page, account_name, operator):
         save_debug(page, account_name, "update_purchase_button_not_found")
         raise RuntimeError("Update Purchase button was not found.")
     button.first.click()
-    page.wait_for_timeout(500)
+    try:  # the operator menu is open as soon as one of its buttons shows
+        page.locator("button.update_purchase_btn").first.wait_for(state="visible", timeout=3000)
+    except PlaywrightTimeoutError:
+        page.wait_for_timeout(500)
 
     # The Purchase Report page renders each operator as a button with the
     # update_purchase_btn class. Search those actual menu buttons by exact text;

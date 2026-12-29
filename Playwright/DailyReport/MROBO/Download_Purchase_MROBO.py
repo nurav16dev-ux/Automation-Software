@@ -101,6 +101,35 @@ def as_number(value: Any) -> Any:
         return value
 
 
+# The portal's Export > All gives only the NEWEST 2,500 purchases of an ID. A busy ID
+# reaches back only about a week, so an older date can be cut off part-way.
+EXPORT_ROW_LIMIT = 2500
+
+
+def _dmy(day: date) -> str:
+    return day.strftime("%d-%m-%Y")
+
+
+def range_problem(seen_dates: list[date], included: int) -> str:
+    """Why this ID's rows for DATE_FROM..DATE_TO are missing or may be incomplete ("" when they are fine)."""
+    wanted = _dmy(DATE_FROM) if DATE_FROM == DATE_TO else f"{_dmy(DATE_FROM)} to {_dmy(DATE_TO)}"
+    if not seen_dates:
+        return f"No purchases on the portal for {wanted}: the export had no dated rows."
+    oldest, newest = min(seen_dates), max(seen_dates)
+    capped = len(seen_dates) >= EXPORT_ROW_LIMIT
+    if capped and DATE_FROM <= oldest:
+        reach = (f"The portal's export only gives the newest {EXPORT_ROW_LIMIT:,} purchases, which reach back "
+                 f"to {_dmy(oldest)}")
+        if DATE_TO < oldest:
+            return f"{reach}, so {wanted} is too old to download this way."
+        return f"{reach}, so {wanted} may be incomplete ({included} rows found)."
+    if not included:
+        if DATE_FROM > newest:
+            return f"No purchases for this ID on {wanted}. Its newest purchase on the portal is {_dmy(newest)}."
+        return f"No purchases for this ID on {wanted} (the export covers {_dmy(oldest)} to {_dmy(newest)})."
+    return ""
+
+
 def save_export(browser, account: dict[str, Any], temp_dir: Path) -> dict[str, Any]:
     result = {"account": account["name"], "username": account["username"], "status": "FAILED", "rows": 0, "file_path": "", "error": ""}
     context = None
@@ -172,9 +201,12 @@ def centralize(results: list[dict[str, Any]], output: Path) -> Path:
                 if heading and heading not in headers:
                     headers.append(heading)
             included_count = 0
+            seen_dates = []
             for row in data_rows:
                 values = list(row[:len(columns)]) + [""] * max(0, len(columns) - len(row))
                 transaction_date = parse_purchase_date(values[date_index])
+                if transaction_date is not None:
+                    seen_dates.append(transaction_date)
                 if transaction_date is None or not DATE_FROM <= transaction_date <= DATE_TO:
                     continue
                 record = {heading: as_number(value) for heading, value in zip(columns, values) if heading}
@@ -183,8 +215,15 @@ def centralize(results: list[dict[str, Any]], output: Path) -> Path:
                 included_count += 1
             result["rows"] = included_count
             result["status"] = "SUCCESS" if included_count else "NO ROWS IN RANGE"
-            if not included_count:
-                result["error"] = f"No records between {DATE_FROM} and {DATE_TO}."
+            span = (f"the export has {len(seen_dates)} dated rows from {min(seen_dates)} to {max(seen_dates)}"
+                    if seen_dates else "the export has no dated rows")
+            print(f"{result['account']} ({result['username']}): {included_count} rows in range; {span}.")
+            problem = range_problem(seen_dates, included_count)
+            if problem.startswith("No purchases for this ID"):
+                # Nothing was bought that day: a note, not an error.
+                result["status"], result["details"], result["error"] = "NO PURCHASES", problem, ""
+            else:
+                result["error"] = problem
         except Exception as exc:
             result["status"] = "CONSOLIDATION FAILED"
             result["error"] = str(exc)
@@ -248,6 +287,7 @@ def main() -> None:
                               ["DOWNLOADED", "SUCCESS"], save_provider_progress, no_login_retry=True)
             standard = provider_date_folder("mrobo", DATE_FROM) / centralized_name("MROBO Purchase", DATE_FROM, DATE_TO)  # Centralized MROBO Purchase 06-12-2026.xlsx
             output = centralize(results, single_id.output_path(standard))
+            save_provider_progress(results)  # the hub shows each ID's rows in range, not "DOWNLOADED 0"
             output = single_id.finish(output, standard, results)
     successes = sum(item["status"] == "SUCCESS" for item in results)
     print(f"Centralized workbook: {output}")

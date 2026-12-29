@@ -55,7 +55,7 @@ def output_path(standard):
 
 
 # A fresh download of the ID: only then may its rows in the centralized workbook change.
-DOWNLOADED = {"SUCCESS", "DOWNLOADED", "NO ROWS IN RANGE"}
+DOWNLOADED = {"SUCCESS", "DOWNLOADED", "NO ROWS IN RANGE", "NO PURCHASES"}
 
 
 def finish(built, standard, results):

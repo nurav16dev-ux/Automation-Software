@@ -65,12 +65,18 @@ except ImportError:  # pragma: no cover - allows importing from tests
         return None
 import gmail_otp  # Recharge Exchange: read the login OTP from Gmail (read-only)
 try:
-    from chrome_window import minimize_window, show_window
+    from chrome_window import mark_running, minimize_window, show_window, unmark_running
 except ImportError:  # pragma: no cover - allows importing from tests
     def minimize_window(page):
         return None
 
     def show_window(page):
+        return None
+
+    def mark_running(page):
+        return None
+
+    def unmark_running(page):
         return None
 
 
@@ -371,6 +377,27 @@ KIND_PAGES = {
 CHROME_CDP = "http://127.0.0.1:9222"
 # Portal downloads are worked on here (Windows temp), never on the Desktop.
 RAW_ROOT = Path(tempfile.gettempdir()) / "RupeeBiz_API_downloads"
+# Portals that ask for an OTP on a device they don't know (YePe, Rechargepee,
+# GoyalPay...): each ID's sign-in cookies are kept here between runs, so the
+# portal remembers this PC like a normal browser does. Same place as the bot
+# Chrome profile; never inside the project folder.
+REMEMBER_KINDS = {"rpee"}
+SESSION_STORE = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "RupeeBiz" / "portal-sessions"
+
+
+def session_file(account):
+    return SESSION_STORE / f"{PORTAL_KEY}_{safe_file_name(account['name'])}.json"
+
+
+def save_portal_session(context, account):
+    """Keep this ID's cookies so the next run is not treated as a new device."""
+    if KIND not in REMEMBER_KINDS:
+        return
+    try:
+        SESSION_STORE.mkdir(parents=True, exist_ok=True)
+        context.storage_state(path=str(session_file(account)))
+    except Exception as error:  # never fail a download over this
+        print(f"Could not keep the {LABEL} sign-in for next time: {error}")
 # Same office location as the MROBO and RealRobo bots.
 LATITUDE = 19.1579
 LONGITUDE = 72.9935
@@ -1656,24 +1683,111 @@ def _enter_otp(page, code):
         page.keyboard.press("Enter")
 
 
+_ADS_KEEP_OTP_JS = r"""
+otpSelector => {
+  const closers = [".modal.show [data-dismiss='modal']", ".modal.show [data-bs-dismiss='modal']",
+    ".modal.show button.close", ".modal.show .btn-close", ".modal.in button.close",
+    ".modal[style*='block'] button.close", ".swal2-container .swal2-close",
+    "[role='dialog'] button[aria-label='Close' i]"];
+  const visible = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  let marked = 0;
+  for (const selector of closers) {
+    for (const button of document.querySelectorAll(selector)) {
+      const box = button.closest(".modal, .swal2-container, [role='dialog']");
+      if (!visible(button) || (box && box.querySelector(otpSelector))) continue;  // never the OTP pop-up
+      button.setAttribute("data-rb-ad-close", "1");
+      marked += 1;
+    }
+  }
+  return marked;
+}
+"""
+
+
+# The portal's own notice that an OTP was sent, e.g. GoyalPay's "Info!!! Please enter
+# OTP sent on mobile/email/whatsapp." with an OK button (OK is pressed only on this one).
+OTP_NOTICE = re.compile(r"enter\s+(the\s+)?otp|otp\s+(has\s+been\s+|is\s+|was\s+)?sent", re.I)
+
+
+def _ack_otp_notice(page):
+    """Press OK on the "Please enter OTP sent ..." notice so the OTP box can be used.
+    Only a notice about the OTP being sent, never one that holds the OTP box itself."""
+    try:
+        boxes = page.locator(".swal2-popup, .sweet-alert, .modal.show, [role='dialog']")
+        for index in range(boxes.count()):
+            box = boxes.nth(index)
+            if not box.is_visible() or box.locator(OTP_BOX).count():
+                continue
+            if not OTP_NOTICE.search(box.inner_text(timeout=1000) or ""):
+                continue
+            ok = box.locator("button").filter(has_text=re.compile(r"^\s*ok(ay)?\s*$", re.I))
+            if ok.count() and ok.first.is_visible():
+                ok.first.click(timeout=2000)
+                print(f"Pressed OK on the {LABEL} 'enter OTP' notice.")
+                page.wait_for_timeout(300)
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _close_ads_keep_otp(page):
+    """Close adverts / notices over the page while it waits for the OTP, so nothing covers
+    the OTP box. Only their X / Close buttons are clicked, never a pop-up that holds the
+    OTP box, never an OK / Accept button, and no Escape (it could close the OTP box)."""
+    closed = 0
+    try:
+        page.evaluate("() => document.querySelectorAll('[data-rb-ad-close]').forEach(e => e.removeAttribute('data-rb-ad-close'))")
+        if page.evaluate(_ADS_KEEP_OTP_JS, OTP_BOX):
+            buttons = page.locator("[data-rb-ad-close]")
+            for index in range(buttons.count()):
+                try:
+                    buttons.nth(index).click(timeout=1500)
+                    closed += 1
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    if closed:
+        print(f"Closed {closed} advert / notice pop-up(s) before the OTP.")
+
+
 def _otp_via_gmail_once(page, account, watcher=None, signed_in=None, enter=None):
     """The portal asks for a login OTP: read it from Gmail ONCE and submit it.
     Returns when signed in; otherwise stops with "Login error due to OTP".
     A code is never guessed and never typed by hand here."""
-    signed_in = signed_in or (lambda: _otp_box(page) is None)
+    if signed_in is None:
+        on_login_page = "/login" in page.url.lower()
+        # Signed in only when the OTP box is gone AND (if we were on a login page) the page left it.
+        signed_in = lambda: _otp_box(page) is None and not (on_login_page and "/login" in page.url.lower())
     enter = enter or (lambda code: _enter_otp(page, code))
     opened_here = False
-    if watcher is None:  # Gmail was not opened before Login: accept an email from the last 10 minutes
-        watcher, problem = _open_gmail_watcher(page, account, _otp_search_words(), recent_minutes=10)
+    if watcher is None:  # Gmail was not opened before Login: only an email sent since this login began
+        minutes = max(2, (time.time() - _LOGIN_STARTED) / 60 + 1) if _LOGIN_STARTED else 10
+        watcher, problem = _open_gmail_watcher(page, account, _otp_search_words(), recent_minutes=minutes)
         if watcher is None:
             _otp_fail(page, account, f"{LABEL} asked for a login OTP and Gmail could not be read ({problem}).")
         opened_here = True
+    if _LOGIN_STARTED:
+        # A code from an earlier run (e.g. 6 minutes ago) is never typed: the email's
+        # own time must be after this login began.
+        watcher.login_started = _LOGIN_STARTED
     try:
         print(f"{LABEL} asked for a login OTP for {account['name']}; reading it from Gmail once (up to 90 seconds)…")
+        _ack_otp_notice(page)
+        _close_ads_keep_otp(page)
         code = watcher.wait_for_code(90)
+        if not code and signed_in():  # you typed the OTP yourself in the bot's Chrome meanwhile
+            print(f"Signed in to {LABEL} with the OTP typed in Chrome for {account['name']}.")
+            return
         if not code:
             _otp_fail(page, account, f"{LABEL} asked for a login OTP and no OTP email was found in Gmail "
                                      f"({watcher.problem or 'no code in the email'}).")
+        if signed_in():  # you typed the OTP yourself while the email was on its way
+            print(f"Signed in to {LABEL} with the OTP typed in Chrome for {account['name']}.")
+            return
+        _ack_otp_notice(page)
+        _close_ads_keep_otp(page)  # an advert may have popped up while Gmail was read
         enter(code)
         for _ in range(25):  # up to 25 s for the portal to accept it
             page.wait_for_timeout(1000)
@@ -1740,20 +1854,34 @@ def login_rpee(page, account):
     """rechargepee.co.in: Mobile No + Password, Sign In. The site checks an OTP
     step first; if it asks for an OTP the run stops (no OTP is ever guessed)."""
     page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(2000)
+    if "/login" not in page.url.lower():  # the saved sign-in is still valid
+        print(f"Already signed in to {LABEL} (saved sign-in):", page.url)
+        dismiss_popups(page)
+        return
     page.locator("#txtUsername").wait_for(state="visible", timeout=30000)
     page.wait_for_timeout(1500)  # let the page read the browser location
     page.locator("#txtUsername").fill(account["username"])
     page.locator("#txtPassword").fill(account["password"])
-    page.locator("button.checkOTPTime").first.click()
+    remember = page.locator("input[name=chkRememberMe]")
     try:
-        page.wait_for_url(lambda url: "/login" not in url.lower(), timeout=45000)
+        if remember.count() and not remember.first.is_checked():
+            remember.first.check(force=True)  # the portal then trusts this PC next time
     except Exception:
-        if page.locator(".otpField:visible").count():
-            save_debug(page, account["name"], "extra_login_step")
-            raise RuntimeError(f"{LABEL} asked for a login OTP. Log in once by hand on this PC, then run again.")
-        text = re.sub(r"\s+", " ", body_text(page))
-        save_debug(page, account["name"], "login_failed")
-        raise RuntimeError(f"{LABEL} login did not complete. Page says: " + text[:200])
+        pass
+    page.locator("button.checkOTPTime").first.click()
+    deadline = time.time() + 45
+    while "/login" in page.url.lower():
+        # GoyalPay first shows "Please enter OTP sent on mobile/email/whatsapp." with OK.
+        _ack_otp_notice(page)
+        if _otp_box(page) is not None:
+            # Go to the OTP step at once (login() reads the code from Gmail), not after 45 s.
+            raise RuntimeError(f"{LABEL} asked for a login OTP.")
+        if time.time() > deadline:
+            text = re.sub(r"\s+", " ", body_text(page))
+            save_debug(page, account["name"], "login_failed")
+            raise RuntimeError(f"{LABEL} login did not complete. Page says: " + text[:200])
+        page.wait_for_timeout(500)
     print(f"Signed in to {LABEL}:", page.url)
     page.wait_for_timeout(1500)
     dismiss_popups(page)
@@ -2250,9 +2378,14 @@ def login_jri(page, account):
     page.wait_for_timeout(1500)
 
 
+_LOGIN_STARTED = None  # when the current login began (time.time()); OTP emails before it are old
+
+
 def login(page, account):
     """Sign in. If the portal stops at a login OTP (any API), the code is read from
     Gmail once; with no working code there the ID stops with "Login error due to OTP"."""
+    global _LOGIN_STARTED
+    _LOGIN_STARTED = time.time()
     try:
         return _login_portal(page, account)
     except OtpLoginError:
@@ -4433,7 +4566,16 @@ def process_account(browser, account, date_from, date_to):
     # Kohinoor/A2Z: reuse Chrome's own profile (its security check expects a
     # normal Chrome session). Multi-account portals: a fresh context per
     # account so logins never mix, like the RealRobo bots.
-    context = browser.new_context(accept_downloads=True) if isolated else browser.contexts[0]
+    remembered = session_file(account) if KIND in REMEMBER_KINDS else None
+    if isolated and remembered is not None and remembered.is_file():
+        print(f"Using this PC's saved {LABEL} sign-in for {name} (the portal remembers this device).")
+        try:
+            context = browser.new_context(accept_downloads=True, storage_state=str(remembered))
+        except Exception as error:
+            print(f"Saved {LABEL} sign-in could not be used ({error}); signing in fresh.")
+            context = browser.new_context(accept_downloads=True)
+    else:
+        context = browser.new_context(accept_downloads=True) if isolated else browser.contexts[0]
     if REAL_LOCATION:
         print(f"Using this PC's real location for {LABEL} (no override).")
         try:
@@ -4462,6 +4604,7 @@ def process_account(browser, account, date_from, date_to):
                 break
     if page is None:
         page = context.new_page()
+    mark_running(page)  # the tab title reads "BOT RUNNING" while this ID runs
     if isolated:
         # Close any extra tab a portal opens (for example a WhatsApp chat link).
         if KIND not in ("nexora", "rpee", "allbills", "kai", "o2pay", "rdp", "rex", "rpay", "jri"):
@@ -4500,6 +4643,8 @@ def process_account(browser, account, date_from, date_to):
         else:
             minimize_window(page)  # headed Chrome, kept minimized
         login(page, account)
+        if isolated:
+            save_portal_session(context, account)
         if OCPM_MODE:
             return ocpm_account(page, account, date_from, date_to)
         open_report_and_search(page, name, date_from, date_to)
@@ -4535,7 +4680,7 @@ def process_account(browser, account, date_from, date_to):
     finally:
         try:
             if KIND == "rex" and not page.is_closed():
-                pass  # keep the Recharge Exchange tab open: the next ID logs in there without an OTP
+                unmark_running(page)  # keep the Recharge Exchange tab open: the next ID logs in there without an OTP
             else:
                 page.close()
             if isolated:
@@ -4677,6 +4822,26 @@ def safe_name(text):
     return re.sub(r"[^A-Za-z0-9._-]+", "_", str(text)).strip("_") or "ID"
 
 
+def defer_master_save():
+    """Bulk run from the hub: each API's sheet waits, and the hub writes the day's
+    workbook ONCE after the last API (flush_api_master), instead of rewriting the
+    whole (large) file after every API."""
+    return os.getenv("RUPEEBIZ_DEFER_MASTER", "").strip() == "1"
+
+
+def flush_api_master(date_from, date_to):
+    """Write every waiting sheet into API <date>.xlsx in one save (end of a bulk run)."""
+    master_path = api_master_path(date_from, date_to)
+    waiting = _pending_items(master_path)
+    if not waiting:
+        print(f"No waiting sheets for {master_path.name}.")
+        return master_path
+    print(f"Saving {len(waiting)} waiting sheet(s) into {master_path} in one save...")
+    master = add_to_api_master("", None, date_from, date_to)
+    print(f"Saved: {master}")
+    return master
+
+
 def finish(results, date_from, date_to):
     """Put every downloaded ID into the day's workbook, Z:\\1. Reports\\<year>\\<MM.Month>\\API\\API <date>.xlsx,
     each on its own sheet named after the API name in Settings. All IDs of this
@@ -4710,6 +4875,13 @@ def finish(results, date_from, date_to):
             r["details"] = message
         save_provider_progress(results)
 
+    if defer_master_save():
+        for r, api_name, rows, details in summaries:
+            r["filename"] = master_path.name
+            r["details"] = details
+            print(f"{r['account']}: {rows} rows ready for sheet '{sheet_title(api_name)}'; "
+                  f"it goes into {master_path.name} with the other APIs at the end of the bulk run.")
+        return master_path
     try:
         master = add_to_api_master("", None, date_from, date_to, on_wait=waiting)
     except WorkbookOpenInExcel:
@@ -4733,7 +4905,12 @@ def main():
     parser.add_argument("--portal", choices=sorted(PORTALS), help="Which API portal to download.")
     parser.add_argument("--rebuild-latest", action="store_true",
                         help="Rebuild the workbook from the latest downloaded portal file without opening Chrome.")
+    parser.add_argument("--flush-api-workbook", action="store_true",
+                        help="Write the sheets a bulk run left waiting into API <date>.xlsx (one save).")
     args = parser.parse_args()
+    if args.flush_api_workbook:
+        flush_api_master(*requested_dates())
+        return
     if args.portal:
         use_portal(args.portal)
 
@@ -4751,7 +4928,7 @@ def main():
     print("Accounts:", len(accounts))
     print("Saving to:", ocpm_path(date_from, date_to) if OCPM_MODE else api_master_path(date_from, date_to))
     # Sheets that waited earlier because Excel had the workbook open go in now.
-    if not OCPM_MODE and _pending_items(api_master_path(date_from, date_to)):
+    if not OCPM_MODE and not defer_master_save() and _pending_items(api_master_path(date_from, date_to)):
         try:
             add_to_api_master("", None, date_from, date_to, wait=False)
         except WorkbookOpenInExcel:

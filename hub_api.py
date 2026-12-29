@@ -23,7 +23,7 @@ sys.path.append(str(BASE / "Playwright" / "DailyReport"))
 from report_paths import REPORTS_ROOT  # dynamic save folder: this PC's Desktop, or RUPEEBIZ_REPORTS_DIR
 from provider_progress import key_error  # short, plain-English reason for a pop-up
 from report_paths import centralized_name  # Centralized <Report> <dd-mm-yyyy>.xlsx
-from provider_folders import month_folder, provider_date_path  # Z:\1. Reports\<year>\<MM.Month>\...
+from provider_folders import files_root, month_folder, provider_date_path  # Z:\1. Reports\<year>\<MM.Month>\...
 
 # Every bot started by the hub saves under the same folder.
 os.environ["RUPEEBIZ_REPORTS_DIR"] = str(REPORTS_ROOT)
@@ -358,19 +358,89 @@ def _kill_tree(proc):
         pass
 
 
-def _run_script(job_id, args, timeout, **options):
-    """Like subprocess.run(capture_output=True), but the process can be stopped by stop_script()."""
-    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
-    _running_scripts[job_id] = proc
+def _run_script(job_id, args, timeout, live_log=None, **options):
+    """Like subprocess.run(capture_output=True), but the process can be stopped by stop_script().
+    live_log: the script's output goes into this file line by line while it runs,
+    so the hub can show what the bot is doing now (see _current_step)."""
+    if live_log is None:
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+        _running_scripts[job_id] = proc
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            proc.communicate()
+            raise
+        finally:
+            _running_scripts.pop(job_id, None)
+        return subprocess.CompletedProcess(args, proc.returncode, out, err)
+    for name in ("text", "encoding", "errors"):
+        options.pop(name, None)  # the output goes to a file; it is read back as UTF-8 below
+    env = dict(options.pop("env", None) or os.environ)
+    env["PYTHONUNBUFFERED"] = "1"  # each print() reaches the file at once
+    live_log = Path(live_log)
+    live_log.parent.mkdir(parents=True, exist_ok=True)
+    with live_log.open("wb") as sink:
+        proc = subprocess.Popen(args, stdout=sink, stderr=subprocess.STDOUT, env=env, **options)
+        _running_scripts[job_id] = proc
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            proc.wait()
+            raise
+        finally:
+            _running_scripts.pop(job_id, None)
+    out = live_log.read_bytes().decode("utf-8", errors="replace")
+    return subprocess.CompletedProcess(args, proc.returncode, out, "")
+
+
+_STEP_SKIP = re.compile(r"^(\s|-|=|\\n|Call log|ACCOUNT PROGRESS|Requested:|Accounts:|Saving to:|Date range:)")
+
+
+def _log_tail(log_file, size_limit=6000):
     try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_tree(proc)
-        proc.communicate()
-        raise
-    finally:
-        _running_scripts.pop(job_id, None)
-    return subprocess.CompletedProcess(args, proc.returncode, out, err)
+        with open(log_file, "rb") as file:
+            file.seek(0, os.SEEK_END)
+            size = file.tell()
+            file.seek(max(0, size - size_limit))
+            return file.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+# The ID a multi-ID bot is working on: "PROCESSING: Mr Sahil" (MROBO / RealROBO),
+# "ACCOUNT 3/12: Mr Sahil" (Purchase) or "ACCOUNT PROGRESS: 3/12 - Mr Sahil".
+_ACCOUNT_NAME = re.compile(r"^\s*(?:PROCESSING:\s*(?P<a>.+)|ACCOUNT\s+\d+\s*/\s*\d+\s*:\s*(?P<b>.+)"
+                           r"|ACCOUNT PROGRESS:\s*\d+\s*/\s*\d+\s*-\s*(?P<c>.+))$")
+_ACCOUNT_COUNT = re.compile(r"^\s*ACCOUNT(?: PROGRESS:)?\s+(\d+)\s*/\s*(\d+)")
+
+
+def _current_account(log_file):
+    """ "ID 3 of 12 · Mr Sahil" for the live status, or "" when the bot has not named one."""
+    name = count = ""
+    for line in reversed(_log_tail(log_file, 60000).splitlines()):
+        if not name:
+            found = _ACCOUNT_NAME.match(line)
+            if found:
+                name = (found.group("a") or found.group("b") or found.group("c") or "").strip()
+        if not count:
+            found = _ACCOUNT_COUNT.match(line)
+            if found:
+                count = f"ID {found.group(1)} of {found.group(2)}"
+        if name and count:
+            break
+    return " · ".join(part for part in (count, name[:60]) if part)
+
+
+def _current_step(log_file):
+    """The last plain line the bot printed (e.g. "Date Range set ...; clicking Search."), for the live status."""
+    tail = _log_tail(log_file)
+    for line in reversed(tail.splitlines()):
+        text = line.strip()
+        if text and not _STEP_SKIP.match(line) and not set(text) <= set("=-"):
+            return text[:160]
+    return ""
 
 
 def stop_script(job_id, who="someone"):
@@ -1101,7 +1171,39 @@ def _provider_download_config(provider: str, operation: str):
     return job
 
 
-def _find_provider_download_report(job, operation, started_ns, business_date=None, date_from=None, date_to=None):
+def _file_stamp(path):
+    try:
+        stat = path.stat()
+        return (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return None
+
+
+def _provider_report_snapshot(job, operation, business_date=None, date_from=None, date_to=None):
+    """Time and size of every possible report file before a run starts."""
+    try:
+        candidates = _provider_report_candidates(job, operation, business_date, date_from, date_to)
+    except Exception:
+        return None  # unknown: fall back to the clock test only
+    return {path: _file_stamp(path) for path in candidates if path.is_file()}
+
+
+def _find_provider_download_report(job, operation, started_ns, business_date=None, date_from=None, date_to=None,
+                                   before=None):
+    """The report this run wrote: a file newer than the start, or (when `before` is
+    given) one that changed since the start. The second test does not depend on
+    clocks, so a network drive (Z:) whose clock is behind this PC still counts."""
+    candidates = _provider_report_candidates(job, operation, business_date, date_from, date_to)
+    new_reports = [
+        path
+        for path in candidates
+        if path.is_file() and (path.stat().st_mtime_ns > started_ns
+                               or (before is not None and _file_stamp(path) != before.get(path)))
+    ]
+    return max(new_reports, key=lambda path: path.stat().st_mtime_ns) if new_reports else None
+
+
+def _provider_report_candidates(job, operation, business_date=None, date_from=None, date_to=None):
     # MROBO / RealROBO centralized files live on Z:, in the folder of the report's date:
     # Z:\1. Reports\<year>\<MM.Month>\<mrobo|REALROBO>\<d-m-yyyy>
     provider = "mrobo" if job.get("label") == "MROBO" else "realrobo"
@@ -1134,13 +1236,7 @@ def _find_provider_download_report(job, operation, started_ns, business_date=Non
         output_name = Path(centralized_name(job["label"] + " Purchase", date_from, date_to)).stem
         folder = provider_date_path(provider, date_from or business_date or date.today())
         candidates = list(folder.glob("*" + output_name + "*.xlsx")) if folder.is_dir() else []
-
-    new_reports = [
-        path
-        for path in candidates
-        if path.is_file() and path.stat().st_mtime_ns > started_ns
-    ]
-    return max(new_reports, key=lambda path: path.stat().st_mtime_ns) if new_reports else None
+    return candidates
 
 
 def _alert_file(progress_file):
@@ -1178,11 +1274,13 @@ def _short_failure(label, operation, result, progress_file):
 
 
 def _run_provider_download_job(job_id, job, operation, business_date, date_from, date_to, progress_file, account="",
-                               single_mode=""):
+                               single_mode="", defer=False):
     timeout = {"stat": 30 * 60, "export": 45 * 60, "purchase": 60 * 60, "transactions": 20 * 60, "ocpm": 30 * 60}[operation]
     if job.get("timeout_minutes"):
         timeout = max(timeout, int(job["timeout_minutes"]) * 60)  # slow portals get longer
     started_ns = time.time_ns()
+    before = _provider_report_snapshot(job, operation, business_date=business_date,
+                                       date_from=date_from, date_to=date_to)
     script_env = os.environ.copy()
     script_env["PYTHONIOENCODING"] = "utf-8"  # portal text (e.g. zero-width spaces) must not crash print()
     script_env["PYTHONUTF8"] = "1"
@@ -1190,6 +1288,9 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
     script_env["RUPEEBIZ_ALERT_FILE"] = str(_alert_file(progress_file))
     for name in ("RUPEEBIZ_API_ACCOUNT", "RUPEEBIZ_ONLY_ACCOUNT", "RUPEEBIZ_SINGLE_MODE"):
         script_env.pop(name, None)
+    script_env.pop("RUPEEBIZ_DEFER_MASTER", None)
+    if defer:
+        script_env["RUPEEBIZ_DEFER_MASTER"] = "1"  # sheet waits; /api/providers/downloads/flush writes the file
     if operation == "ocpm":
         script_env["RUPEEBIZ_API_MODE"] = "ocpm"  # only read the balance page, no transaction download
     if account and operation in ("transactions", "ocpm"):
@@ -1209,18 +1310,11 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
             job_id,
             [str(PLAYWRIGHT_PYTHON), str(job["script"])],
             timeout,
+            live_log=progress_file.with_suffix(".log"),  # written as the bot goes: the live step line
             cwd=str(job["script"].parent),
             stdin=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             env=script_env,
         )
-        log_file = progress_file.with_suffix(".log")
-        try:
-            log_file.write_text((result.stdout or "") + "\n" + (result.stderr or ""), encoding="utf-8")
-        except OSError:
-            pass
         if job_id in _stopped_jobs:
             who = _stopped_jobs.pop(job_id)
             if who.startswith("skip:"):  # Skip button on the APIs bulk summary
@@ -1231,6 +1325,17 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
             raise RuntimeError(f"Stopped by {who}.")
         if result.returncode != 0:
             raise RuntimeError(_short_failure(job["label"], operation, result, progress_file))
+        if defer:
+            ready = _progress_successes(progress_file)
+            if not ready:
+                raise RuntimeError(f"{job['label']}: no ID was downloaded, so there is nothing to save. "
+                                   "Check its account results.")
+            with _provider_download_jobs_lock:
+                _provider_download_jobs[job_id].update(
+                    {"status": "completed", "report": None, "deferred": True,
+                     "detail": f"{ready} ID(s) downloaded; saved into the day's workbook at the end of the bulk run.",
+                     "finished_at": _now_text()})
+            return
 
         report = _find_provider_download_report(
             job,
@@ -1239,11 +1344,15 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
             business_date=business_date,
             date_from=date_from,
             date_to=date_to,
+            before=before,
         )
         if report is None:
+            done = _progress_successes(progress_file)
             raise RuntimeError(
-                f"{job['label']} did not create a new {operation} workbook. "
-                "Check its account results and browser connection."
+                f"{job['label']} finished ({done} ID(s) downloaded), but no new or changed {operation} file "
+                "was found in its report folder. Open the folder to check; if the file is not there, run it again."
+                if done else
+                f"{job['label']} finished without downloading any ID. Check the account results above, then run it again."
             )
         with _provider_download_jobs_lock:
             _provider_download_jobs[job_id].update(
@@ -1287,8 +1396,11 @@ def start_provider_download(
     single_mode: str | None = Form(None),
     apis_password: str | None = Header(default=None, alias="X-APIs-Password"),
     request: Request = None,
+    defer_save: str | None = Form(None),
 ):
     job = _provider_download_config(provider, operation)
+    # APIs bulk run: the day's workbook is written once at the end (flush), not after every API.
+    defer = isinstance(defer_save, str) and defer_save.strip() == "1" and operation == "transactions"
     session = (getattr(request.state, "hub_session", None) or {}) if request is not None else {}
     started_by = (session.get("display_name") or session.get("username") or "Hub") if request is not None \
         else "Scheduler"
@@ -1355,6 +1467,7 @@ def start_provider_download(
                 progress_file,
                 account,
                 single_mode if account else "",
+                defer,
             ),
             daemon=True,
         )
@@ -1368,6 +1481,158 @@ def start_provider_download(
         ) from exc
 
     return {"job_id": job_id, "status": "running", "label": job["label"]}
+
+
+def _progress_successes(progress_file):
+    try:
+        with Path(progress_file).open("r", newline="", encoding="utf-8-sig") as file:
+            return sum(1 for row in csv.DictReader(file) if (row.get("status") or "").strip().upper() == "SUCCESS")
+    except (OSError, csv.Error):
+        return 0
+
+
+@app.post("/api/providers/downloads/flush")
+def flush_api_workbook(
+    date_from: date = Form(...),
+    date_to: date | None = Form(None),
+    apis_password: str | None = Header(default=None, alias="X-APIs-Password"),
+):
+    """End of an APIs bulk run: write every waiting sheet into API <date>.xlsx in ONE save."""
+    require_apis_access(apis_password)
+    date_to = date_to or date_from
+    script = PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "api_transactions.py"
+    if not _provider_stat_lock.acquire(timeout=120):
+        raise HTTPException(409, "Another provider automation is still running. Try again when it finishes.")
+    try:
+        env = os.environ.copy()
+        env.update({"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
+                    "RUPEEBIZ_REPORT_DATE_FROM": date_from.isoformat(), "RUPEEBIZ_REPORT_DATE_TO": date_to.isoformat()})
+        env.pop("RUPEEBIZ_DEFER_MASTER", None)
+        result = subprocess.run([str(PLAYWRIGHT_PYTHON), str(script), "--flush-api-workbook"],
+                                cwd=str(script.parent), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", env=env, timeout=15 * 60)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Saving the day's workbook took more than 15 minutes and was stopped.") from None
+    finally:
+        _provider_stat_lock.release()
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    if result.returncode != 0:
+        lines = [line for line in output.strip().splitlines() if line.strip()]
+        excel = [line for line in lines if "is open in Excel" in line]
+        reason = excel[0] if excel else (lines[-1] if lines else "The day's workbook could not be saved.")
+        raise HTTPException(500, key_error(reason))
+    saved = re.findall(r"^Saved: (.+)$", output, re.M)
+    path = Path(saved[-1].strip()) if saved else None
+    if path is not None:  # one line on the Today page for the whole bulk save
+        threading.Thread(target=download_log.record, daemon=True, args=(
+            "flush-" + uuid.uuid4().hex[:8],
+            {"status": "completed", "report": path, "label": "API workbook (bulk save)", "started_at": _now_text()}),
+            kwargs={"provider": "apis", "operation": "workbook", "date_from": date_from, "date_to": date_to}).start()
+    return {"saved": True, "file": path.name if path else "", "path": str(path) if path else "",
+            "detail": output.strip().splitlines()[-1] if output.strip() else ""}
+
+
+# ---------- Open a saved report on this PC (Open file / Open folder buttons) ----------
+
+def _allowed_report_roots():
+    roots = []
+    for root in (REPORTS_ROOT, files_root()):
+        try:
+            roots.append(Path(root).resolve())
+        except OSError:
+            pass
+    return roots
+
+
+def _report_path_allowed(path: Path) -> bool:
+    """Only files inside the report folders (Desktop reports or Z:\\1. Reports) may be opened."""
+    try:
+        target = path.resolve()
+    except OSError:
+        return False
+    return any(target == root or root in target.parents for root in _allowed_report_roots())
+
+
+@app.post("/api/files/open")
+def open_report_file(request: Request, path: str = Form(...), what: str = Form("file")):
+    """Open a saved report in Excel, or its folder in File Explorer, on the PC that runs the hub."""
+    client = request.client.host if request.client else ""
+    if client not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "Files open on the PC that runs the hub. Open the hub on that PC to use this button.")
+    target = Path(path.strip().strip('"'))
+    if not target.is_absolute() or not _report_path_allowed(target):
+        raise HTTPException(403, "Only files in the report folders can be opened from here.")
+    if what == "folder":
+        folder = target if target.is_dir() else target.parent
+        if not folder.is_dir():
+            raise HTTPException(404, f"The folder {folder} was not found. Check that the Z: drive is connected.")
+    elif not target.is_file():
+        raise HTTPException(404, f"{target.name} was not found. It may have been moved or renamed.")
+    if sys.platform != "win32":
+        raise HTTPException(501, "Opening files works only on the Windows PC that runs the hub.")
+    try:
+        if what == "folder" and target.is_file():
+            subprocess.Popen(["explorer", "/select,", str(target)])  # folder with the file selected
+        else:
+            os.startfile(str(target if what != "folder" else folder))  # noqa: S606 - local report file only
+    except OSError as exc:
+        raise HTTPException(500, f"Could not open it: {exc}") from exc
+    return {"opened": True}
+
+
+# ---------- "OTP needed" check before a run ----------
+# These portals can ask for a login OTP on a new device. After one sign-in the bot keeps
+# the portal's cookies (api_transactions.SESSION_STORE), so later runs usually need none.
+OTP_PORTALS = {"rpee": "Rechargepee", "yepe": "YePe", "goyalpay": "GoyalPay"}
+PORTAL_SESSION_STORE = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "RupeeBiz" / "portal-sessions"
+REMEMBERED_SIGN_IN_DAYS = 25  # an older saved sign-in may have expired on the portal
+
+
+@app.get("/api/providers/otp-check")
+def otp_check(providers: str = ""):
+    """For each OTP portal asked about: does this PC have a recent saved sign-in?"""
+    result = {}
+    cutoff = time.time() - REMEMBERED_SIGN_IN_DAYS * 86400
+    for key in {p.strip().lower() for p in providers.split(",") if p.strip()}:
+        if key not in OTP_PORTALS:
+            continue
+        try:
+            files = [f for f in PORTAL_SESSION_STORE.glob(f"{key}_*.json") if f.stat().st_mtime >= cutoff]
+        except OSError:
+            files = []
+        result[key] = {"label": OTP_PORTALS[key], "remembered": bool(files)}
+    return {"portals": result}
+
+
+# ---------- Today page: what ran today, what failed, which files were saved ----------
+
+@app.get("/api/today")
+def today_overview():
+    from datetime import datetime
+    from report_database import connect_db
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = []
+    try:
+        download_log.ensure_schema()
+        with connect_db() as conn:
+            cursor = conn.execute(
+                "SELECT provider, label, operation, account, date_from, date_to, started_by, started_at, "
+                "finished_at, status, detail, file_path, file_name, row_count FROM app.hub_downloads "
+                "WHERE finished_at >= %s ORDER BY finished_at DESC LIMIT 500", (midnight,))
+            names = [column.name for column in cursor.description]
+            for record in cursor.fetchall():
+                row = dict(zip(names, record))
+                for key in ("date_from", "date_to", "started_at", "finished_at"):
+                    row[key] = row[key].isoformat() if row[key] else None
+                row["file_exists"] = bool(row["file_path"]) and Path(row["file_path"]).is_file()
+                rows.append(row)
+    except Exception as exc:
+        raise HTTPException(503, f"Today's runs could not be read from the database: {exc}") from exc
+    with _provider_download_jobs_lock:
+        running = [{"label": job.get("label", ""), "operation": job.get("operation", ""),
+                    "started_at": job.get("started_at"), "started_by": job.get("started_by")}
+                   for job in _provider_download_jobs.values() if job.get("status") == "running"]
+    return {"date": midnight.date().isoformat(), "runs": rows, "running": running}
 
 
 @app.get("/api/providers/downloads/jobs/{job_id}")
@@ -1406,6 +1671,13 @@ def provider_download_status(job_id: str):
         "started_at": job_status.get("started_at"),
         "finished_at": job_status.get("finished_at"),
         "alerts": _read_alerts(job_status["progress_file"]),
+        "step": _current_step(job_status["progress_file"].with_suffix(".log"))
+        if job_status["status"] == "running" else "",
+        "step_account": _current_account(job_status["progress_file"].with_suffix(".log"))
+        if job_status["status"] == "running" else "",
+        # Full path of the saved report, for the Open file / Open folder buttons.
+        "report_file": str(job_status["report"])
+        if job_status["status"] == "completed" and job_status.get("report") else "",
     }
 
 
@@ -1430,6 +1702,8 @@ def provider_download_file(job_id: str):
         if job is None:
             raise HTTPException(404, "Provider download job was not found.")
         job_status = dict(job)
+    if job_status["status"] == "completed" and job_status.get("deferred"):
+        return JSONResponse({"deferred": True, "detail": job_status.get("detail", "")})
     if job_status["status"] != "completed" or not job_status["report"]:
         raise HTTPException(409, "The provider workbook is not ready to download.")
     report = job_status["report"]
@@ -1453,6 +1727,7 @@ def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
             job_id,
             [str(PLAYWRIGHT_PYTHON), str(job["script"])],
             45 * 60,
+            live_log=progress_file.with_suffix(".log"),  # the live step line while it runs
             cwd=str(job["script"].parent),
             stdin=subprocess.DEVNULL,
             text=True,
@@ -1586,6 +1861,9 @@ def purchase_update_status(job_id: str):
     job_status["accounts"] = accounts
     job_status["completed_accounts"] = len(accounts)
     job_status["job_id"] = job_id
+    running = job_status.get("status") == "running"
+    job_status["step"] = _current_step(progress_file.with_suffix(".log")) if running else ""
+    job_status["step_account"] = _current_account(progress_file.with_suffix(".log")) if running else ""
     return job_status
 
 
@@ -1735,7 +2013,7 @@ def auth_login(body: LoginBody, request: Request):
                               status=200, ip=ip, user_agent=agent)
         response = JSONResponse({"next": "done", "signed_in": True, "role": user["role"],
                                  "username": user["username"], "display_name": user["display_name"]})
-        _set_session_cookie(response, token, hub_auth.SESSION_HOURS)
+        _set_session_cookie(response, token, hub_auth.SESSION_COOKIE_DAYS * 24)
         return response
     who = {"user_id": user["id"], "username": user["username"], "role": user["role"]}
     if hub_auth.two_step_mode() == "email" and not (user.get("email") or "").strip():
@@ -1830,7 +2108,7 @@ def auth_email_verify(body: CodeBody, request: Request):
                           path="/api/auth/email/verify", status=200, ip=ip, user_agent=agent)
     response = JSONResponse({"signed_in": True, "role": session["role"], "username": session["username"],
                              "display_name": session["display_name"]})
-    _set_session_cookie(response, token, hub_auth.SESSION_HOURS)
+    _set_session_cookie(response, token, hub_auth.SESSION_COOKIE_DAYS * 24)
     return response
 
 
@@ -1868,7 +2146,7 @@ def auth_totp_verify(body: CodeBody, request: Request):
                           method="POST", path="/api/auth/totp/verify", status=200, ip=ip, user_agent=agent)
     response = JSONResponse({"signed_in": True, "role": session["role"], "username": session["username"],
                              "display_name": session["display_name"]})
-    _set_session_cookie(response, token, hub_auth.SESSION_HOURS)
+    _set_session_cookie(response, token, hub_auth.SESSION_COOKIE_DAYS * 24)
     return response
 
 

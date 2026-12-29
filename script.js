@@ -13,7 +13,10 @@ window.fetch = async (...args) => {
             response.clone().json().then(data => {
                 // Only when someone was signed in; before sign-in the card is already showing.
                 if (data && data.login && typeof hubUser !== "undefined" && hubUser) {
-                    showAuthScreen("Your sign-in has ended. Please sign in again.");
+                    // Say why (for example "Not used for 12 hours"), so the cause is never a guess.
+                    showAuthScreen("Your sign-in has ended. Please sign in again."
+                        + (data.reason ? " Reason: " + data.reason : ""));
+                    console.warn("Hub sign-in ended on", url, "-", data.reason || "no reason given");
                 }
             }).catch(() => {});
         }
@@ -30,6 +33,7 @@ const pages = {
     "provider-mrobo": "MROBO",
     "provider-realrobo": "RealROBO",
     "provider-apis": "APIs",
+    today: "Today",
     history: "Processing History",
     files: "Generated Reports",
     schedule: "Schedule",
@@ -873,6 +877,7 @@ function navigateTo(page) {
     if (page === "admin-dashboard") loadAdminUsers();
     if (page === "schedule") { loadSchedules(); pollFlowLive(); }
     if (page === "history") loadSchedules();
+    if (page === "today") loadToday(); else stopTodayRefresh();
     if (page === "provider-mrobo" || page === "provider-realrobo") { loadCardTimers(); pollFlowLive(); }
     if (page === "provider-apis") pollFlowLive();
     if (page === "credentials") {
@@ -1770,7 +1775,7 @@ async function runProviderAction(operation, button, panel, status, standalone = 
     }
 }
 
-async function downloadProviderTransactions(button, panel, status, { saveFile = true, operation = "transactions" } = {}) {
+async function downloadProviderTransactions(button, panel, status, { saveFile = true, operation = "transactions", deferSave = false } = {}) {
     const provider = button.dataset.transactionsProvider;
     const account = button.dataset.transactionsAccount || "";  // one ID of a multi-ID API
     const panelName = account ? (panel.querySelector("h2")?.textContent || "") : "";
@@ -1794,6 +1799,7 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
     }
     button.disabled = true;
     status.textContent = "";
+    if (saveFile) warnOtpBefore([provider]);  // a bulk run (saveFile false) warns once for all its APIs
     let liveAccounts = [];
     let runError = "";
     const onLive = event => { liveAccounts = event.detail || []; };
@@ -1802,7 +1808,8 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
         const file = await runProviderDownloadJob(
             provider,
             operation,
-            account ? { date_from: fromDate, date_to: toDate, account } : { date_from: fromDate, date_to: toDate },
+            Object.assign(account ? { date_from: fromDate, date_to: toDate, account } : { date_from: fromDate, date_to: toDate },
+                deferSave && operation === "transactions" ? { defer_save: "1" } : {}),
             panel,
             status
         );
@@ -1811,7 +1818,8 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
         // A single API run ends here, so its pop-up stays until closed; in a bulk run
         // the "Bulk download · Completed" pop-up is the one that stays.
         showApiSavedPopup(panel.querySelector("h2")?.textContent || label, liveAccounts,
-            operation === "ocpm" ? "Balance saved" : "Sheet saved", "ID", saveFile);
+            operation === "ocpm" ? "Balance saved" : (file && file.deferred ? "Downloaded" : "Sheet saved"), "ID", saveFile,
+            file && file.reportPath ? file.reportPath : "");
         if (saveFile) {  // a bulk run writes one Audit History line for all APIs instead
             addAudit(operation === "ocpm" ? "Balance Fetch" : "Transaction History Download", label + " · " + formatIsoDateForDisplay(fromDate)
                 + " to " + formatIsoDateForDisplay(toDate));
@@ -1830,6 +1838,123 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
                 [{ api: panel.querySelector("h2")?.textContent || label, accounts: liveAccounts, error: runError }]);
         }
     }
+}
+
+/* ---------- TODAY PAGE ---------- */
+// One page for the day: what ran, what failed and which files were saved (from the
+// hub's download history). Refreshes every 30 seconds while it is open.
+
+const TODAY_OPERATIONS = { transactions: "Transaction History", stat: "Statistics", purchase: "Purchase Report",
+    export: "Export Report", ocpm: "Balance", workbook: "Saved the day's workbook" };
+let todayTimer = null;
+
+function stopTodayRefresh() {
+    if (todayTimer) clearInterval(todayTimer);
+    todayTimer = null;
+}
+
+async function loadToday() {
+    const body = document.getElementById("todayRows");
+    if (!body) return;
+    if (!todayTimer) todayTimer = setInterval(() => {
+        if (document.getElementById("page-today")?.classList.contains("active")) loadToday(); else stopTodayRefresh();
+    }, 30000);
+    let data;
+    try {
+        const response = await fetch("/api/today", { cache: "no-store" });
+        data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not load today's runs.");
+    } catch (error) {
+        body.innerHTML = "";
+        const tr = body.insertRow();
+        const td = tr.insertCell();
+        td.colSpan = 7;
+        td.className = "empty-cell";
+        td.textContent = error.message;
+        return;
+    }
+    const runs = Array.isArray(data.runs) ? data.runs : [];
+    const running = Array.isArray(data.running) ? data.running : [];
+    const ok = run => run.status === "completed";
+    const failed = runs.filter(run => run.status === "failed");
+    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    set("todayDate", "Every download started from the hub on " + formatIsoDateForDisplay(data.date || "")
+        + ", by a person or a timer.");
+    set("todayRuns", String(runs.length));
+    set("todaySaved", String(runs.filter(run => ok(run) && run.file_path).length));
+    set("todayFailed", String(failed.length));
+    set("todayFailedNote", failed.length ? "need a look" : "all good");
+    set("todayRunning", String(running.length));
+    set("todayRunningNote", running.length
+        ? running.map(job => job.label + " " + (TODAY_OPERATIONS[job.operation] || job.operation || "")).join(", ")
+        : "nothing running");
+    body.innerHTML = "";
+    if (!runs.length) {
+        const td = body.insertRow().insertCell();
+        td.colSpan = 7;
+        td.className = "empty-cell";
+        td.textContent = "Nothing has run today yet.";
+        return;
+    }
+    runs.forEach(run => {
+        const tr = body.insertRow();
+        tr.dataset.state = run.status;
+        const cell = text => { const td = tr.insertCell(); td.textContent = text; return td; };
+        cell(liveTime(run.finished_at) || "–");
+        const what = cell((run.label || run.provider) + " · " + (TODAY_OPERATIONS[run.operation] || run.operation)
+            + (run.account ? " · " + run.account : ""));
+        if (run.started_by) {
+            const by = document.createElement("small");
+            by.className = "today-by";
+            by.textContent = "by " + run.started_by;
+            what.append(by);
+        }
+        const dates = run.date_from ? formatIsoDateForDisplay(run.date_from)
+            + (run.date_to && run.date_to !== run.date_from ? " to " + formatIsoDateForDisplay(run.date_to) : "") : "–";
+        cell(dates);
+        const result = tr.insertCell();
+        const pill = document.createElement("span");
+        pill.className = "apis-pill";
+        pill.dataset.state = ok(run) ? "saved" : run.status === "skipped" ? "skipped" : "failed";
+        pill.textContent = ok(run) ? (run.file_path ? "Saved" : "Downloaded") : run.status === "skipped" ? "Skipped" : "Failed";
+        result.append(pill);
+        cell(run.row_count ? Number(run.row_count).toLocaleString("en-IN") : "–");
+        const file = tr.insertCell();
+        if (run.file_path) {
+            const name = document.createElement("span");
+            name.className = "today-file";
+            name.textContent = run.file_name || run.file_path;
+            file.append(name);
+            if (run.file_exists) file.append(reportActionButtons(run.file_path));
+            else { const gone = document.createElement("small"); gone.textContent = " (not found now)"; file.append(gone); }
+        } else file.textContent = "–";
+        cell(run.status === "failed" ? (run.detail || "Failed.") : (run.detail || ""));
+    });
+}
+
+document.getElementById("todayRefresh")?.addEventListener("click", () => loadToday());
+
+/* ---------- "OTP NEEDED" WARNING BEFORE A RUN ---------- */
+
+// Rechargepee, YePe and GoyalPay can ask for a login OTP. The bot keeps each portal's
+// sign-in after the first OTP, so the warning shows only when this PC has no recent one.
+const OTP_PORTALS = ["rpee", "yepe", "goyalpay"];
+
+async function warnOtpBefore(providers) {
+    const asked = [...new Set(providers)].filter(p => OTP_PORTALS.includes(p));
+    if (!asked.length) return;
+    try {
+        const response = await fetch("/api/providers/otp-check?providers=" + encodeURIComponent(asked.join(",")),
+            { cache: "no-store" });
+        if (!response.ok) return;
+        const portals = (await response.json()).portals || {};
+        const needed = asked.filter(p => portals[p] && !portals[p].remembered).map(p => portals[p].label);
+        if (!needed.length) return;
+        showPopupCard("OTP may be needed · " + needed.join(", "),
+            "Keep the phone with that number ready. The bot checks Gmail first; if it can't find the code, "
+            + "open the bot's Chrome from the taskbar and type the OTP within 90 seconds. After that the portal "
+            + "remembers this PC.", true, true);
+    } catch {}  // a warning must never stop the run
 }
 
 /* ---------- START / END TIMES IN THE LIVE SUMMARIES ---------- */
@@ -1970,7 +2095,7 @@ function flushIdPopups(state, label) {
 
 
 // Every status a script reports for an ID that worked (MROBO Purchase says DOWNLOADED).
-const ID_OK_STATUSES = ["SUCCESS", "CLICKED", "SAVED", "COMPLETED", "DONE", "UPDATED", "DOWNLOADED"];
+const ID_OK_STATUSES = ["SUCCESS", "CLICKED", "SAVED", "COMPLETED", "DONE", "UPDATED", "DOWNLOADED", "NO PURCHASES"];
 
 
 function showIdPopup(label, account, retried = false) {
@@ -1989,7 +2114,7 @@ function showIdPopup(label, account, retried = false) {
 
 
 // Last pop-up of a MROBO / RealROBO run: every ID done and the centralized file made.
-function showCentralizedPopup(label, accounts, fileName = "") {
+function showCentralizedPopup(label, accounts, fileName = "", path = "") {
     const total = accounts.length;
     const good = accounts.filter(a => ID_OK_STATUSES
         .includes(String(a.status || "").toUpperCase()) && !a.error).length;
@@ -1998,13 +2123,15 @@ function showCentralizedPopup(label, accounts, fileName = "") {
         (total ? `${good} of ${total} IDs saved and centralized` : "Centralized")
             + (fileName ? ` · ${fileName}` : ""),
         total > 0 && good < total,
-        true
+        true,
+        0,
+        openReportActions(path)
     );
 }
 
 
 // A pop-up for each sheet or report saved (they stack during a bulk download).
-function showApiSavedPopup(name, accounts = [], savedTitle = "Sheet saved", unit = "ID", final = false) {
+function showApiSavedPopup(name, accounts = [], savedTitle = "Sheet saved", unit = "ID", final = false, path = "") {
     const rows = accounts.reduce((sum, a) => sum + (Number(a.rows) || 0), 0);
     const problems = accounts.filter(a => a.error);
     showPopupCard(
@@ -2012,12 +2139,55 @@ function showApiSavedPopup(name, accounts = [], savedTitle = "Sheet saved", unit
         name + (rows ? ` · ${rows.toLocaleString("en-IN")} rows` : "")
             + (problems.length ? ` · ${problems.length} ${unit}${problems.length === 1 ? "" : "s"} failed` : ""),
         problems.length > 0,
-        final
+        final,
+        0,
+        openReportActions(path)
     );
 }
 
 
-function showPopupCard(heading, detail, warn = false, final = false, duration = 0) {
+// "Open file" / "Open folder" for a saved report: the hub opens it on this PC
+// (Excel, or File Explorer with the file selected).
+async function openReport(path, what = "file") {
+    if (!path) return;
+    try {
+        const response = await fetch("/api/files/open", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ path, what }),
+            cache: "no-store"
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not open it.");
+    } catch (error) {
+        showPopupCard(what === "folder" ? "Could not open the folder" : "Could not open the file", error.message, true);
+    }
+}
+
+function openReportActions(path) {
+    if (!path) return [];
+    return [
+        { label: "Open file", run: () => openReport(path, "file") },
+        { label: "Open folder", run: () => openReport(path, "folder") }
+    ];
+}
+
+function reportActionButtons(path, className = "report-open-actions") {
+    const wrap = document.createElement("span");
+    wrap.className = className;
+    openReportActions(path).forEach(action => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "report-open-button";
+        button.textContent = action.label;
+        button.title = path;
+        button.addEventListener("click", action.run);
+        wrap.append(button);
+    });
+    return wrap;
+}
+
+function showPopupCard(heading, detail, warn = false, final = false, duration = 0, actions = []) {
     let stack = document.getElementById("apiPopups");
     if (!stack) {
         stack = document.createElement("div");
@@ -2038,6 +2208,18 @@ function showPopupCard(heading, detail, warn = false, final = false, duration = 
     const line = document.createElement("span");
     line.textContent = detail;
     text.append(title, line);
+    if (actions.length) {
+        const bar = document.createElement("span");
+        bar.className = "api-popup-actions";
+        actions.forEach(action => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = action.label;
+            button.addEventListener("click", action.run);
+            bar.append(button);
+        });
+        text.append(bar);
+    }
     const close = document.createElement("button");
     close.type = "button";
     close.className = "api-popup-close";
@@ -2217,7 +2399,7 @@ const providerDownloadResultColumns = [
     { label: "Status", field: "status" },
     { label: "Rows", field: "rows" },
     { label: "File", field: "filename" },
-    { label: "Error", field: "error" }
+    { label: "Error / note", field: "error" }
 ];
 
 const providerUpdateResultColumns = [
@@ -2248,8 +2430,35 @@ function clearProviderAccountResults(panel) {
 function providerAccountState(account) {
     const status = String(account.status || "").toUpperCase();
     if (account.error || /FAIL|ERROR|NOT|MISSING|UNSUPPORTED|INVALID/.test(status)) return "failed";
-    if (["SUCCESS", "CLICKED", "SAVED", "COMPLETED", "DONE", "UPDATED", "DOWNLOADED"].includes(status)) return "saved";
+    if (["SUCCESS", "CLICKED", "SAVED", "COMPLETED", "DONE", "UPDATED", "DOWNLOADED", "NO PURCHASES"].includes(status)) return "saved";
     return status ? "running" : "waiting";
+}
+
+// "Attempted: Airtel: CLICKED; Vodafone: FAILED; Clicked: Airtel" -> one small chip per
+// operator (green when clicked, red otherwise), instead of a long line of text.
+function operatorChips(text) {
+    const value = String(text || "");
+    let pairs = [];
+    const attempted = value.match(/^Attempted:\s*(.*?)(?:;\s*Clicked:.*)?$/i);
+    const completed = value.match(/^Completed:\s*(.*)$/i);
+    if (attempted) {
+        pairs = attempted[1].split(";").map(part => part.split(":").map(t => t.trim())).filter(([name]) => name);
+    } else if (completed) {
+        if (/^none$/i.test(completed[1].trim())) return null;
+        pairs = completed[1].split(",").map(name => [name.trim(), "CLICKED"]).filter(([name]) => name);
+    }
+    if (!pairs.length) return null;
+    const wrap = document.createElement("span");
+    wrap.className = "op-chips";
+    pairs.forEach(([name, state = ""]) => {
+        const ok = /CLICKED|DONE|SUCCESS|COMPLETED/i.test(state);
+        const chip = document.createElement("span");
+        chip.className = "op-chip" + (ok ? "" : " op-chip-bad");
+        chip.textContent = (ok ? "✓ " : "✕ ") + name + (ok || !state ? "" : " · " + state.toLowerCase());
+        chip.title = name + ": " + (state || "not clicked");
+        wrap.append(chip);
+    });
+    return wrap;
 }
 
 function renderProviderAccountResults(
@@ -2374,8 +2583,15 @@ function renderProviderAccountResults(
                 const pill = document.createElement("span");
                 pill.className = "apis-pill";
                 pill.dataset.state = states[index];
-                pill.textContent = statusText[states[index]];
+                // An ID that simply had no purchases that day is not an error.
+                const noPurchases = String(account.status || "").toUpperCase() === "NO PURCHASES";
+                pill.textContent = noPurchases ? "No purchases" : statusText[states[index]];
                 cell.append(pill);
+            } else if (column.field === "error" && !value && account.details
+                && !columns.some(other => other.field === "details")) {
+                cell.textContent = String(account.details);
+            } else if (column.field === "details" && operatorChips(value)) {
+                cell.append(operatorChips(value));
             } else if (column.field === "rows" && value !== undefined && value !== null && value !== "") {
                 cell.textContent = Number(value).toLocaleString("en-IN");
             } else if (column.time) {
@@ -2419,6 +2635,55 @@ async function saveProviderPurchaseSummary(label, accounts) {
     return name;
 }
 
+// The bot's own last log line -> a short, plain status line.
+// MROBO / RealROBO bots print their own lines (one ID after another, then one combined file).
+const ROBO_STEP_RULES = [
+    [/RETRY/i, "Trying the failed IDs once more…"],
+    [/^PROCESSING:|^ACCOUNT\b/i, "Starting this ID…"],
+    [/Opening M-Robotics|Opening RealRobo|Logging in|Username and password entered|Login submitted|PIN screen|PIN digits|Configuring location|location accepted|location permission/i, "Signing in…"],
+    [/Login completed|Opening Reports|Opening Stats|Stats page|Statistics page/i, "Signed in. Opening the report…"],
+    [/Selecting .*date|Selected requested date|Verifying selected|Requested date verified|export date confirmed|Selected date range|Setting the date/i, "Choosing the date…"],
+    [/Looking for Export|Exporting|Export has|Clicking Export/i, "Downloading the file from the portal…"],
+    [/Update Purchase menu|Clicking Update Purchase|Clicking .*\.\.\.$|Clicked /i, "Clicking Update Purchase…"],
+    [/REPORT DOWNLOADED|Saved file:|downloaded All purchase|^SUCCESS:|rows in r/i, "Downloaded. Moving to the next ID…"],
+    [/Resetting .*session|session reset|cookie cleanup|storage cleanup/i, "Signing out before the next ID…"],
+    [/CONSOLIDAT|CENTRALIZ|Centralized|^Reading|ACCOUNT-WISE|Numeric text|Verification/i, "Building the combined file…"],
+];
+
+function friendlyStep(line, provider = "") {
+    const text = String(line || "").trim();
+    if (!text) return "";
+    if (provider === "mrobo" || provider === "realrobo") {
+        for (const [pattern, friendly] of ROBO_STEP_RULES) if (pattern.test(text)) return friendly;
+        return text.length > 110 ? text.slice(0, 107) + "…" : text;
+    }
+    const rules = [
+        [/Gmail opened for the OTP|reading it from Gmail/i, "Waiting for the login OTP email (up to 90 seconds)…"],
+        [/asked for a login OTP/i, "The portal asked for an OTP…"],
+        [/is open in Excel/i, "The day's file is open in Excel: close it so the sheet can be saved"],
+        [/Signed in to|Login completed|Already signed in/i, "Signed in. Opening the report…"],
+        [/Logging in|Login submitted|Browser location set|Configuring location/i, "Signing in…"],
+        [/clicking Search|searches slowly|Opening Reports|report opened/i, "Searching the report…"],
+        [/Clicking Export|waiting up to .* send the file|Export button/i, "Downloading the file from the portal…"],
+        [/rows downloaded|Portal file saved|downloaded .* for/i, "Downloaded. Saving into the day's workbook (can take 1–3 minutes)…"],
+        [/waiting sheet|Saved to sheet|rows on sheet/i, "Saved on its sheet. Finishing…"],
+        [/CENTRALIZ|Dates changed from text/i, "Building the combined file…"],
+        [/RETRY/i, "Trying the failed IDs once more…"],
+    ];
+    for (const [pattern, friendly] of rules) if (pattern.test(text)) return friendly;
+    return text.length > 110 ? text.slice(0, 107) + "…" : text;
+}
+
+
+// "ID 3 of 12 · Mr Sahil: Signing in…" (the ID is left out once the bot is past the IDs).
+function liveStepText(job, provider) {
+    const step = friendlyStep(job.step || "", provider);
+    if (!step) return "";
+    const who = job.step_account || "";
+    return who && !/combined file|failed IDs/i.test(step) ? who + ": " + step : step;
+}
+
+
 async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
     const providerName = (payload.account && (operation === "transactions" || operation === "ocpm") && panel.querySelector("h2")?.textContent) || { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI", prorecharge: "Roam All ProRecharge" }[provider] || provider;
     const reportName = {
@@ -2454,6 +2719,7 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
 
     const jobUrl = "/api/providers/downloads/jobs/" + encodeURIComponent(started.job_id);
     let alertsShown = 0;
+    let reportPath = "";  // full path of the saved report (Open file / Open folder)
     while (true) {
         await new Promise(resolve => setTimeout(resolve, 900));
         if (panel.dataset.skipNow) {  // Skip pressed and the hub stopped this API's bot: move on now
@@ -2477,9 +2743,14 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
         );
         // Live rows for the APIs page bulk summary table.
         panel.dispatchEvent(new CustomEvent("api-live", { detail: Array.isArray(job.accounts) ? job.accounts : [] }));
-        // Provider pages show only the results table while running (no progress line).
-        status.textContent = panel.closest(".provider-page") ? "" : resultTitle + " in progress. "
-            + (job.completed_accounts || 0) + " account result(s) received.";
+        // The bot's latest step (e.g. "Signing in…", "Saving to API 24-12-2026.xlsx"), so a
+        // long step never looks frozen.
+        const step = liveStepText(job, provider);
+        panel.dispatchEvent(new CustomEvent("api-step", { detail: step }));
+        if (step) status.hidden = false;
+        status.textContent = step ? "Now: " + step
+            : (panel.closest(".provider-page") ? "Starting…" : resultTitle + " in progress. "
+                + (job.completed_accounts || 0) + " account result(s) received.");
         const alerts = Array.isArray(job.alerts) ? job.alerts : [];
         alerts.slice(alertsShown).forEach(showJobAlert);
         alertsShown = Math.max(alertsShown, alerts.length);
@@ -2491,7 +2762,7 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
             }
             throw new Error(detail);
         }
-        if (job.status === "completed") break;
+        if (job.status === "completed") { reportPath = job.report_file || ""; break; }
         if (job.status === "skipped") {
             const skipped = new Error(job.detail || "Skipped.");
             skipped.skipped = true;
@@ -2503,6 +2774,12 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
     }
 
     const fileResponse = await fetch(jobUrl + "/file", { cache: "no-store" });
+    if (payload.defer_save && fileResponse.ok
+        && (fileResponse.headers.get("Content-Type") || "").includes("json")) {
+        // Bulk run: the sheet waits and the day's workbook is written once at the end.
+        const result = await fileResponse.json().catch(() => ({}));
+        if (result.deferred) return { deferred: true, name: "", detail: result.detail || "" };
+    }
     if (!fileResponse.ok) {
         const result = await fileResponse.json().catch(() => ({}));
         throw new Error(typeof result.detail === "string" ? result.detail : "The completed workbook could not be downloaded.");
@@ -2513,9 +2790,11 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
     const filename = filenameMatch
         ? decodeURIComponent(filenameMatch[1].replace(/"/g, ""))
         : provider + "_" + operation + ".xlsx";
-    return new File([blob], filename, {
+    const saved = new File([blob], filename, {
         type: blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     });
+    saved.reportPath = reportPath;
+    return saved;
 }
 
 async function downloadPurchaseReport(button, mode, status) {
@@ -2552,7 +2831,7 @@ async function downloadPurchaseReport(button, mode, status) {
         status.textContent = "";  // no success line: the results table shows each account
         addAudit("Purchase Report Download", label + " · " + formatIsoDateForDisplay(fromDate));
         watch.flush();
-        showCentralizedPopup(label + " Purchase Report", watch.accounts, file.name);
+        showCentralizedPopup(label + " Purchase Report", watch.accounts, file.name, file.reportPath);
     } catch (error) {
         status.textContent = error.message;
     } finally {
@@ -2619,8 +2898,10 @@ async function runProviderPurchaseUpdate(button, panel, status) {
             );
             watch.update(Array.isArray(job.accounts) ? job.accounts : []);
             if (job.status === "running") {
-                // No running progress line under the button; the results table shows progress.
-                status.textContent = "";
+                // The bot's current ID and step, so a long run never looks frozen.
+                const step = liveStepText(job, provider);
+                status.hidden = !step;
+                status.textContent = step ? "Now: " + step : "";
                 continue;
             }
             // No status line and no summary file: the results table above is the only output.
@@ -2713,7 +2994,7 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
             addAudit(isDataExport ? "Provider export fetched" : "Provider Statistics fetched", label + " · " + file.name);
             watch.flush();
             showCentralizedPopup(`${label} ${isDataExport ? "Export" : "Statistics"} ${formatIsoDateForDisplay(currentDate)}`,
-                watch.accounts, file.name);
+                watch.accounts, file.name, file.reportPath);
             watch.seen.clear();  // the next date's accounts pop up again
             fetchedCount += 1;
             if (currentDate === requestEnd) break;
@@ -4096,6 +4377,15 @@ hubHelpPanel.addEventListener("keydown", event => {
     }
 });
 
+// Almost every run is for the previous day, so the download dates start at yesterday
+// (this PC's date). Any date can still be picked.
+function yesterdayIso() {
+    const day = new Date();
+    day.setDate(day.getDate() - 1);
+    return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+}
+document.querySelectorAll('#apis-from, input[type="date"][id^="mrobo-"], input[type="date"][id^="realrobo-"]')
+    .forEach(input => { if (!input.value) input.value = yesterdayIso(); });
 setupCustomDatePickers(document);
 
 /* Dedicated provider workspaces */
@@ -4252,6 +4542,16 @@ function setupApisBatch() {
             + (skippedCount ? `<span><b>${skippedCount}</b> skipped</span>` : "")
             + `<span><b>${rows.length - done - bad - skippedCount}</b> to go</span>`;
         head.append(title, stats);
+        if (finished && bad && !providerWorkspaceBusy) {
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "apis-retry-failed";
+            retry.dataset.retryFailed = "1";
+            retry.textContent = `Retry failed only (${bad})`;
+            retry.title = "Run again only the APIs that were not saved";
+            head.append(retry);
+        }
+        if (finished && lastBulkWorkbook && !providerWorkspaceBusy) head.append(reportActionButtons(lastBulkWorkbook));
         const bar = document.createElement("div");
         bar.className = "apis-progress";
         const fill = document.createElement("span");
@@ -4341,11 +4641,18 @@ function setupApisBatch() {
     summary.addEventListener("click", event => {
         const button = event.target.closest("[data-skip-index]");
         if (button) skipBulkRow(Number(button.dataset.skipIndex));
+        if (event.target.closest("[data-retry-failed]")) {
+            const failed = bulkRows.filter(r => r.state === "failed" && r.button).map(r => r.key);
+            if (failed.length) runBulk(lastBulkOperation, failed);
+        }
     });
 
     const ocpmRun = document.getElementById("apisOcpmRun");
-    const runBulk = async (operation) => {
+    let lastBulkOperation = "transactions";
+    let lastBulkWorkbook = "";  // full path of the day's workbook the last bulk run saved
+    const runBulk = async (operation, onlyKeys = null) => {
         const ocpm = operation === "ocpm";
+        lastBulkOperation = operation;
         if (workspaceRole() !== "employee") return;
         if (!providerWorkspaceBusy) bulkIsOcpm = ocpm;
         status.hidden = false;
@@ -4353,7 +4660,8 @@ function setupApisBatch() {
             status.textContent = "Another download is still running.";
             return;
         }
-        const chosen = boxes().filter(b => b.checked).map(b => b.value);
+        // "Retry failed only" passes the APIs that were not saved; otherwise the ticked APIs.
+        const chosen = onlyKeys || boxes().filter(b => b.checked).map(b => b.value);
         if (!chosen.length) {
             status.textContent = "Select at least one API.";
             return;
@@ -4367,6 +4675,8 @@ function setupApisBatch() {
             return { key, button, name: button ? apiName(button) : key, state: "waiting", rows: "", details: "" };
         });
         bulkRows = rows;
+        lastBulkWorkbook = "";
+        warnOtpBefore(rows.map(r => r.key.split(":")[0]));
         renderSummary(rows);
         summary.scrollIntoView({ behavior: "smooth", block: "nearest" });
         providerWorkspaceBusy = true;
@@ -4396,15 +4706,27 @@ function setupApisBatch() {
                     row.details = accounts.map(a => a.error || a.details || a.status).filter(Boolean).join("; ");
                     renderSummary(rows);
                 };
+                // The bot's current step under Details while it runs (until it reports an ID result).
+                const onStep = event => {
+                    if (row.state !== "running" || (row.accounts && row.accounts.length)) return;
+                    if (event.detail && row.details !== event.detail) { row.details = event.detail; renderSummary(rows); }
+                };
                 panel.addEventListener("api-live", onLive);
-                const file = await downloadProviderTransactions(row.button, panel, panelStatus, { saveFile: false, operation });
+                panel.addEventListener("api-step", onStep);
+                const file = await downloadProviderTransactions(row.button, panel, panelStatus,
+                    { saveFile: false, operation, deferSave: !ocpm });
                 panel.removeEventListener("api-live", onLive);
+                panel.removeEventListener("api-step", onStep);
                 row.finishedAt = new Date();
                 delete panel.dataset.skipNow;
                 delete panel.dataset.afterSkip;
                 if (row.skipRequested && !file) {
                     row.state = "skipped";
                     row.details = "Skipped by you.";
+                } else if (file && file.deferred) {
+                    row.state = "saved";
+                    row.deferred = true;
+                    row.details = "Downloaded · goes into the day's file at the end of this run";
                 } else if (file) {
                     row.state = "saved";
                     row.details = row.details || (ocpm ? "Saved in the Balance workbook" : "Saved on its sheet");
@@ -4415,6 +4737,33 @@ function setupApisBatch() {
                 }
                 renderSummary(rows);
             }
+            // One save for every downloaded API, instead of rewriting the large file after each one.
+            const waiting = rows.filter(r => r.deferred && r.state === "saved");
+            if (waiting.length) {
+                status.textContent = `Saving ${waiting.length} sheet(s) into the day's workbook in one go (can take a few minutes)…`;
+                run.textContent = "Saving…";
+                waiting.forEach(r => { r.details = "Saving into the day's file…"; });
+                renderSummary(rows);
+                try {
+                    const response = await fetch("/api/providers/downloads/flush", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/x-www-form-urlencoded", "X-APIs-Password": apisAccessPassword },
+                        body: new URLSearchParams({ date_from: dateInput.value, date_to: dateInput.value }),
+                        cache: "no-store"
+                    });
+                    const result = await response.json().catch(() => ({}));
+                    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "The day's workbook could not be saved.");
+                    workbook = { name: result.file || "", reportPath: result.path || "" };
+                    waiting.forEach(r => { r.details = "Saved on its sheet"; });
+                } catch (error) {
+                    waiting.forEach(r => {
+                        r.state = "failed";
+                        r.details = "Downloaded, but not saved into the day's file: " + error.message
+                            + " Close the file if it is open, then press Retry failed only.";
+                    });
+                }
+                renderSummary(rows);
+            }
         } finally {
             providerWorkspaceBusy = false;
             if (ocpmRun) { ocpmRun.disabled = false; ocpmRun.textContent = "Fetch Balance"; }
@@ -4422,6 +4771,7 @@ function setupApisBatch() {
             refresh();
         }
         // Bulk saves into the day's workbook on Z: (1. Reports\<year>\<MM.Month>\API) only: no separate download.
+        lastBulkWorkbook = (workbook && workbook.reportPath) || "";
         renderSummary(rows, true);
         saveApiLiveSummary(ocpm ? "Balance fetch" : "Bulk download", dateInput?.value || "", rows.map(r => ({
             api: r.name, accounts: r.accounts || [], status: r.state, details: r.details,
@@ -4438,10 +4788,10 @@ function setupApisBatch() {
             skippedCount ? `${skippedCount} skipped` : ""].filter(Boolean).join(" · "));
         if (ocpm) {
             showPopupCard("Balance fetch · Completed", `${savedCount} of ${rows.length} APIs saved in ${workbook ? workbook.name : "the Balance workbook"} (1. Reports\\…\\API)`,
-                savedCount < rows.length, true);
+                savedCount < rows.length, true, 0, openReportActions(lastBulkWorkbook));
         } else {
             showPopupCard("Bulk download · Completed", `${savedCount} of ${rows.length} APIs saved as sheets in ${workbook ? workbook.name : "the day's workbook"} (Z:\\1. Reports\\…\\API)`,
-                savedCount < rows.length, true);
+                savedCount < rows.length, true, 0, openReportActions(lastBulkWorkbook));
         }
     };
     run.addEventListener("click", () => runBulk("transactions"));
@@ -4542,7 +4892,7 @@ async function runSingleIdDownload(panel) {
             + (mode === "merge" ? "added to centralized" : "separate"));
         watch.flush();
         showCentralizedPopup(`${label} ${reportName} · ${idName}`
-            + (mode === "merge" ? " · added to centralized" : " · separate sheet"), watch.accounts, file.name);
+            + (mode === "merge" ? " · added to centralized" : " · separate sheet"), watch.accounts, file.name, file.reportPath);
     } catch (error) {
         status.textContent = error.message;
     } finally {

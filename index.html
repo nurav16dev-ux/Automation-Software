@@ -174,6 +174,11 @@
                 <span>Overview</span>
             </button>
 
+            <button class="nav-item" data-page="today">
+                <span class="nav-icon" aria-hidden="true">☀</span>
+                <span>Today</span>
+            </button>
+
             <button class="nav-item" data-page="history">
                 <span class="nav-icon">◷</span>
                 <span>Processing History</span>
@@ -606,6 +611,31 @@
  <div class="panel"><h2>Roam All JRI</h2><p>Transactions (Success) and Corporate Card (Withdrawals)</p><div class="provider-actions"><button class="primary-button" type="button" data-transactions-provider="jri" data-transactions-account="01" data-provider-operation="transactions">Download Transactions and Card</button></div><p role="status" aria-live="polite"></p></div>
 <div class="panel"><h2>Roam All JRI New</h2><p>Transactions (Success) and Corporate Card (Withdrawals)</p><div class="provider-actions"><button class="primary-button" type="button" data-transactions-provider="jri" data-transactions-account="02" data-provider-operation="transactions">Download Transactions and Card</button></div><p role="status" aria-live="polite"></p></div>
  </div></section>
+
+            <!-- TODAY PAGE: what ran today, what failed, which files were saved -->
+            <section class="page" id="page-today">
+                <div class="page-heading">
+                    <div>
+                        <h1>Today</h1>
+                        <p id="todayDate">Every download started from the hub today, by a person or a timer.</p>
+                    </div>
+                    <button type="button" class="secondary-button" id="todayRefresh">Refresh</button>
+                </div>
+                <div class="stats-grid today-stats">
+                    <div class="stat-card"><div class="stat-top"><span class="stat-label">Ran today</span><span class="stat-icon blue">▤</span></div><h2 id="todayRuns">–</h2><span class="stat-note">downloads finished</span></div>
+                    <div class="stat-card"><div class="stat-top"><span class="stat-label">Saved</span><span class="stat-icon green">✓</span></div><h2 id="todaySaved">–</h2><span class="stat-note">files written</span></div>
+                    <div class="stat-card"><div class="stat-top"><span class="stat-label">Failed</span><span class="stat-icon orange">⚠</span></div><h2 id="todayFailed">–</h2><span class="stat-note warning-note" id="todayFailedNote">need a look</span></div>
+                    <div class="stat-card"><div class="stat-top"><span class="stat-label">Running now</span><span class="stat-icon purple">▶</span></div><h2 id="todayRunning">–</h2><span class="stat-note" id="todayRunningNote">nothing running</span></div>
+                </div>
+                <div class="panel">
+                    <h2>What ran today</h2>
+                    <p class="schedule-note" id="todayNote">Newest first. Open a saved file straight from here.</p>
+                    <div class="table-responsive"><table class="schedule-table today-table">
+                        <thead><tr><th>Finished</th><th>Download</th><th>Report date</th><th>Result</th><th>Rows</th><th>File</th><th>Details</th></tr></thead>
+                        <tbody id="todayRows"><tr><td colspan="7" class="empty-cell">Loading…</td></tr></tbody>
+                    </table></div>
+                </div>
+            </section>
 
             <!-- HISTORY PAGE -->
             <section class="page" id="page-history">

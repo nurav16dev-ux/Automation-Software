@@ -91,6 +91,7 @@ def load_accounts():
     skipped = []
     shared_pin = (os.getenv("MROBOTICS_PASSKEY") or "").strip()
     account_15_pin = (os.getenv("ACCOUNT_15_PASSKEY") or "").strip()
+    account_15_pin = account_15_pin or shared_pin  # Account 15 uses the shared PIN unless ACCOUNT_15_PASSKEY is set
     for number in range(1, MAX_ACCOUNT_SLOTS + 1):
         account_id = f"{number:02d}"
         username = (os.getenv(f"ACCOUNT_{account_id}_USERNAME") or "").strip()
@@ -103,7 +104,7 @@ def load_accounts():
                 f"Account_{account_id} needs both a username and password."
             )
         pin = account_15_pin if number == 15 else shared_pin
-        pin_name = "ACCOUNT_15_PASSKEY" if number == 15 else "MROBOTICS_PASSKEY"
+        pin_name = "ACCOUNT_15_PASSKEY" if number == 15 and os.getenv("ACCOUNT_15_PASSKEY") else "MROBOTICS_PASSKEY"
         if not pin:
             raise RuntimeError(f"Missing {pin_name} for configured Account_{account_id}.")
         validate_pin(pin, pin_name)
