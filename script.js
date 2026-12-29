@@ -780,7 +780,7 @@ function escapeHTML(value) {
 // Generated Reports). Set this to true to keep them again.
 const STORE_REPORTS_IN_LIBRARY = false;
 
-const COMING_SOON_PAGES = ["rbdata", "summary", "stock", "purchase", "sales", "exceptions", "approvals", "files"];
+const COMING_SOON_PAGES = ["rbdata", "summary", "purchase", "sales", "exceptions", "approvals", "files"];
 
 // The Overview number cards (Files Processed, Reports Available, Open Exceptions, Pending Approvals)
 // are hidden for now. Set this to true to show them again.
@@ -3276,6 +3276,43 @@ async function generatePurchaseDailyReview(event) {
 
 processBtn.addEventListener("click", simulateProcessing);
 
+/* Daily Stock result card: what was made, where it was saved, and what to check. */
+function showStockResult(box, info) {
+    const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    };
+    const [hh, mm] = String(info.cutoff || "").split(":").map(Number);
+    const cutoffLabel = Number.isFinite(hh) ? `${(hh % 12) || 12}${mm ? ":" + String(mm).padStart(2, "0") : ""} ${hh < 12 ? "AM" : "PM"}` : "";
+    const card = el("div", "stock-result");
+    const head = el("div", "stock-result-head");
+    head.append(el("span", "stock-result-tick", "✓"),
+        el("strong", "", `${cutoffLabel} report ready`.trim()),
+        el("span", "stock-result-run", info.runId ? `Run ${info.runId}` : ""));
+    card.append(head);
+    card.append(el("p", "stock-result-file", info.name));
+    card.append(el("p", "stock-result-where", "Saved to Desktop › Daily Stock Reports and to Generated Reports."));
+    const chips = el("div", "stock-result-chips");
+    const [mrobo, realrobo, bank] = info.rows;
+    [["MROBO rows", mrobo], ["RealROBO rows", realrobo], ["Bank entries", bank], ["Formulas corrected", info.fixes]]
+        .forEach(([label, value]) => {
+            if (value === undefined || value === "" || Number.isNaN(Number(value))) return;
+            const chip = el("span", "stock-result-chip");
+            chip.append(el("b", "", Number(value).toLocaleString()), document.createTextNode(" " + label));
+            chips.append(chip);
+        });
+    card.append(chips);
+    if (info.issueCount) {
+        card.append(el("p", "stock-result-note",
+            `${info.issueCount.toLocaleString()} cells show #N/A, #VALUE! or #REF!. They come from the previous report ` +
+            "(for example Yesterday diff or a missing Payment Details name). All other figures are calculated normally."));
+    }
+    box.className = "notice stock-result-box";
+    box.replaceChildren(card);
+}
+
 stockUpload.addEventListener("submit", async event => {
     event.preventDefault();
     if (workspaceRole() !== "employee") return;
@@ -3283,6 +3320,7 @@ stockUpload.addEventListener("submit", async event => {
     const message = document.getElementById("stockStatus");
     const fallback = document.getElementById("stockFallback");
     message.hidden = false;
+    message.className = "notice";
     fallback.replaceChildren();
     const isHubServer = location.protocol === "http:" && location.port === "8770"
         && ["127.0.0.1", "localhost"].includes(location.hostname);
@@ -3334,11 +3372,15 @@ stockUpload.addEventListener("submit", async event => {
         addAudit("Main Report generated", day + " · " + cutoff + " · " + label + (runId ? " · Run " + runId : ""));
         try {
             await saveReports([file], label);
-            message.textContent = issueCount
-                ? "Main Report saved, but " + issueCount + " formula issue(s) were recorded for review. Run " + runId + "."
-                : preview
-                ? "Bank preview saved to Generated Reports. " + bankMessage
-                : "Main Report saved to Generated Reports.";
+            if (preview) {
+                message.textContent = "Bank preview saved to Generated Reports. " + bankMessage;
+            } else {
+                showStockResult(message, {
+                    name, runId, issueCount, cutoff,
+                    rows: (response.headers.get("X-Report-Rows") || "").split(","),
+                    fixes: Number(response.headers.get("X-Formula-Fixes") || 0)
+                });
+            }
         } catch {
             message.textContent = "Main Report generated. The browser could not save it in Generated Reports.";
             const download = document.createElement("button");

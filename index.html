@@ -116,7 +116,10 @@
                     <h1 tabindex="-1">Admin report library</h1>
                     <p>View and download reports published by employees.</p>
                 </div>
-                <button type="button" class="primary-button" data-page="credentials">Provider Credentials</button>
+                <div class="formula-rules-heading-actions">
+                    <button type="button" class="secondary-button" data-page="formula-rules">Formula Rules</button>
+                    <button type="button" class="primary-button" data-page="credentials">Provider Credentials</button>
+                </div>
             </div>
             <div class="panel admin-users" id="adminUsers">
                 <div class="admin-users-head">
@@ -130,6 +133,17 @@
                 </table></div>
             </div>
             <div class="report-library" id="adminLibrary" aria-live="polite"></div>
+        </section>
+        <section class="page" id="page-formula-rules">
+            <div class="page-heading">
+                <div>
+                    <h1>Formula Rules</h1>
+                    <p>The Main Report formulas the Daily Stock Report writes on every 12, 2, 4 and 6 PM run. Rules follow the party name in column G.</p>
+                </div>
+                <button type="button" class="secondary-button" data-page="admin-dashboard">← Admin Dashboard</button>
+            </div>
+            <p class="credential-settings-status" id="formulaRulesStatus" role="status" aria-live="polite" hidden></p>
+            <div id="formulaRulesBody"><div class="panel">Enter the page password to see the rules.</div></div>
         </section>
         <section class="page" id="page-credentials">
             <div class="page-heading">
@@ -532,9 +546,7 @@
                     <label class="form-label" for="stockCutoff">Report cutoff</label>
                     <select id="stockCutoff" name="cutoff_time" class="form-select" required>
                         <option value="">Select cutoff</option>
-                        <option value="10:00">10:00 AM</option>
                         <option value="12:00">12:00 PM</option>
-                        <option value="14:00">2:00 PM</option>
                         <option value="16:00">4:00 PM</option>
                         <option value="18:00">6:00 PM</option>
                     </select>
@@ -881,6 +893,7 @@
 
 <script src="qrcode.js"></script>
 <script src="script.js"></script>
+<script src="formula_rules_page.js"></script>
 
 </body>
 </html>

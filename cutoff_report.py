@@ -25,6 +25,7 @@ from zipfile import BadZipFile, ZipFile
 from openpyxl import load_workbook
 
 from hdfc_dashboard import EXCEL_JOB
+from formula_rules import load_rules, planned_formulas
 from purchase_tracker import statement_date
 
 BASE = Path(__file__).resolve().parent
@@ -150,10 +151,12 @@ def bank_rows(content, day, cutoff=None):
             if stamp is None:
                 continue
             if stamp >= cutoff:
+                # Cut only when the statement goes past the cutoff; a statement
+                # downloaded before the cutoff is used whole.
+                if last is not None:
+                    result = result[:last + 1]
                 break
             last = index
-        if last is not None:
-            result = result[:last + 1]
     return result
 
 
@@ -200,8 +203,12 @@ def previous_layout(content, day):
     return mrobo_first, bank_first
 
 
-def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None):
-    """Return (workbook bytes, stats). ``uploads`` holds the original upload bytes."""
+def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None, rules=None):
+    """Return (workbook bytes, stats). ``uploads`` holds the original upload bytes.
+
+    ``rules`` are the Main Report formula rules; by default they are read from
+    PostgreSQL. With no rules, the previous report's formulas are kept as they are.
+    """
     previous = uploads.get("previous_report")
     if not previous:
         raise ValueError("Upload the previous cutoff's Daily Stock Report workbook.")
@@ -213,8 +220,14 @@ def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None):
         row[6] = {"oadate": oadate(day)}
     real = provider_rows(uploads["realrobo"], "RealROBO", REAL_HEADERS, REAL_REQUIRED, REAL_ALIASES, day)
     bank = bank_rows(uploads["payments"], day, cutoff_time)
+    if rules is None:
+        try:
+            rules = load_rules()
+        except Exception:  # database unavailable: fall back to the previous report's formulas
+            rules = []
+    plan, missing_parties, unruled_parties = planned_formulas(rules, previous) if rules else ([], [], [])
     payload = {"mrobo_first_row": mrobo_first, "bank_first_row": bank_first,
-               "mrobo": mrobo, "realrobo": real, "bank": bank}
+               "mrobo": mrobo, "realrobo": real, "bank": bank, "formulas": plan}
     if not EXCEL_JOB.acquire(blocking=False):
         raise ValueError("Excel is already generating a report. Try again when it finishes.")
     try:
@@ -240,6 +253,12 @@ def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None):
                 detail = (result.stderr or result.stdout or "").strip()[-3000:] or "No details were returned by Excel."
                 raise ValueError(f"Excel could not generate the report. {detail}")
             content = output.read_bytes()
+            fixes_file = Path(str(output) + ".fixes.json")
+            fixes = json.loads(fixes_file.read_text(encoding="utf-8-sig") or "[]") if fixes_file.is_file() else []
+            if isinstance(fixes, dict):
+                fixes = [fixes]
     finally:
         EXCEL_JOB.release()
-    return content, {"mrobo_rows": len(mrobo), "realrobo_rows": len(real), "bank_rows": len(bank)}
+    return content, {"mrobo_rows": len(mrobo), "realrobo_rows": len(real), "bank_rows": len(bank),
+                     "formula_rules": len(plan), "formula_fixes": fixes,
+                     "parties_without_rules": unruled_parties, "rules_without_party": missing_parties}

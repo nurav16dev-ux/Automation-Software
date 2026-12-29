@@ -112,9 +112,18 @@ def _json_value(value):
     return str(value)
 
 
+DESKTOP_COPY_DIR = Path.home() / "Desktop" / "Daily Stock Reports"
+
+
 def save_report_output(report_run_id: int, filename: str, content: bytes, run_dir: Path):
     path = run_dir / filename
     path.write_bytes(content)
+    # A copy for the team: Desktop\Daily Stock Reports (a failed copy never stops the run).
+    try:
+        DESKTOP_COPY_DIR.mkdir(parents=True, exist_ok=True)
+        (DESKTOP_COPY_DIR / filename).write_bytes(content)
+    except OSError:
+        pass
     with connect_db() as conn:
         conn.execute(
             "INSERT INTO app.report_outputs "

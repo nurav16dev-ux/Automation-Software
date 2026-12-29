@@ -57,6 +57,8 @@ from report_database import (
 )
 from cutoff_report import generate_cutoff_report
 from report_formulas import save_report_cells
+from formula_rules import save_fixes as save_formula_fixes
+from formula_rules_api import build_router as build_formula_rules_router
 import download_log  # path + summary of every download in app.hub_downloads
 from stock_upload_formats import EXCEL_EXTENSIONS, stock_workbook_bytes
 from purchase_tracker import UPLOAD_EXTENSIONS, daily_input_review, provider_inputs
@@ -854,6 +856,7 @@ def daily_stock(
             save_report_output(run_id, output_name, workbook, run_dir)
             issue_count = save_main_report_rows(run_id, workbook)
             save_report_cells(run_id, workbook)
+            formula_fixes = save_formula_fixes(run_id, stats.get("formula_fixes", []))
             finish_report_run(run_id, issue_count)
             return Response(
                 workbook,
@@ -865,6 +868,8 @@ def daily_stock(
                     "X-Report-Cutoff": cutoff_time.strftime("%H:%M"),
                     "X-Report-Issues": str(issue_count),
                     "X-Report-Rows": f"{stats['mrobo_rows']},{stats['realrobo_rows']},{stats['bank_rows']}",
+                    "X-Formula-Rules": str(stats.get("formula_rules", 0)),
+                    "X-Formula-Fixes": str(formula_fixes),
                     "Cache-Control": "no-store",
                 },
             )
@@ -2460,6 +2465,13 @@ def schedules_delete(schedule_id: int, request: Request):
     return {"ok": True}
 
 
+# Formula Rules page (Admin): locked with the Provider Credentials password.
+app.include_router(build_formula_rules_router(
+    require_provider_credentials_access,
+    lambda request: (_session(request) or {}).get("display_name") or (_session(request) or {}).get("username") or "Hub",
+))
+
+
 # Outermost: every /api/ call needs a signed-in browser, and each action is logged.
 app.add_middleware(hub_auth.HubSecurityMiddleware)
 
@@ -2485,6 +2497,7 @@ def frontend_asset(asset: str):
         "mrobo-logo.png",
         "realrobo-logo.png",
         "qrcode.js",
+        "formula_rules_page.js",
     }:
         raise HTTPException(404)
     return FileResponse(FRONTEND / asset, headers={"Cache-Control": "no-store"})

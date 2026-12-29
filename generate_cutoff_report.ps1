@@ -108,7 +108,42 @@ try {
             $bt.Range($bt.Cells.Item($formulaLast + 1, 8), $bt.Cells.Item($newLast, $lastColumn))) | Out-Null
     }
 
+    # --- Main Report formulas from the database rules (if any were sent).
+    $fixes = New-Object System.Collections.Generic.List[object]
+    $planned = @($payload.formulas)
+    if ($planned.Count) {
+        $main = $book.Worksheets.Item('Main Report')
+        foreach ($item in $planned) {
+            if ($null -eq $item -or -not $item.cell) { continue }
+            $cell = $main.Range([string]$item.cell)
+            $current = [string]$cell.Formula
+            if ($current -eq [string]$item.formula) { continue }
+            if (-not $cell.HasFormula -and -not [string]::IsNullOrEmpty($current)) {
+                # A typed value sits where the rule expects a formula: keep the person's entry.
+                $fixes.Add([pscustomobject]@{ cell = $item.cell; party = $item.party; old = $current; formula = $item.formula; action = 'kept_typed_value' })
+                continue
+            }
+            $rule = [string]$item.formula
+            if (-not $item.strict -and $current.StartsWith($rule) -and $current.Substring($rule.Length) -match '^(\s*[+-]\s*[\d.,]+)+\s*$') {
+                # Rule formula plus an amount added by hand (e.g. +1000000): keep it, but list it.
+                $fixes.Add([pscustomobject]@{ cell = $item.cell; party = $item.party; old = $current; formula = $item.formula; action = 'kept_manual_amount' })
+                continue
+            }
+            $cell.Formula = [string]$item.formula
+            $fixes.Add([pscustomobject]@{ cell = $item.cell; party = $item.party; old = $current; formula = $item.formula; action = 'reset' })
+        }
+    }
+    ConvertTo-Json -InputObject $fixes.ToArray() -Depth 3 -Compress | Set-Content -LiteralPath ($Output + '.fixes.json') -Encoding UTF8
+
+    # Show every row: a filter saved in the previous report (e.g. Requirement not blank)
+    # would otherwise hide most parties. The filter buttons stay.
+    foreach ($sheet in $book.Worksheets) {
+        try { if ($sheet.FilterMode) { $sheet.ShowAllData() } } catch { }
+    }
     $excel.CalculateFull()
+    # Save with automatic calculation, or Excel opens the report in Manual mode
+    # and crosses out every figure as out of date.
+    $excel.Calculation = -4105
     $book.SaveAs($Output, 52)
     [Console]::WriteLine('CUTOFF_REPORT_OK')
 }
