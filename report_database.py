@@ -3,6 +3,7 @@
 from datetime import date, datetime, time
 from hashlib import sha256
 import os
+import re
 from pathlib import Path
 from decimal import Decimal
 from io import BytesIO
@@ -112,24 +113,44 @@ def _json_value(value):
     return str(value)
 
 
-DESKTOP_COPY_DIR = Path.home() / "Desktop" / "Daily Stock Reports"
+REPORTS_ROOT = Path.home() / "Desktop" / "Daily Stock Reports"
 
 
-def save_report_output(report_run_id: int, filename: str, content: bytes, run_dir: Path):
-    path = run_dir / filename
+def report_folder(day) -> Path:
+    """Desktop\\Daily Stock Reports\\2026\\12 December\\30-12-2026"""
+    return REPORTS_ROOT / f"{day:%Y}" / f"{day:%m} {day:%B}" / f"{day:%d-%m-%Y}"
+
+
+def _free_path(folder: Path, filename: str) -> Path:
+    """Same name if it can be written; otherwise "name (2).xlsm" and so on (e.g. the old file is open in Excel)."""
+    path = folder / filename
+    stem, suffix, n = path.stem, path.suffix, 2
+    while True:
+        try:
+            with open(path, "ab"):
+                return path
+        except OSError:
+            path = folder / f"{stem} ({n}){suffix}"
+            n += 1
+            if n > 50:
+                raise
+
+
+def save_report_output(report_run_id: int, filename: str, content: bytes, run_dir: Path, day=None):
+    """The finished report is saved only on the Desktop, in a folder per year, month and day."""
+    if day is None:
+        match = re.search(r"(\d{2})-(\d{2})-(\d{4})", filename)
+        day = date(int(match[3]), int(match[2]), int(match[1])) if match else date.today()
+    folder = report_folder(day)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = _free_path(folder, filename)
     path.write_bytes(content)
-    # A copy for the team: Desktop\Daily Stock Reports (a failed copy never stops the run).
-    try:
-        DESKTOP_COPY_DIR.mkdir(parents=True, exist_ok=True)
-        (DESKTOP_COPY_DIR / filename).write_bytes(content)
-    except OSError:
-        pass
     with connect_db() as conn:
         conn.execute(
             "INSERT INTO app.report_outputs "
             "(report_run_id, filename, storage_key, sha256, file_size_bytes) "
             "VALUES (%s, %s, %s, %s, %s)",
-            (report_run_id, filename, path.relative_to(BASE).as_posix(),
+            (report_run_id, path.name, str(path),
              sha256(content).hexdigest(), len(content)),
         )
     return path

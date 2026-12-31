@@ -25,7 +25,7 @@ from zipfile import BadZipFile, ZipFile
 from openpyxl import load_workbook
 
 from hdfc_dashboard import EXCEL_JOB
-from formula_rules import load_rules, planned_formulas
+from formula_rules import blank_cells, load_rules, planned_formulas, planned_totals
 from purchase_tracker import statement_date
 
 BASE = Path(__file__).resolve().parent
@@ -179,17 +179,32 @@ def previous_layout(content, day):
             days = {statement_date(v) for (v,) in book["Real Robo Today"].iter_rows(
                 min_row=2, max_row=60000, max_col=1, values_only=True) if v not in (None, "")}
             days.discard(None)
-            if days != {day}:
-                found = ", ".join(sorted(d.isoformat() for d in days)) or "no dates"
+            # Same day: an earlier cutoff (12 PM -> 4 PM -> 6 PM).
+            # Empty: the morning report after the team's macros moved yesterday's data to the
+            # Yesterday tabs and cleared the Today tabs - the portal fills them for 12 PM.
+            cleared = not days
+            if days and days != {day}:
+                found = ", ".join(sorted(d.strftime("%d-%m-%Y") for d in days))
                 raise ValueError(
-                    f"The previous report's Real Robo Today tab has {found}. For a same-day cutoff, "
-                    f"upload the earlier cutoff report of {day.isoformat()}.")
+                    f"The previous report still holds {found} data in its Today tabs. For the first report "
+                    f"of {day:%d-%m-%Y}, upload the morning report after the team's macros have moved "
+                    "yesterday's data and cleared the Today tabs; later, upload today's earlier cutoff report.")
             mrobo_first = None
-            for number, (value,) in enumerate(book["Mrobotic Today"].iter_rows(
-                    min_row=2, max_row=6000, max_col=1, values_only=True), start=2):
-                if not str(value or "").strip().casefold().startswith("ezytm"):
-                    mrobo_first = number
-                    break
+            if cleared:
+                # Empty tab: MROBO rows go where the team's macro pastes them, the first row
+                # marked "Mrobo" in column O (row 200), below the EzyTM block.
+                for number, row in enumerate(book["Mrobotic Today"].iter_rows(
+                        min_row=2, max_row=6000, min_col=15, max_col=16, values_only=True), start=2):
+                    if str(row[0] or "").strip().casefold() == "mrobo" or str(row[1] or "").startswith("="):
+                        mrobo_first = number
+                        break
+                mrobo_first = mrobo_first or 200
+            else:
+                for number, (value,) in enumerate(book["Mrobotic Today"].iter_rows(
+                        min_row=2, max_row=6000, max_col=1, values_only=True), start=2):
+                    if not str(value or "").strip().casefold().startswith("ezytm"):
+                        mrobo_first = number
+                        break
             bank_first = None
             for number, row in enumerate(book["Bank_today"].iter_rows(
                     min_row=1, max_row=60, max_col=2, values_only=True), start=1):
@@ -200,10 +215,10 @@ def previous_layout(content, day):
             book.close()
     if mrobo_first is None or bank_first is None:
         raise ValueError("The previous report's Mrobotic Today or Bank_today layout was not recognized.")
-    return mrobo_first, bank_first
+    return mrobo_first, bank_first, cleared
 
 
-def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None, rules=None):
+def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None, rules=None, values=None):
     """Return (workbook bytes, stats). ``uploads`` holds the original upload bytes.
 
     ``rules`` are the Main Report formula rules; by default they are read from
@@ -212,7 +227,7 @@ def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None, rules=Non
     previous = uploads.get("previous_report")
     if not previous:
         raise ValueError("Upload the previous cutoff's Daily Stock Report workbook.")
-    mrobo_first, bank_first = previous_layout(previous, day)
+    mrobo_first, bank_first, cleared = previous_layout(previous, day)
     mrobo = provider_rows(uploads["mrobo"], "MROBO", MROBO_HEADERS, MROBO_REQUIRED, MROBO_ALIASES, day)
     mrobo = [row for row in mrobo
              if not str(row[3] or "").strip().casefold().startswith(MROBO_EXCLUDED_PREFIXES)]
@@ -226,8 +241,10 @@ def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None, rules=Non
         except Exception:  # database unavailable: fall back to the previous report's formulas
             rules = []
     plan, missing_parties, unruled_parties = planned_formulas(rules, previous) if rules else ([], [], [])
+    plan, totals, numbers, totals_left = planned_totals(previous, plan)
     payload = {"mrobo_first_row": mrobo_first, "bank_first_row": bank_first,
-               "mrobo": mrobo, "realrobo": real, "bank": bank, "formulas": plan}
+               "mrobo": mrobo, "realrobo": real, "bank": bank, "formulas": plan, "totals": totals, "numbers": numbers,
+               "blank": blank_cells(previous), "values": values or []}
     if not EXCEL_JOB.acquire(blocking=False):
         raise ValueError("Excel is already generating a report. Try again when it finishes.")
     try:
@@ -260,5 +277,6 @@ def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None, rules=Non
     finally:
         EXCEL_JOB.release()
     return content, {"mrobo_rows": len(mrobo), "realrobo_rows": len(real), "bank_rows": len(bank),
-                     "formula_rules": len(plan), "formula_fixes": fixes,
-                     "parties_without_rules": unruled_parties, "rules_without_party": missing_parties}
+                     "formula_rules": len(plan), "formula_fixes": fixes, "totals_left": totals_left,
+                     "parties_without_rules": unruled_parties, "rules_without_party": missing_parties,
+                     "first_of_day": cleared}

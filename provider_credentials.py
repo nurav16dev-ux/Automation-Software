@@ -62,7 +62,7 @@ _API_PORTAL_GROUPS = {
     "DIGITALBIZ": "Digitalbiz", "KAI": "KAI", "MARVALPAY": "Marval Nixo", "MRECHARGE": "Mrecharge",
     "O2PAY": "O2pay", "RDP": "RDP Pakhi", "REX": "Recharge Exchange (Erech)", "RPAY": "Rechargepay",
     "YEPE": "Ye-Pe", "ALLINONE": "All In One (AOP SR Comm)", "AMBIKA": "Ambika", "FRIENDS": "Friends",
-    "BROTHER": "Brothers", "GOYALPAY": "Goyal", "YTCPAY": "YTC", "JRI": "JRI", "PRORECHARGE": "ProRecharge",
+    "BROTHER": "Brothers", "GOYALPAY": "Goyal", "SANJOGPAY": "SanjogPay", "YTCPAY": "YTC", "JRI": "JRI", "PRORECHARGE": "ProRecharge",
 }
 # IDs added from Settings are rows 36-99. Each one is kept in .env as
 #   APIS_<row>_SLOT="ALLBILLS_05"   (the API and its next ID number)
@@ -89,6 +89,11 @@ def api_portal_slots(values: Mapping[str, str | None] | None = None) -> dict[str
     """Every APIs row: the built-in ones plus IDs added in Settings."""
     slots = dict(_API_PORTAL_SLOTS)
     if values is not None:
+        # A built-in ID renamed in Settings keeps its slot; only the name changes.
+        for row, (name, slot) in _API_PORTAL_SLOTS.items():
+            renamed = " ".join((values.get(f"APIS_{row}_NAME") or "").split())
+            if renamed:
+                slots[row] = (renamed, slot)
         slots.update(_added_api_slots(values))
     return slots
 
@@ -399,6 +404,33 @@ def add_api_account(
             f"{slot}_PASSWORD": password,
         })
     return {"account_id": row, "slot": slot, "name": name}
+
+
+def rename_api_account(env_file: Path, account_id: str, name: str) -> dict[str, str]:
+    """The Edit button in Settings: give an APIs ID a new name. Its login, ID
+    number and downloads stay the same; new files and sheets use the new name."""
+    if not env_file.is_file():
+        raise FileNotFoundError("Provider credential file is missing.")
+    name = " ".join(_clean_value(name, "name").split())
+    if not name:
+        raise ValueError("Enter a name for the ID.")
+    if len(name) > 60:
+        raise ValueError("Keep the ID name to 60 characters or fewer.")
+    with _credentials_lock:
+        values = dotenv_values(env_file)
+        slots = api_portal_slots(values)
+        if account_id not in slots or api_row_state(values, account_id) == "deleted":
+            raise ValueError("An account identifier is invalid.")
+        old_name = slots[account_id][0]
+        if any(existing.lower() == name.lower() for row, (existing, _) in slots.items()
+               if row != account_id and api_row_state(values, row) != "deleted"):
+            raise ValueError("Another API ID already has that name.")
+        if name != old_name:
+            default = _API_PORTAL_SLOTS.get(account_id, ("", ""))[0]
+            # Back to a built-in ID's original name: drop the override.
+            stored = "" if account_id in _API_PORTAL_SLOTS and name == default else name
+            _write_updates_atomically(env_file, {f"APIS_{account_id}_NAME": stored})
+    return {"account_id": account_id, "name": name, "old_name": old_name}
 
 
 def _credential_keys(

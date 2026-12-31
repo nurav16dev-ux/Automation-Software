@@ -21,7 +21,7 @@ from io import BytesIO
 import re
 
 from openpyxl import load_workbook
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 from report_database import connect_db
 
@@ -197,6 +197,125 @@ def planned_formulas(rules, previous_content):
     unruled = sorted(names[row] for row, key in keys.items()
                      if key not in ruled and not key.startswith("@") and row > 4)
     return plan, sorted(missing), unruled
+
+
+# Requirement (L) and Billing amount (AG) are typed by the team in the morning and carried
+# to every later cutoff, so nothing is blanked. Add column letters here to blank them.
+BLANK_COLUMNS = ()
+
+
+def blank_cells(previous_content, columns=BLANK_COLUMNS):
+    """Requirement (L) and Billing amount (AG) of every party row, to be left blank.
+
+    Total rows keep their formulas.
+    """
+    grid = _grid(previous_content, data_only=False)
+    cells = []
+    for row, name in _names(grid):
+        if str(name).strip().casefold() in {"total", "grand total", "api vendor"}:
+            continue
+        for column in columns:
+            value = grid[row][column_index_from_string(column) - 1]
+            if value not in (None, ""):
+                cells.append({"cell": f"{column}{row}", "party": str(name).strip(), "old": str(value)})
+    return cells
+
+
+# =SUM(T155:T203) or =SUBTOTAL(9,T5:T151), optionally with an amount typed after it (+500).
+TOTAL_RANGE = re.compile(
+    r"=\s*(SUM\(|SUBTOTAL\(\s*\d+\s*,)\s*\$?([A-Z]{1,3})\$?\d+\s*:\s*\$?([A-Z]{1,3})\$?\d+\s*\)"
+    r"((?:\s*[+-]\s*[\d.,]+)*)\s*", re.I)
+TOTAL_NAMES = {"total", "grand total"}
+INPUT_COLUMNS = ("L", "W", "AB")  # typed amounts, besides every column that has a total
+
+
+def total_blocks(grid):
+    """[(first row, last row, total row)] of the party block and the API block.
+
+    A block runs down to the row just above its total row, so a party added at the
+    very end is always included.
+    """
+    blocks, first = [], 5
+    for row, name in _names(grid):
+        text = name.strip().casefold()
+        if text == "api vendor":
+            first = row + 1
+        elif text in TOTAL_NAMES:
+            if row > first:
+                blocks.append((first, row - 1, row))
+            first = row + 1
+    return blocks
+
+
+def text_number(value):
+    """1,00,000 / tab + 77040 / (500) typed as text -> the number; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    text = re.sub(r"[\s\u00a0\u200b-\u200f\ufeff,']", "", value)
+    negative = re.fullmatch(r"\((.+)\)", text)
+    text = negative.group(1) if negative else text
+    if not re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)", text):
+        return None
+    number = -float(text) if negative else float(text)
+    return int(number) if number.is_integer() else number
+
+
+def planned_totals(previous_content, plan):
+    """Make every total cover its whole block, and text amounts real numbers.
+
+    Returns (plan without the total cells handled here, totals, numbers, totals_left).
+    The stored rules hold fixed row numbers, so the range always comes from the sheet.
+    """
+    grid = _grid(previous_content, data_only=False)
+    ruled = {item["cell"]: item for item in plan}
+    totals, numbers, left, handled = [], [], [], set()
+    blocks = total_blocks(grid)
+    targets = [(total, first, last, True) for first, last, total in blocks]
+    if blocks:  # the figures above the table (O2, Q2) add up the party block
+        targets += [(row, blocks[0][0], blocks[0][1], False) for row in HEADER_ROWS]
+    total_columns, shown = {}, None
+    for row, first, last, same_column in targets:
+        for index, current in enumerate(grid[row], start=1):
+            letter = get_column_letter(index)
+            cell = f"{letter}{row}"
+            rule = ruled.get(cell)
+            if current not in (None, "") and not str(current).startswith("="):
+                # The morning macro pastes T205 as a plain number. Put the formula back only when
+                # that number is the block's sum; any other typed value is kept by the rules step.
+                if not (rule and same_column and isinstance(current, (int, float))):
+                    continue
+                shown = shown or _grid(previous_content, data_only=True)
+                block = [shown[r][index - 1] for r in range(first, last + 1)]
+                if abs(sum(v for v in block if isinstance(v, (int, float))) - current) > 0.01:
+                    continue
+            base = rule["formula"] if rule else current
+            if not base:
+                continue
+            match = TOTAL_RANGE.fullmatch(str(base))
+            if not match or match.group(2).upper() != match.group(3).upper() or (
+                    same_column and match.group(2).upper() != letter):
+                if same_column:
+                    left.append({"cell": cell, "formula": str(base)})
+                continue
+            typed = TOTAL_RANGE.fullmatch(str(current or ""))
+            amount = typed.group(4) if typed and not (rule and rule.get("strict")) else match.group(4)
+            column = match.group(2).upper()
+            formula = f"={match.group(1).upper()}{column}{first}:{column}{last}){amount}"
+            handled.add(cell)
+            if same_column:
+                total_columns.setdefault((first, last), set()).add(letter)
+            if formula != current:
+                totals.append({"cell": cell, "party": str(grid[row][PARTY_COLUMN - 1] or f"Row {row}").strip(),
+                               "old": str(current or ""), "formula": formula})
+    for first, last, _ in blocks:
+        for letter in sorted(total_columns.get((first, last), set()) | set(INPUT_COLUMNS)):
+            index = column_index_from_string(letter) - 1
+            for row in range(first, last + 1):
+                number = text_number(grid[row][index])
+                if number is not None:
+                    numbers.append({"cell": f"{letter}{row}", "party": str(grid[row][PARTY_COLUMN - 1] or "").strip(),
+                                    "old": grid[row][index], "value": number})
+    return [item for item in plan if item["cell"] not in handled], totals, numbers, left
 
 
 def save_fixes(report_run_id, fixes):

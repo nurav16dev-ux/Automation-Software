@@ -618,6 +618,19 @@ class GoyalPayTests(unittest.TestCase):
         self.assertIn("goyalpay", hub_api.PROVIDER_TRANSACTION_JOBS)
 
 
+class SanjogPayTests(unittest.TestCase):
+    def tearDown(self):
+        kohinoor.use_portal("kohinoor")
+
+    def test_same_flow_as_goyalpay(self):
+        kohinoor.use_portal("sanjogpay")
+        self.assertEqual(kohinoor.KIND, "rpee")
+        self.assertEqual(kohinoor.LOGIN_URL, "https://www.sanjogpay.co.in/login")
+        self.assertIn("sanjogpay", hub_api.PROVIDER_TRANSACTION_JOBS)
+        self.assertIn("sanjogpay", hub_api.OTP_PORTALS)
+        self.assertTrue(hub_api.PROVIDER_TRANSACTION_JOBS["sanjogpay"]["script"].is_file())
+
+
 class YTCPayTests(unittest.TestCase):
     def tearDown(self):
         kohinoor.use_portal("kohinoor")

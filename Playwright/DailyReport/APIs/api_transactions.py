@@ -183,6 +183,16 @@ PORTALS = {
         "kind": "rpee",
         "max_slots": 1,
     },
+    "sanjogpay": {
+        # Same portal software and login (with OTP) as GoyalPay / rechargepee.co.in.
+        "label": "SanjogPay",
+        "base_url": "https://www.sanjogpay.co.in",
+        "env_prefix": "SANJOGPAY",
+        "folder": "SanjogPay_Reports",
+        "output_prefix": "SanjogPay_Recharge_Report_",
+        "kind": "rpee",
+        "max_slots": 3,
+    },
     "allinone": {
         # Same portal software as rechargepee.co.in (Live Recharge Report).
         "label": "All In One Payment",
@@ -1097,7 +1107,7 @@ OCPM_MAP = {
             "Requested": ["requested"], "Closing": ["clbal", "closingbal", "closing", "closingbalance"]},
     # Nexo - User Daybook: no margin, no request; only the normal sale and the commission
     "nexora": {"Opening": ["opening"], "Purchase": ["purchase"], "Refund": ["refund"], "Debit": ["salenormal"],
-               "Commission": ["commission"], "Closing": ["closingbal"]},
+               "Commission": ["commission", "upfrontcommission"], "Closing": ["closingbal", "closing"]},
     # Rechargepay - DailyLedger
     "rpay": {"Opening": ["opening"], "Purchase": ["fundtransfer"], "Margin (Discount)": ["commission"], "Refund": ["refund"],
              "Debit": ["debit"], "Commission": ["commission"], "Requested": ["transactions"], "Closing": ["closing"]},
@@ -1374,7 +1384,10 @@ def save_debug(page, account_name, suffix, reason=""):
     folder.mkdir(parents=True, exist_ok=True)
     stem = f"{safe_file_name(api_name_of(account_name))} {suffix}"
     try:
-        page.screenshot(path=str(folder / f"{stem}.png"), full_page=True)
+        try:  # a slow page must not hold the run for 30 s just for a picture
+            page.screenshot(path=str(folder / f"{stem}.png"), full_page=True, timeout=8000)
+        except Exception as error:
+            print("Screenshot skipped:", key_error(error))
         (folder / f"{stem}.html").write_text(page.content(), encoding="utf-8")
         note = f"Error: {reason}\n" if reason else ""
         (folder / f"{stem}.txt").write_text(f"{note}URL: {page.url}\n\n{body_text(page)[:15000]}", encoding="utf-8")
@@ -2670,6 +2683,87 @@ def rr_buttons(page):
     return search, excel
 
 
+# IDs whose page did not visibly confirm the dates (a portal changed its layout,
+# a date shows in a new format ...). They are not failed for that: the downloaded
+# file's own row dates are checked instead (check_file_dates).
+_PAGE_DATES_UNCONFIRMED = set()
+
+
+def page_dates_unconfirmed(page, account_name, message):
+    try:
+        save_debug(page, account_name, "date_range_not_applied", message)
+    except Exception:
+        pass
+    if OCPM_MODE:  # balance figures are read off the page itself: no file to check them by
+        raise RuntimeError(message)
+    _PAGE_DATES_UNCONFIRMED.add(account_name)
+    print(f"Note: {message} The page layout may have changed, so the downloaded "
+          "file's own dates will be checked instead.")
+
+
+def file_date_share(raw_file, date_from, date_to):
+    """(rows with a date, share of them inside the requested dates, first, last)."""
+    headers, rows = read_export(raw_file)
+    kinds = [column_kind(header) for header in headers]
+    stamps = []
+    for raw in rows:
+        for index, kind in enumerate(kinds):
+            if kind == "timestamp" and index < len(raw):
+                value = convert_value(kind, raw[index])
+                if isinstance(value, datetime):
+                    stamps.append(value.date())
+                    break
+    if not stamps:
+        return 0, 1.0, None, None
+    inside = sum(date_from <= day <= date_to for day in stamps)
+    return len(stamps), inside / len(stamps), min(stamps), max(stamps)
+
+
+def check_file_dates(account_name, raw_file, date_from, date_to):
+    """For an ID whose page did not confirm the dates: accept the file when its
+    rows are for the requested dates, fail it (and let the retry run) when not."""
+    if account_name not in _PAGE_DATES_UNCONFIRMED:
+        return ""
+    _PAGE_DATES_UNCONFIRMED.discard(account_name)
+    dated, share, first, last = file_date_share(raw_file, date_from, date_to)
+    if not dated:
+        print(f"{account_name}: the file has no dates to check; kept as downloaded.")
+        return "Dates not confirmed by the page or the file"
+    if share < 0.9:
+        raise RuntimeError(f"The portal gave rows for {first:%d %b %Y} to {last:%d %b %Y}, "
+                           f"not {date_from:%d %b %Y} to {date_to:%d %b %Y}.")
+    print(f"{account_name}: the file's rows are for the requested dates ({first:%d %b %Y} to {last:%d %b %Y}); "
+          "the page check is not needed.")
+    return ""
+
+
+def _nexora_url_has_range(url, date_from, date_to):
+    """The new Recharge history page shows no dd/mm/yyyy text (rows say "Dec 30"),
+    but its address holds the range it applied: ?from=2026-12-30T00:00&to=2026-12-30T23:59."""
+    from urllib.parse import parse_qs, urlparse
+    query = parse_qs(urlparse(url).query)
+    start = (query.get("from") or [""])[0]
+    end = (query.get("to") or [""])[0]
+    return start.startswith(f"{date_from.isoformat()}T") and end.startswith(f"{date_to.isoformat()}T")
+
+
+def watch_popups(page):
+    """After sign-in: whenever a notice pop-up (KYC, WhatsApp update ...) covers the
+    page, close it with its X before the bot's next click. OTP and export windows
+    are left alone, and nothing like Start KYC / Verify Now is ever clicked."""
+    def close(_):
+        try:
+            dismiss_popups(page)
+        except Exception:
+            pass
+    try:
+        popup = page.locator("[role='dialog'], [role='alertdialog'], .modal.show, .swal2-popup").filter(
+            has_not_text=re.compile(r"otp|one.time|export|download", re.I))
+        page.add_locator_handler(popup, close, no_wait_after=True)
+    except Exception as error:  # older Playwright: the usual closes still run
+        print("Pop-up watcher not available:", key_error(error))
+
+
 def open_nexora_history(page, account_name, date_from, date_to):
     """Reports > Transaction History with the date range applied, then verify it."""
     from urllib.parse import quote
@@ -2696,9 +2790,9 @@ def open_nexora_history(page, account_name, date_from, date_to):
         raise RuntimeError(f"{LABEL} session expired before the report page opened.")
     shown = f"{date_from:%d/%m/%Y}"
     shown_to = f"{date_to:%d/%m/%Y}"
-    if page.get_by_text(re.compile(re.escape(shown) + r".*" + re.escape(shown_to))).count() == 0:
-        save_debug(page, account_name, "date_range_not_applied")
-        raise RuntimeError(f"Transaction History does not show {shown} to {shown_to} after applying the dates.")
+    if not (_nexora_url_has_range(page.url, date_from, date_to)
+            or page.get_by_text(re.compile(re.escape(shown) + r".*" + re.escape(shown_to))).count()):
+        page_dates_unconfirmed(page, account_name, f"Transaction History does not show {shown} to {shown_to} after applying the dates.")
     print(f"Date range {shown} to {shown_to} applied.")
 
 
@@ -2753,8 +2847,7 @@ def open_rpee_report(page, account_name, date_from, date_to):
         pass
     shown = (page.locator("#txtFromDate").input_value().strip(), page.locator("#txtToDate").input_value().strip())
     if shown != (from_text, to_text):
-        save_debug(page, account_name, "date_range_not_applied")
-        raise RuntimeError(f"Recharge Report shows {shown[0]} to {shown[1]}, not {from_text} to {to_text}.")
+        page_dates_unconfirmed(page, account_name, f"Recharge Report shows {shown[0]} to {shown[1]}, not {from_text} to {to_text}.")
     print(f"Date Range set to {from_text} to {to_text}; clicking Search.")
     page.locator(".btnSearchTransactions").first.click()
     try:
@@ -2790,8 +2883,7 @@ def open_allbills_orders(page, account_name, date_from, date_to):
     wanted = (f"{date_from:%d/%b/%Y}", f"{date_to:%d/%b/%Y}")
     values = page.locator("input").evaluate_all("els => els.map(e => e.value)")
     if label.replace("\u2013", "-") not in text and not (wanted[0] in values and wanted[1] in values):
-        save_debug(page, account_name, "date_range_not_applied")
-        raise RuntimeError(f"Orders page does not show the range {label}.")
+        page_dates_unconfirmed(page, account_name, f"Orders page does not show the range {label}.")
     print(f"Date range {label} applied.")
 
 
@@ -2865,8 +2957,7 @@ def pick_mui_date(page, label, target, account_name):
     page.wait_for_timeout(500)
     value = field.first.input_value().strip()
     if value.lower() != f"{target:%d/%b/%Y}".lower():
-        save_debug(page, account_name, "date_range_not_applied")
-        raise RuntimeError(f"{label} shows {value}, not {target:%d/%b/%Y}.")
+        page_dates_unconfirmed(page, account_name, f"{label} shows {value}, not {target:%d/%b/%Y}.")
 
 
 def open_kai_report(page, account_name, date_from, date_to):
@@ -3217,6 +3308,18 @@ def rdp_export(page, account_name, folder):
     """Export opens /Export/ExportCSV?rt=7&f=dd/mm/yyyy&e=dd/mm/yyyy (the site's own
     Export button builds this address). Fetch it with the signed-in page instead of
     letting the tab navigate away."""
+    try:
+        return _rdp_fetch_export(page, account_name, folder)
+    except Exception as error:
+        if account_name in _RDP_SEARCHED or "session expired" in str(error):
+            raise
+        print(f"Direct export did not work ({key_error(error)}); opening New-Recharge Report and searching first.")
+        date_from, date_to = _RDP_RANGE[account_name]
+        _open_rdp_report_full(page, account_name, date_from, date_to)
+        return _rdp_fetch_export(page, account_name, folder)
+
+
+def _rdp_fetch_export(page, account_name, folder):
     import base64
     date_from, date_to = _RDP_RANGE[account_name]
     url = f"{BASE_URL}/Export/ExportCSV?rt=7&f={date_from:%d/%m/%Y}&e={date_to:%d/%m/%Y}"
@@ -3243,8 +3346,23 @@ def rdp_export(page, account_name, folder):
     return destination
 
 
+_RDP_SEARCHED = set()
+
+
 def open_rdp_report(page, account_name, date_from, date_to):
+    """Fast path: the export address carries the dates itself, so the slow on-page
+    Search (it draws every row, 20,000+ on the Pakhi IDs) is skipped. rdp_export
+    falls back to the full page Search only if the direct export does not work."""
+    if on_login_page(page) or "/account" in page.url.lower():
+        raise RuntimeError(f"{LABEL} session expired before the report page opened.")
+    _RDP_RANGE[account_name] = (date_from, date_to)
+    _RDP_SEARCHED.discard(account_name)
+    print(f"Dates {date_from:%d/%m/%Y} to {date_to:%d/%m/%Y}: exporting directly (no on-page Search).")
+
+
+def _open_rdp_report_full(page, account_name, date_from, date_to):
     """Reports > Recharge Reports > New-Recharge Report, Show/Hide, dates, Search."""
+    _RDP_SEARCHED.add(account_name)
     try:
         page.locator("a").filter(has_text=re.compile(r"^\s*Reports\s*$", re.I)).first.hover(timeout=10000)
         page.wait_for_timeout(500)
@@ -3300,8 +3418,7 @@ def open_rdp_report(page, account_name, date_from, date_to):
     for label, target in (("From-Date", date_from), ("To-Date", date_to)):
         box = _rdp_date_box(page, label)
         if box is not None and box.input_value().strip() and _shown_date(box.input_value()) != target:
-            save_debug(page, account_name, "date_range_not_applied")
-            raise RuntimeError(f"{label} shows {box.input_value()} after Search, not {target:%d/%m/%Y}.")
+            page_dates_unconfirmed(page, account_name, f"{label} shows {box.input_value()} after Search, not {target:%d/%m/%Y}.")
 
 
 _REX_RANGE = {}
@@ -3500,8 +3617,7 @@ def open_rpay_report(page, account_name, date_from, date_to):
     if boxes.count() >= 2:
         shown = (boxes.nth(0).input_value().strip(), boxes.nth(1).input_value().strip())
         if (_shown_date(shown[0]), _shown_date(shown[1])) != (date_from, date_to):
-            save_debug(page, account_name, "date_range_not_applied")
-            raise RuntimeError(f"After Search the page shows {shown[0]} to {shown[1]}, not the requested dates.")
+            page_dates_unconfirmed(page, account_name, f"After Search the page shows {shown[0]} to {shown[1]}, not the requested dates.")
     _RPAY_RANGE[account_name] = (date_from, date_to)
 
 
@@ -3579,8 +3695,11 @@ def _jri_open_menu(page, item, account_name):
     if link is None:
         save_debug(page, account_name, "menu_not_found")
         raise RuntimeError(f"The {item} menu was not found on {LABEL}.")
+    # A heavy JRI page can keep the browser busy for minutes on a slow PC:
+    # let clicks and reads wait for it instead of failing after 30 s.
+    page.set_default_timeout(180000)
     link.click()
-    checks = (OCPM_WAIT_SECONDS if OCPM_MODE else 90) * 2  # heavy accounts load slowly
+    checks = (OCPM_WAIT_SECONDS if OCPM_MODE else 180) * 2  # heavy accounts load slowly
     for check in range(checks):
         page.wait_for_timeout(500)
         if check == checks // 2:  # still the old page half-way: click the menu once more
@@ -3622,23 +3741,24 @@ def _jri_search(page, account_name, item, date_from, date_to, choice):
     _first_visible(page.locator("button, a, input[type=button]").filter(
         has_text=re.compile(r"^\s*Search\s*$", re.I))).click()
     try:
-        page.wait_for_load_state("networkidle", timeout=60000)
+        page.wait_for_load_state("networkidle", timeout=180000)
     except Exception:
         pass
     page.wait_for_timeout(2500)
     shown = [(box.input_value() or "").strip() for box in _jri_date_boxes(page)[:2]]
     if shown != [start_text, end_text]:
-        save_debug(page, account_name, "date_range_not_applied")
-        raise RuntimeError(f"{LABEL} {item} shows {' to '.join(shown) or 'no dates'} after Search, "
+        page_dates_unconfirmed(page, account_name, f"{LABEL} {item} shows {' to '.join(shown) or 'no dates'} after Search, "
                            f"not {start_text} to {end_text}.")
 
 
 def _jri_export(page, account_name, item, folder):
     button = None
-    for _ in range(60):
+    for second in range(180):  # the Export button shows once the rows have loaded
         button = _first_visible(page.locator("button, a").filter(has_text=re.compile(r"^\s*Export\s*$", re.I)))
         if button is not None:
             break
+        if second >= 15 and second % 5 == 0 and re.search(r"no records found", body_text(page), re.I):
+            break  # an empty day: no need to wait the full 3 minutes
         page.wait_for_timeout(1000)
     if button is None:
         save_debug(page, account_name, "export_not_found")
@@ -3716,8 +3836,7 @@ def open_report_and_search(page, account_name, date_from, date_to):
     shown_from, shown_to = date_inputs(page)
     shown = (shown_from.input_value().strip(), shown_to.input_value().strip())
     if (read_portal_date(shown[0]), read_portal_date(shown[1])) != (date_from, date_to):
-        save_debug(page, account_name, "date_range_not_applied")
-        raise RuntimeError(f"Portal shows {shown[0]} to {shown[1]} after Search, not {from_text} to {to_text}.")
+        page_dates_unconfirmed(page, account_name, f"Portal shows {shown[0]} to {shown[1]} after Search, not {from_text} to {to_text}.")
 
 
 # The Download button submits the filter form (chkExport=Yes) and the server
@@ -4044,6 +4163,38 @@ def _nexora_pick_day(page, target):
     raise RuntimeError(f"{target:%d %b %Y} was not found in the Day Book calendar")
 
 
+def _nexora_preset_range(page, date_from, date_to):
+    """Day Book with Today / Yesterday / 7 days / 30 days / Pick dates buttons (Dec 2026 layout).
+    Picks the day, then checks the table's Date column shows only that day."""
+    today = date.today()
+    if date_from == date_to and date_from in (today, today - timedelta(days=1)):
+        name = "Today" if date_from == today else "Yesterday"
+        page.get_by_role("button", name=name, exact=True).first.click(timeout=15000)
+    else:
+        page.get_by_role("button", name="Pick dates", exact=True).first.click(timeout=15000)
+        page.wait_for_timeout(800)
+        _nexora_pick_day(page, date_from)
+        if date_to != date_from:
+            _nexora_pick_day(page, date_to)
+        apply = _first_visible(page.locator("[role='dialog'] button, [data-slot='popover-content'] button").filter(
+            has_text=re.compile(r"^\s*(Apply|Done|OK|Search)\s*$", re.I)))
+        if apply is not None:
+            apply.click()
+        page.keyboard.press("Escape")
+    try:
+        page.wait_for_load_state("networkidle", timeout=60000)
+    except Exception:
+        pass
+    page.wait_for_timeout(2500)
+    found = page.evaluate(OCPM_TABLE_JS)
+    if not found or not found.get("rows"):
+        raise RuntimeError("the Day Book table did not load")
+    if not _ocpm_row_dates_ok(found, date_from, date_to):
+        dates = ", ".join(row[0] for row in found["rows"])
+        raise RuntimeError(f"Day Book shows {dates}, not {date_from:%d %b %Y} to {date_to:%d %b %Y}")
+    print(f"Day Book set to {date_from:%d %b %Y}" + (f" to {date_to:%d %b %Y}." if date_to != date_from else "."))
+
+
 def _ocpm_open_nexora(page, account_name, date_from, date_to):
     page.goto(f"{BASE_URL}/dashboard/user/day-book", wait_until="domcontentloaded", timeout=OCPM_WAIT_MS)
     try:
@@ -4055,7 +4206,7 @@ def _ocpm_open_nexora(page, account_name, date_from, date_to):
     wanted = _nexora_range_text(date_from, date_to)
     trigger, shown = _nexora_shown_range(page)
     if trigger is None:
-        raise RuntimeError("the Day Book date button was not found")
+        return _nexora_preset_range(page, date_from, date_to)
     if shown != wanted:
         trigger.click()  # opens the calendar
         page.wait_for_timeout(800)
@@ -4220,6 +4371,13 @@ def _ocpm_row_dates_ok(found, date_from, date_to):
                     days.append(date(int(y), m, d))
                 except ValueError:
                     pass
+        # "Thu, 31 Dec, 2026" (Nexora Day Book) or "Dec 31, 2026"
+        for d, mon, y in re.findall(r"\b(\d{1,2}) ([A-Za-z]{3})[a-z]*,? (\d{4})", text) + [
+                (d, mon, y) for mon, d, y in re.findall(r"\b([A-Za-z]{3})[a-z]* (\d{1,2}),? (\d{4})", text)]:
+            try:
+                days.append(datetime.strptime(f"{d} {mon[:3].title()} {y}", "%d %b %Y").date())
+            except ValueError:
+                pass
         if days and not any(date_from <= day <= date_to for day in days):
             return False
     return True
@@ -4273,6 +4431,9 @@ OCPM_OPENERS = {"rdp": _ocpm_open_rdp, "rex": _ocpm_open_rex, "jri": _ocpm_open_
                 "rr_report": _ocpm_open_user_ledger, "recharge_search": _ocpm_open_instant}
 
 
+JRI_NOT_YET = "JRI_NOT_YET"  # read_ocpm_page: JRI shows a day's figures only after it ends
+
+
 def read_ocpm_page(page, account_name, date_from, date_to):
     """After the download: open this portal's balance page (Day Book, Ledger,
     Business Report ...) for the same dates, click Search and read the figures.
@@ -4284,6 +4445,11 @@ def read_ocpm_page(page, account_name, date_from, date_to):
         opener(page, account_name, date_from, date_to)
         pairs = _ocpm_read_table(page, account_name)
     except Exception as error:
+        if KIND == "jri" and date_to >= date.today() and re.search(r"no records found", body_text(page), re.I):
+            # JRI's Business Report has a day's figures only after that day has ended:
+            # nothing to fix, so no screenshot and no second try (both only cost time).
+            print(f"{account_name}: JRI's Business Report has no figures for today yet; fetch today's OCPM tomorrow.")
+            return JRI_NOT_YET
         try:
             save_debug(page, account_name, "ocpm_not_read", str(error))
         except Exception:
@@ -4475,15 +4641,15 @@ def save_download(download, folder):
 NEXORA_EXPORT_ROWS_JS = r"""
 () => {
   const button = [...document.querySelectorAll("button, a, [role='button']")]
-    .find(b => /export current filters/i.test(b.innerText || '') && b.getClientRects().length > 0);
+    .find(b => /export current filters|export this list/i.test(b.innerText || '') && b.getClientRects().length > 0);
   if (!button) return null;
   let box = button;
-  while (box && !/recent exports/i.test(box.innerText || '')) box = box.parentElement;
+  while (box && !/recent exports|earlier exports/i.test(box.innerText || '')) box = box.parentElement;
   if (!box) return [];
   const stamp = /\d{1,2} [A-Za-z]{3},\s*\d{1,2}:\d{2}\s*[ap]m/gi;
   const hits = [...box.querySelectorAll('*')].filter(e => {
     const text = e.innerText || ''; const found = text.match(stamp);
-    return found && found.length === 1 && /download|failed|—|-|processing|pending|queued/i.test(text.replace(found[0], ''));
+    return found && found.length === 1 && /download|failed|rows|—|-|processing|pending|queued|preparing/i.test(text.replace(found[0], ''));
   });
   const rows = hits.filter(e => !hits.some(o => o !== e && e.contains(o)));
   document.querySelectorAll('[data-rb-export-row]').forEach(e => e.removeAttribute('data-rb-export-row'));
@@ -4527,8 +4693,8 @@ def nexora_export(page, account_name, wait_minutes=10):
     page.context.on("page", lambda extra: extra.on("download", lambda d: collected.append(d)))
     before = _nexora_open_export_menu(page, account_name)
     newest_before = before[0] if before else ""
-    print("Clicking 'Export current filters to CSV'.")
-    page.get_by_role("button", name=re.compile(r"export current filters", re.I)).first.click()
+    print("Clicking 'Export this list' (was 'Export current filters to CSV').")
+    page.get_by_role("button", name=re.compile(r"export current filters|export this list", re.I)).first.click()
     deadline = time.time() + wait_minutes * 60
     while time.time() < deadline:
         page.wait_for_timeout(3000)
@@ -4538,13 +4704,15 @@ def nexora_export(page, account_name, wait_minutes=10):
             rows = _nexora_open_export_menu(page, account_name)
         except RuntimeError:
             continue
-        if not rows or rows[0] == newest_before:
+        if not rows or (rows[0] == newest_before and len(rows) <= len(before or [])):
             continue
         newest = rows[0]
         if re.search(r"failed", newest, re.I):
             save_debug(page, account_name, "export_failed")
             raise RuntimeError(f"Nexora reported the export as FAILED ({newest}).")
-        link = page.locator("[data-rb-export-row='0']").get_by_text(re.compile(r"^\s*download\s*$", re.I))
+        # Older layout: a "Download" link; new layout (Dec 2026): a "18,724 rows" button.
+        link = page.locator("[data-rb-export-row='0']").locator("a, button").filter(
+            has_text=re.compile(r"^\s*(download|[\d,]+\s+rows?)\s*$", re.I))
         if link.count() == 0:
             print("Export still being prepared:", newest)
             continue
@@ -4559,6 +4727,7 @@ def nexora_export(page, account_name, wait_minutes=10):
 def process_account(browser, account, date_from, date_to):
     """Download one account's portal file. The combined workbook is built in main()."""
     name = account["name"]
+    _PAGE_DATES_UNCONFIRMED.discard(name)
     if OCPM_MODE and KIND != "ledger" and KIND not in OCPM_OPENERS:
         return ocpm_account(None, account, date_from, date_to)  # no balance page set up yet: no sign-in
     isolated = (KIND in ("recharge_search", "rr_report", "nexora", "rpee", "allbills", "kai", "o2pay", "rdp", "rex", "rpay", "jri")
@@ -4643,12 +4812,14 @@ def process_account(browser, account, date_from, date_to):
         else:
             minimize_window(page)  # headed Chrome, kept minimized
         login(page, account)
+        watch_popups(page)
         if isolated:
             save_portal_session(context, account)
         if OCPM_MODE:
             return ocpm_account(page, account, date_from, date_to)
         open_report_and_search(page, name, date_from, date_to)
         raw_file = name_raw_file(export_report(page, name), account, date_from, date_to)
+        date_note = check_file_dates(name, raw_file, date_from, date_to)
         rows = len(read_export(raw_file)[1])
         print(f"{name}: {rows} rows downloaded.")
         extra_file = ""
@@ -4658,7 +4829,7 @@ def process_account(browser, account, date_from, date_to):
             print(f"{name}: {len(read_export(card_file)[1])} Corporate Card rows downloaded.")
             extra_file = str(card_file)
         return {"account": name, "status": "SUCCESS", "rows": rows, "filename": raw_file.name,
-                "file_path": str(raw_file), "id_name": account["username"], "api_name": account.get("api_name", ""), "error": "", "details": "",
+                "file_path": str(raw_file), "id_name": account["username"], "api_name": account.get("api_name", ""), "error": "", "details": date_note,
                 "extra_file": extra_file}
     except Exception as error:
         failed = {"status": "FAILED", "error": str(error)}
@@ -4711,6 +4882,10 @@ def ocpm_account(page, account, date_from, date_to):
         pairs = read_ocpm_page(page, name, date_from, date_to)
     result = {"account": name, "id_name": account["username"], "api_name": account.get("api_name", ""),
               "rows": "", "filename": "", "file_path": "", "details": ""}
+    if pairs == JRI_NOT_YET:
+        result.update(status="NO DATA YET",
+                      error="JRI shows today's Opening / Closing only after the day ends. Fetch today's Balance tomorrow.")
+        return result
     if not pairs:
         result.update(status="FAILED", error="The opening / closing figures could not be read from the balance page.")
         report_alert(f"{account.get('api_name') or name} · OCPM not read", result["error"])
@@ -4962,7 +5137,7 @@ def main():
             # Timeouts / Playwright glitches: run those IDs once more before the workbook is built.
             retry_failed_once(accounts, results,
                               lambda account: process_account(browser, account, date_from, date_to),
-                              ["SUCCESS", "NOT SET UP"], save_provider_progress)
+                              ["SUCCESS", "NOT SET UP", "NO DATA YET"], save_provider_progress)
             if OCPM_MODE:
                 finish_ocpm(results, date_from, date_to)
             else:

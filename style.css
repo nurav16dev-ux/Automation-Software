@@ -5006,3 +5006,56 @@ body.is-employee-user #employeeWorkspace .auth-user-name { display: none !import
 .stock-result-chip { font-size: 13px; border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 5px 10px; }
 .stock-result-chip b { font-size: 14px; }
 .stock-result-note { margin: 12px 0 0; font-size: 13px; padding: 8px 10px; border-radius: 8px; border-left: 3px solid #d97706; background: color-mix(in srgb, #d97706 12%, transparent); }
+
+/* Daily Stock page layout */
+.stock-layout { display: flex; flex-direction: column; gap: 16px; }
+.stock-layout .stock-title h2 { font-size: 20px; margin-bottom: 4px; }
+.stock-step { border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; background: var(--surface2, transparent); }
+.stock-step > header { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; }
+.stock-step > header h3 { margin: 0; font-size: 15px; }
+.stock-step > header p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.stock-step-no { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--accent, #2563eb); color: #fff; font-weight: 700; font-size: 14px; }
+.stock-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+.stock-grid > div { min-width: 0; }
+.stock-grid .form-select { width: 100%; margin-bottom: 0; }
+.stock-grid .upload-file-field { margin: 0; }
+.stock-previous-hint { margin: 10px 0 0; }
+.stock-previous-hint.is-set { color: var(--text, inherit); font-weight: 600; }
+.stock-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-top: 4px; }
+.stock-save-note { margin: 0; font-size: 13px; color: var(--muted); }
+.stock-generate { min-width: 220px; padding: 12px 22px; font-size: 15px; }
+.stock-layout .upload-mode { margin-bottom: 0; }
+@media (max-width: 760px) { .stock-grid { grid-template-columns: 1fr; } .stock-generate { width: 100%; } }
+
+/* Daily Stock progress and error cards */
+.stock-progress, .stock-error { border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; background: var(--surface); box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.stock-progress-head { display: flex; align-items: center; gap: 14px; }
+.stock-progress-head strong { display: block; font-size: 16px; }
+.stock-progress-head small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.stock-progress-time { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 14px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 3px 12px; }
+.stock-spinner { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent, #2563eb) 25%, transparent); border-top-color: var(--accent, #2563eb); animation: stock-spin .9s linear infinite; }
+@keyframes stock-spin { to { transform: rotate(360deg); } }
+.stock-progress-bar { height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent, #2563eb) 15%, transparent); margin: 16px 0 14px; overflow: hidden; }
+.stock-progress-bar span { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent, #2563eb), #60a5fa); transition: width 1s linear; }
+.stock-progress-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.stock-progress-steps li { position: relative; padding-left: 26px; font-size: 14px; color: var(--muted); }
+.stock-progress-steps li::before { content: ""; position: absolute; left: 0; top: 2px; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); }
+.stock-progress-steps li.is-active { color: inherit; font-weight: 600; }
+.stock-progress-steps li.is-active::before { border-color: var(--accent, #2563eb); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent, #2563eb) 20%, transparent); }
+.stock-progress-steps li.is-done { color: inherit; }
+.stock-progress-steps li.is-done::before { content: "✓"; display: grid; place-items: center; font-size: 10px; color: #fff; background: var(--green); border-color: var(--green); }
+.stock-error { border-color: color-mix(in srgb, var(--red, #dc2626) 50%, var(--border)); }
+.stock-error p { margin: 10px 0 0; font-size: 14px; }
+.stock-error-icon { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--red, #dc2626); color: #fff; font-weight: 700; }
+
+/* Settings: Edit button per ID. Saved rows are read-only until Edit is pressed. */
+.credential-row-actions {display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
+.credential-name-input, .credential-row-save, .credential-row-cancel {display:none !important;}
+.credential-editing .credential-name-input {display:block !important;margin-top:6px;min-width:220px;}
+.credential-editing .credential-name-text, .credential-editing .credential-added-tag, .credential-editing .credential-edit-button {display:none !important;}
+.credential-editing .credential-row-save, .credential-editing .credential-row-cancel {display:inline-flex !important;}
+.credential-edit-button, .credential-row-cancel {background:transparent !important;border:1px solid rgba(96,165,250,.55) !important;color:#93c5fd !important;padding:7px 14px !important;border-radius:9px !important;font-weight:700;}
+.credential-edit-button:hover, .credential-row-cancel:hover {background:rgba(96,165,250,.12) !important;}
+.credential-row-save {background:#2563eb !important;border:1px solid #2563eb !important;color:#fff !important;padding:7px 14px !important;border-radius:9px !important;font-weight:700;}
+.credential-input:disabled {background:transparent !important;border-color:transparent !important;opacity:1;cursor:default;color:inherit;}
+.credential-editing {background:rgba(37,99,235,.08);}

@@ -536,30 +536,52 @@
 
 
             <div hidden>
-                <form class="panel stock-upload" id="stockUpload">
-                    <div class="panel-heading">
-                        <h2>Generate Main Report</h2>
-                        <p>Use provider workbooks and bank records for the same business date and cutoff.</p>
+                <form class="panel stock-upload stock-layout" id="stockUpload">
+                    <div class="panel-heading stock-title">
+                        <h2>Generate Daily Stock Report</h2>
+                        <p>Upload the files for one cutoff. The portal builds the full report with every formula and saves it on the Desktop.</p>
                     </div>
-                    <label class="form-label" for="stockDate">Business date</label>
-                    <input id="stockDate" name="business_date" class="form-select" type="date" required>
-                    <label class="form-label" for="stockCutoff">Report cutoff</label>
-                    <select id="stockCutoff" name="cutoff_time" class="form-select" required>
-                        <option value="">Select cutoff</option>
-                        <option value="12:00">12:00 PM</option>
-                        <option value="16:00">4:00 PM</option>
-                        <option value="18:00">6:00 PM</option>
-                    </select>
-                    <label class="form-label" for="stockMrobo">MROBO Today</label>
-                    <input id="stockMrobo" name="mrobo" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required>
-                    <label class="form-label" for="stockRealrobo">RealROBO Today</label>
-                    <input id="stockRealrobo" name="realrobo" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required>
-                    <label class="form-label" for="stockPayments">Bank_today Workbook or Raw HDFC Statement</label>
-                    <input id="stockPayments" name="payments" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required>
-                    <label class="form-label" for="stockPreviousReport">Previous Cutoff Daily Stock Report (optional)</label>
-                    <input id="stockPreviousReport" name="previous_report" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" data-optional>
-                    <p class="file-hint">Upload the last completed report with Main Report and both provider Today tabs. For 6 PM, use the same date's 4 PM report; for 10 AM, use the prior day's last report.</p>
-                    <button class="primary-button full-button" type="submit">Generate Main Report</button>
+
+                    <section class="stock-step">
+                        <header><span class="stock-step-no">1</span><div><h3>Report details</h3><p>Which day and which cutoff.</p></div></header>
+                        <div class="stock-grid">
+                            <div><label class="form-label" for="stockDate">Business date</label>
+                            <input id="stockDate" name="business_date" class="form-select" type="date" required></div>
+                            <div><label class="form-label" for="stockCutoff">Report cutoff</label>
+                            <select id="stockCutoff" name="cutoff_time" class="form-select" required>
+                                <option value="">Select cutoff</option>
+                                <option value="12:00">12:00 PM</option>
+                                <option value="16:00">4:00 PM</option>
+                                <option value="18:00">6:00 PM</option>
+                            </select></div>
+                        </div>
+                    </section>
+
+                    <section class="stock-step">
+                        <header><span class="stock-step-no">2</span><div><h3>Provider data</h3><p>MROBO and RealROBO statistics exported at the cutoff time.</p></div></header>
+                        <div class="stock-grid">
+                            <div><label class="form-label" for="stockMrobo">MROBO Today</label>
+                            <input id="stockMrobo" name="mrobo" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required></div>
+                            <div><label class="form-label" for="stockRealrobo">RealROBO Today</label>
+                            <input id="stockRealrobo" name="realrobo" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required></div>
+                        </div>
+                    </section>
+
+                    <section class="stock-step">
+                        <header><span class="stock-step-no">3</span><div><h3>Bank and previous report</h3><p>Entries after the cutoff time are left out automatically.</p></div></header>
+                        <div class="stock-grid">
+                            <div><label class="form-label" for="stockPayments">HDFC bank statement</label>
+                            <input id="stockPayments" name="payments" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" required></div>
+                            <div><label class="form-label" for="stockPreviousReport">Previous cutoff report</label>
+                            <input id="stockPreviousReport" name="previous_report" class="form-select" type="file" accept=".xls,.xlsx,.xlsm,.xlsb,.xlt,.xltx,.xltm" data-optional></div>
+                        </div>
+                        <p class="file-hint stock-previous-hint" id="stockPreviousHint">Upload the team's last finished report of the same day: 10 AM for 12 PM, 12 PM for 4 PM, 4 PM for 6 PM.</p>
+                    </section>
+
+                    <div class="stock-actions">
+                        <p class="stock-save-note">Saved to Desktop › Daily Stock Reports › year › month › date</p>
+                        <button class="primary-button stock-generate" type="submit">Generate Report</button>
+                    </div>
                     <p class="notice" id="stockStatus" role="status" hidden></p>
                     <div id="stockFallback"></div>
                 </form>
@@ -619,6 +641,7 @@
  <div class="panel"><h2>Roam VI Friends MJ</h2><p>Transaction History Details</p><div class="provider-actions"><button class="primary-button" type="button" data-transactions-provider="friends" data-provider-operation="transactions">Download Transaction History</button></div><p role="status" aria-live="polite"></p></div>
  <div class="panel"><h2>UPE Airtel Brothers SP CO</h2><p>Recharge Report</p><div class="provider-actions"><button class="primary-button" type="button" data-transactions-provider="brother" data-provider-operation="transactions">Download Recharge Report</button></div><p role="status" aria-live="polite"></p></div>
  <div class="panel"><h2>UPE Airtel Goyal Multi</h2><p>Live Recharge Report</p><div class="provider-actions"><button class="primary-button" type="button" data-transactions-provider="goyalpay" data-provider-operation="transactions">Download Recharge Report</button></div><p role="status" aria-live="polite"></p></div>
+ <div class="panel" data-api-template="true"><h2>SanjogPay</h2><p>Live Recharge Report</p><div class="provider-actions"><button class="primary-button" type="button" data-transactions-provider="sanjogpay" data-provider-operation="transactions">Download Recharge Report</button></div><p role="status" aria-live="polite"></p></div>
  <div class="panel"><h2>UPW Airtel YTC Shri Ram</h2><p>Transaction History Details</p><div class="provider-actions"><button class="primary-button" type="button" data-transactions-provider="ytcpay" data-provider-operation="transactions">Download Transaction History</button></div><p role="status" aria-live="polite"></p></div>
  <div class="panel"><h2>Roam All JRI</h2><p>Transactions (Success) and Corporate Card (Withdrawals)</p><div class="provider-actions"><button class="primary-button" type="button" data-transactions-provider="jri" data-transactions-account="01" data-provider-operation="transactions">Download Transactions and Card</button></div><p role="status" aria-live="polite"></p></div>
 <div class="panel"><h2>Roam All JRI New</h2><p>Transactions (Success) and Corporate Card (Withdrawals)</p><div class="provider-actions"><button class="primary-button" type="button" data-transactions-provider="jri" data-transactions-account="02" data-provider-operation="transactions">Download Transactions and Card</button></div><p role="status" aria-live="polite"></p></div>

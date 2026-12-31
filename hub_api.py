@@ -42,6 +42,7 @@ from provider_credentials import (
     api_row_state,
     delete_provider_account,
     read_provider_credentials,
+    rename_api_account,
     reveal_provider_password,
     set_api_account_archived,
     set_api_slot_active,
@@ -57,6 +58,7 @@ from report_database import (
 )
 from cutoff_report import generate_cutoff_report
 from report_formulas import save_report_cells
+from urllib.parse import quote
 from formula_rules import save_fixes as save_formula_fixes
 from formula_rules_api import build_router as build_formula_rules_router
 import download_log  # path + summary of every download in app.hub_downloads
@@ -314,6 +316,12 @@ PROVIDER_TRANSACTION_JOBS = {
         "folder": REPORTS_ROOT / "GoyalPay_Reports",
         "prefix": "GoyalPay_Recharge_Report_",
     },
+    "sanjogpay": {
+        "label": "SanjogPay",
+        "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_SanjogPay_Transactions.py",
+        "folder": REPORTS_ROOT / "SanjogPay_Reports",
+        "prefix": "SanjogPay_Recharge_Report_",
+    },
     "ytcpay": {
         "label": "YTCPay",
         "script": PLAYWRIGHT_HOME / "DailyReport" / "APIs" / "Download_YTCPay_Transactions.py",
@@ -473,6 +481,10 @@ class ProviderCredentialUnlockRequest(BaseModel):
     password: str
 
 
+class ApiAccountRenameRequest(BaseModel):
+    name: str
+
+
 class ApiAccountAddRequest(BaseModel):
     group: str
     name: str
@@ -584,7 +596,7 @@ def list_added_api_ids(
     except OSError:
         values = {}
     slots = api_portal_slots(values)
-    added, hidden, inactive = [], [], []
+    added, hidden, inactive, renamed = [], [], [], []
     for row, (name, slot) in sorted(slots.items()):
         prefix, number = slot.rsplit("_", 1)
         provider = _api_download_key(prefix)
@@ -600,7 +612,9 @@ def list_added_api_ids(
             continue
         if row not in _API_PORTAL_SLOTS:
             added.append({"name": name, "provider": provider, "account": number})
-    return JSONResponse({"added": added, "hidden": hidden, "inactive": inactive},
+        elif name != _API_PORTAL_SLOTS[row][0]:
+            renamed.append({"name": name, "provider": provider, "account": number})
+    return JSONResponse({"added": added, "hidden": hidden, "inactive": inactive, "renamed": renamed},
                         headers={"Cache-Control": "no-store"})
 
 
@@ -659,6 +673,33 @@ def add_api_id(
         {"detail": f"{added['name']} added. It downloads with the next run.", "account_id": added["account_id"]},
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.put("/api/settings/provider-credentials/apis/accounts/{account_id}")
+def rename_api_id(
+    account_id: str,
+    payload: ApiAccountRenameRequest,
+    password: str | None = Header(
+        default=None, alias="X-Provider-Credentials-Password"
+    ),
+):
+    """Edit button in Settings: rename one APIs ID."""
+    require_provider_credentials_access(password)
+    try:
+        renamed = rename_api_account(PROVIDER_ENV_FILE, account_id, payload.name)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    except FileNotFoundError:
+        raise HTTPException(
+            503, "Provider credentials are unavailable. Check the provider .env file."
+        ) from None
+    except OSError:
+        logger.exception("Could not rename an API ID.")
+        raise HTTPException(500, "Could not update the provider .env file.") from None
+    detail = (f"{renamed['old_name']} renamed to {renamed['name']}."
+              if renamed["old_name"] != renamed["name"] else "Name unchanged.")
+    return JSONResponse({"detail": detail, "name": renamed["name"]},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/settings/provider-credentials/apis/accounts/{account_id}/{action}")
@@ -853,7 +894,7 @@ def daily_stock(
             output_name = (
                 f"Daily stock report New {business_date.strftime('%d-%m-%Y')}_{label}.xlsm"
             )
-            save_report_output(run_id, output_name, workbook, run_dir)
+            saved_to = save_report_output(run_id, output_name, workbook, run_dir, business_date)
             issue_count = save_main_report_rows(run_id, workbook)
             save_report_cells(run_id, workbook)
             formula_fixes = save_formula_fixes(run_id, stats.get("formula_fixes", []))
@@ -870,6 +911,7 @@ def daily_stock(
                     "X-Report-Rows": f"{stats['mrobo_rows']},{stats['realrobo_rows']},{stats['bank_rows']}",
                     "X-Formula-Rules": str(stats.get("formula_rules", 0)),
                     "X-Formula-Fixes": str(formula_fixes),
+                    "X-Report-Saved-To": quote(str(saved_to.parent.relative_to(Path.home()))),
                     "Cache-Control": "no-store",
                 },
             )
@@ -894,7 +936,7 @@ def daily_stock(
         if scope != "full":
             output_name += f" - {scope}"
         output_name += ".xlsx"
-        save_report_output(run_id, output_name, workbook, run_dir)
+        save_report_output(run_id, output_name, workbook, run_dir, business_date)
         issue_count = save_main_report_rows(run_id, workbook)
         finish_report_run(run_id, issue_count)
     except ValueError as exc:
@@ -1588,7 +1630,7 @@ def open_report_file(request: Request, path: str = Form(...), what: str = Form("
 # ---------- "OTP needed" check before a run ----------
 # These portals can ask for a login OTP on a new device. After one sign-in the bot keeps
 # the portal's cookies (api_transactions.SESSION_STORE), so later runs usually need none.
-OTP_PORTALS = {"rpee": "Rechargepee", "yepe": "YePe", "goyalpay": "GoyalPay"}
+OTP_PORTALS = {"rpee": "Rechargepee", "yepe": "YePe", "goyalpay": "GoyalPay", "sanjogpay": "SanjogPay"}
 PORTAL_SESSION_STORE = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "RupeeBiz" / "portal-sessions"
 REMEMBERED_SIGN_IN_DAYS = 25  # an older saved sign-in may have expired on the portal
 

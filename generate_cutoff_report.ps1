@@ -133,6 +133,36 @@ try {
             $fixes.Add([pscustomobject]@{ cell = $item.cell; party = $item.party; old = $current; formula = $item.formula; action = 'reset' })
         }
     }
+    # Requirement (L) and Billing amount (AG) start blank on every party row.
+    $blank = @($payload.blank)
+    if ($blank.Count) {
+        $main = $book.Worksheets.Item('Main Report')
+        foreach ($item in $blank) {
+            if ($null -ne $item -and $item.cell) { [void]$main.Range([string]$item.cell).ClearContents() }
+        }
+    }
+    # Totals always add up their whole block, down to the last party.
+    foreach ($item in @($payload.totals)) {
+        if ($null -eq $item -or -not $item.cell) { continue }
+        $book.Worksheets.Item('Main Report').Range([string]$item.cell).Formula = [string]$item.formula
+        $fixes.Add([pscustomobject]@{ cell = $item.cell; party = $item.party; old = $item.old; formula = $item.formula; action = 'total_range' })
+    }
+    # Amounts stored as text (tab, spaces, 1,00,000) are left out of totals: make them numbers.
+    foreach ($item in @($payload.numbers)) {
+        if ($null -eq $item -or -not $item.cell) { continue }
+        $cell = $book.Worksheets.Item('Main Report').Range([string]$item.cell)
+        if ([string]$cell.NumberFormat -eq '@') { $cell.NumberFormat = '#,##0' }
+        $cell.Value2 = [double]$item.value
+        $fixes.Add([pscustomobject]@{ cell = $item.cell; party = $item.party; old = [string]$item.old; formula = [string]$item.value; action = 'text_to_number' })
+    }
+    # Typed figures given for this run (e.g. API Received in column W).
+    $typed = @($payload.values)
+    if ($typed.Count) {
+        $main = $book.Worksheets.Item('Main Report')
+        foreach ($item in $typed) {
+            if ($null -ne $item -and $item.cell) { $main.Range([string]$item.cell).Value2 = $item.value }
+        }
+    }
     ConvertTo-Json -InputObject $fixes.ToArray() -Depth 3 -Compress | Set-Content -LiteralPath ($Output + '.fixes.json') -Encoding UTF8
 
     # Show every row: a filter saved in the previous report (e.g. Requirement not blank)

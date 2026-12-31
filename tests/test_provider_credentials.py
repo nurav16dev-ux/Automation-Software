@@ -331,5 +331,37 @@ class AddApiIdTests(unittest.TestCase):
         self.assertEqual(body["inactive"], [{"provider": "allbills", "account": "03"}])
 
 
+
+
+import provider_credentials as pc
+
+class RenameApiIdTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.env = Path(self.dir.name) / ".env"
+        self.env.write_text("KOHINOOR_01_USERNAME=u\nKOHINOOR_01_PASSWORD=p\n")
+    def tearDown(self):
+        self.dir.cleanup()
+    def test_rename_builtin_and_back(self):
+        pc.rename_api_account(self.env, "01", "Kohinoor New Name")
+        v = dotenv_values(self.env)
+        self.assertEqual(pc.api_portal_slots(v)["01"], ("Kohinoor New Name", "KOHINOOR_01"))
+        self.assertEqual(v["KOHINOOR_01_USERNAME"], "u")
+        pc.rename_api_account(self.env, "01", pc._API_PORTAL_SLOTS["01"][0])
+        self.assertEqual(pc.api_portal_slots(dotenv_values(self.env))["01"], pc._API_PORTAL_SLOTS["01"])
+    def test_rename_added_id(self):
+        added = pc.add_api_account(self.env, "RDP", "My RDP", "a", "b")
+        pc.rename_api_account(self.env, added["account_id"], "My RDP 2")
+        v = dotenv_values(self.env)
+        self.assertEqual(pc.api_portal_slots(v)[added["account_id"]], ("My RDP 2", added["slot"]))
+    def test_duplicate_and_empty_rejected(self):
+        with self.assertRaises(ValueError):
+            pc.rename_api_account(self.env, "01", pc._API_PORTAL_SLOTS["02"][0].lower())
+        with self.assertRaises(ValueError):
+            pc.rename_api_account(self.env, "01", "  ")
+        with self.assertRaises(ValueError):
+            pc.rename_api_account(self.env, "98", "x")
+
+
 if __name__ == "__main__":
     unittest.main()

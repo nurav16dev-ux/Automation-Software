@@ -118,17 +118,25 @@ async function openApisPage() {
 // IDs added in Settings > Provider Credentials get their own panel (a copy of
 // the API's existing panel) so each can be downloaded on its own.
 async function addApiIdPanels(password) {
-    let added = [], hidden = [], inactive = [];
+    let added = [], hidden = [], inactive = [], renamed = [];
     try {
         const response = await fetch("/api/providers/apis/added-ids", {
             cache: "no-store", headers: { "X-Apis-Password": password }
         });
-        if (response.ok) ({ added = [], hidden = [], inactive = [] } = await response.json());
+        if (response.ok) ({ added = [], hidden = [], inactive = [], renamed = [] } = await response.json());
     } catch {}
     for (const item of added) {
         const selector = `#apisContent [data-transactions-provider="${CSS.escape(item.provider)}"]`;
         const existing = [...document.querySelectorAll(selector)];
         if (!existing.length || existing.some(b => b.dataset.transactionsAccount === item.account)) continue;
+        // An API with no built-in ID (SanjogPay): its placeholder panel becomes the first added ID.
+        const template = existing.map(b => b.closest(".panel")).find(p => p?.dataset.apiTemplate === "true");
+        if (template) {
+            delete template.dataset.apiTemplate;
+            template.querySelector("h2").textContent = item.name;
+            template.querySelector("[data-transactions-provider]").dataset.transactionsAccount = item.account;
+            continue;
+        }
         // A single-ID API's button now downloads only its own (first) ID.
         existing.forEach(b => { if (!b.dataset.transactionsAccount) b.dataset.transactionsAccount = "01"; });
         const lastPanel = existing[existing.length - 1].closest(".panel");
@@ -143,6 +151,15 @@ async function addApiIdPanels(password) {
         button.disabled = false;
         button.addEventListener("click", () => onProviderOperationClick(button));
         lastPanel.after(panel);
+    }
+    // A placeholder panel with no ID added in Settings yet is not shown.
+    document.querySelectorAll('#apisContent [data-api-template="true"]').forEach(panel => panel.remove());
+    // Built-in IDs renamed in Settings show their new name.
+    for (const item of renamed) {
+        const buttons = [...document.querySelectorAll(`#apisContent [data-transactions-provider="${CSS.escape(item.provider)}"]`)];
+        const match = buttons.find(b => (b.dataset.transactionsAccount || "01") === item.account);
+        const title = match?.closest(".panel")?.querySelector("h2");
+        if (title) title.textContent = item.name;
     }
     // IDs moved to the Archive in Settings have no button here.
     for (const item of hidden) {
@@ -231,7 +248,7 @@ const API_GROUP_NAMES = {
     rpee: "Rechargepee", allbills: "Allbill", newbansal: "Bansal", digitalbiz: "Digitalbiz", kai: "KAI",
     marvalpay: "Marval Nixo", mrecharge: "Mrecharge", o2pay: "O2pay", rdp: "RDP Pakhi",
     rex: "Recharge Exchange (Erech)", rpay: "Rechargepay", yepe: "Ye-Pe", allinone: "All In One (AOP SR Comm)",
-    ambika: "Ambika", friends: "Friends", brother: "Brothers", goyalpay: "Goyal", ytcpay: "YTC", jri: "JRI", prorecharge: "ProRecharge",
+    ambika: "Ambika", friends: "Friends", brother: "Brothers", goyalpay: "Goyal", sanjogpay: "SanjogPay", ytcpay: "YTC", jri: "JRI", prorecharge: "ProRecharge",
 };
 function apiGroupName(provider) {
     return API_GROUP_NAMES[provider] || provider;
@@ -1075,15 +1092,110 @@ function renderProviderCredentialRow(provider, account, isSaved, rowClass = "") 
         : isConfigured ? "Configured" : isSaved ? "Incomplete" : "Not saved";
     const statusKey = account.state === "inactive" ? "inactive"
         : isConfigured ? "configured" : isSaved ? "incomplete" : "empty";
+    // Saved rows are read-only until Edit is pressed; a new empty row starts in edit mode.
+    const editing = !isSaved;
+    const locked = editing ? "" : " disabled";
+    const label = `${escapeHTML(provider.label)} Account ${accountId}`;
+    const name = account.name ? escapeHTML(account.name) : "Account " + accountId;
     return `
-        <tr${rowClass ? ` class="${rowClass}"` : ""} data-credential-account="${accountId}" data-credential-saved="${isSaved}"${account.added ? ' data-credential-added="true"' : ""}>
-            ${provider.id === "apis" ? `<th scope="row">${account.name ? escapeHTML(account.name) : "Account " + accountId}${account.added ? ' <span class="credential-added-tag">Added</span>' : ""}</th>` : ""}
-            <td><input class="form-select credential-input" type="text" data-credential-username value="${escapeHTML(account.username || "")}" autocomplete="username" aria-label="${escapeHTML(provider.label)} Account ${accountId} username"></td>
-            <td><div class="password-field"><input class="form-select credential-input" type="password" data-credential-password autocomplete="new-password" placeholder="${account.password_configured ? "Saved · type to change" : "Enter password"}" aria-label="${escapeHTML(provider.label)} Account ${accountId} new password"><button class="password-eye" type="button" data-reveal-password="${account.password_configured ? "saved" : ""}" aria-label="Show password" title="Show password">${EYE_ICON}</button></div></td>
+        <tr class="${rowClass}${editing ? " credential-editing" : ""}" data-credential-account="${accountId}" data-credential-saved="${isSaved}"${account.added ? ' data-credential-added="true"' : ""}>
+            ${provider.id === "apis" ? `<th scope="row"><span class="credential-name-text">${name}</span>${account.added ? ' <span class="credential-added-tag">Added</span>' : ""}<input class="form-select credential-input credential-name-input" type="text" maxlength="60" data-credential-name value="${escapeHTML(account.name || "")}" data-original="${escapeHTML(account.name || "")}" autocomplete="off" aria-label="${label} ID name"></th>` : ""}
+            <td><input class="form-select credential-input" type="text" data-credential-username value="${escapeHTML(account.username || "")}" data-original="${escapeHTML(account.username || "")}" autocomplete="username" aria-label="${label} username"${locked}></td>
+            <td><div class="password-field"><input class="form-select credential-input" type="password" data-credential-password autocomplete="new-password" placeholder="${account.password_configured ? "Saved · type to change" : "Enter password"}" aria-label="${label} new password"${locked}><button class="password-eye" type="button" data-reveal-password="${account.password_configured ? "saved" : ""}" aria-label="Show password" title="Show password">${EYE_ICON}</button></div></td>
             <td><span class="credential-state" data-status="${statusKey}">${status}</span></td>
-            <td><button class="action-button danger credential-delete-button" type="button" data-delete-account="${accountId}" aria-label="Delete ${escapeHTML(provider.label)} Account ${accountId}">Delete</button></td>
+            <td><div class="credential-row-actions">
+                <button class="action-button credential-edit-button" type="button" data-edit-account aria-label="Edit ${label}">Edit</button>
+                <button class="action-button credential-row-save" type="button" data-row-save aria-label="Save ${label}">Save</button>
+                <button class="action-button credential-row-cancel" type="button" data-row-cancel aria-label="Cancel editing ${label}">Cancel</button>
+                <button class="action-button danger credential-delete-button" type="button" data-delete-account="${accountId}" aria-label="Delete ${label}">Delete</button>
+            </div></td>
         </tr>
     `;
+}
+
+
+// Edit button: unlock one row (name, username, password) without touching the others.
+function setCredentialRowEditing(row, editing) {
+    row.classList.toggle("credential-editing", editing);
+    row.querySelectorAll("[data-credential-username], [data-credential-password]")
+        .forEach(input => input.disabled = !editing);
+    if (!editing) {
+        row.querySelectorAll("[data-original]").forEach(input => input.value = input.dataset.original);
+        const password = row.querySelector("[data-credential-password]");
+        password.value = "";
+        password.type = "password";
+        delete password.dataset.revealed;
+        row.querySelector("[data-reveal-password]")?.classList.remove("is-showing");
+        return;
+    }
+    const first = row.querySelector("[data-credential-name]") || row.querySelector("[data-credential-username]");
+    first?.focus();
+    first?.select?.();
+}
+
+
+async function saveProviderCredentialRow(form, row, button) {
+    const provider = form.dataset.providerCredentialForm;
+    const accountId = row.dataset.credentialAccount;
+    const nameInput = row.querySelector("[data-credential-name]");
+    const usernameInput = row.querySelector("[data-credential-username]");
+    const passwordInput = row.querySelector("[data-credential-password]");
+    const newName = nameInput ? nameInput.value.trim() : "";
+    const nameChanged = Boolean(nameInput) && newName !== nameInput.dataset.original;
+    const username = usernameInput.value.trim();
+    const password = passwordInput.dataset.revealed && passwordInput.value === passwordInput.dataset.revealed
+        ? "" : passwordInput.value;
+    const loginChanged = username !== usernameInput.dataset.original || Boolean(password);
+    if (nameInput && !newName) {
+        setProviderCredentialsStatus("Enter a name for the ID.", "error");
+        nameInput.focus();
+        return;
+    }
+    if (!nameChanged && !loginChanged) {
+        setCredentialRowEditing(row, false);
+        setProviderCredentialsStatus("Nothing changed.", "");
+        return;
+    }
+    const headers = {
+        "Content-Type": "application/json",
+        "X-Provider-Credentials-Password": providerCredentialsAccessPassword
+    };
+    const done = [];
+    button.disabled = true;
+    setProviderCredentialsStatus("Saving…", "pending");
+    try {
+        if (loginChanged) {
+            const response = await fetch("/api/settings/provider-credentials/" + encodeURIComponent(provider), {
+                method: "POST", headers,
+                body: JSON.stringify({ accounts: [{ account_id: accountId, username, password }] })
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (response.status === 401) { providerCredentialsAccessPassword = ""; renderProviderCredentialsUnlockForm(); }
+            if (!response.ok) throw new Error(payload.detail || "Could not save the login.");
+            done.push("Login saved.");
+        }
+        if (nameChanged) {
+            const response = await fetch(`/api/settings/provider-credentials/apis/accounts/${encodeURIComponent(accountId)}`, {
+                method: "PUT", headers, body: JSON.stringify({ name: newName })
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (response.status === 401) { providerCredentialsAccessPassword = ""; renderProviderCredentialsUnlockForm(); }
+            if (response.status === 405 || response.status === 404) throw new Error("Close and restart run.bat once so the Hub can rename IDs.");
+            if (!response.ok) throw new Error(payload.detail || "Could not rename the ID.");
+            done.push(payload.detail || "ID renamed.");
+        }
+        const refreshed = await loadProviderCredentials();
+        setProviderCredentialsStatus(
+            refreshed ? done.join(" ") + " Changes apply to the next run." : done.join(" ") + " The settings could not be reloaded.",
+            refreshed ? "success" : "error"
+        );
+    } catch (error) {
+        const prefix = done.length ? done.join(" ") + " " : "";
+        if (done.length) await loadProviderCredentials();
+        setProviderCredentialsStatus(prefix + (error.message || "Could not save."), "error");
+    } finally {
+        button.disabled = false;
+    }
 }
 
 
@@ -1470,6 +1582,16 @@ function renderProviderCredentialForms(providers) {
             event.preventDefault();
             saveApiAddId(form, form.querySelector("[data-add-save]"));
         });
+        form.addEventListener("keydown", event => {
+            const row = event.target instanceof Element ? event.target.closest(".credential-editing[data-credential-account]") : null;
+            if (event.key === "Escape" && row && row.dataset.credentialSaved === "true") {
+                setCredentialRowEditing(row, false);
+                return;
+            }
+            if (event.key !== "Enter" || !row || event.target instanceof HTMLButtonElement) return;
+            event.preventDefault();
+            saveProviderCredentialRow(form, row, row.querySelector("[data-row-save]"));
+        });
         form.addEventListener("submit", event => {
             event.preventDefault();
             saveProviderCredentialForm(form);
@@ -1501,6 +1623,26 @@ function renderProviderCredentialForms(providers) {
                 const panel = form.querySelector("[data-api-add]");
                 panel.querySelectorAll("input").forEach(input => input.value = "");
                 panel.hidden = true;
+                return;
+            }
+
+            const editRow = target?.closest("[data-credential-account]");
+            if (target?.closest("[data-edit-account]")) {
+                setCredentialRowEditing(editRow, true);
+                return;
+            }
+            const rowSave = target?.closest("[data-row-save]");
+            if (rowSave) {
+                saveProviderCredentialRow(form, editRow, rowSave);
+                return;
+            }
+            if (target?.closest("[data-row-cancel]")) {
+                if (editRow.dataset.credentialSaved !== "true") {
+                    editRow.remove();  // a new row that was never saved
+                    updateProviderCredentialCapacity(form);
+                } else {
+                    setCredentialRowEditing(editRow, false);
+                }
                 return;
             }
 
@@ -1779,7 +1921,7 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
     const provider = button.dataset.transactionsProvider;
     const account = button.dataset.transactionsAccount || "";  // one ID of a multi-ID API
     const panelName = account ? (panel.querySelector("h2")?.textContent || "") : "";
-    const label = panelName || { kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI", prorecharge: "Roam All ProRecharge" }[provider] || provider;
+    const label = panelName || { kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", sanjogpay: "SanjogPay", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI", prorecharge: "Roam All ProRecharge" }[provider] || provider;
     // The APIs page has one shared date for every portal (To date = From date).
     const fromDate = (panel.querySelector("input[name=date_from]") || document.getElementById("apis-from"))?.value || "";
     const toDate = (panel.querySelector("input[name=date_to]") || document.getElementById("apis-to"))?.value || fromDate;
@@ -1938,7 +2080,7 @@ document.getElementById("todayRefresh")?.addEventListener("click", () => loadTod
 
 // Rechargepee, YePe and GoyalPay can ask for a login OTP. The bot keeps each portal's
 // sign-in after the first OTP, so the warning shows only when this PC has no recent one.
-const OTP_PORTALS = ["rpee", "yepe", "goyalpay"];
+const OTP_PORTALS = ["rpee", "yepe", "goyalpay", "sanjogpay"];
 
 async function warnOtpBefore(providers) {
     const asked = [...new Set(providers)].filter(p => OTP_PORTALS.includes(p));
@@ -2685,7 +2827,7 @@ function liveStepText(job, provider) {
 
 
 async function runProviderDownloadJob(provider, operation, payload, panel, status, clearPrevious = true) {
-    const providerName = (payload.account && (operation === "transactions" || operation === "ocpm") && panel.querySelector("h2")?.textContent) || { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI", prorecharge: "Roam All ProRecharge" }[provider] || provider;
+    const providerName = (payload.account && (operation === "transactions" || operation === "ocpm") && panel.querySelector("h2")?.textContent) || { realrobo: "RealROBO", mrobo: "MROBO", kohinoor: "MU Airtel Kohinoor Kalyani", a2z: "NE Airtel A2Z SB Multi", instant: "PB Airtel Instant Ridhi", rr: "PB Airtel RRR", nexora: "Roam Airtel Nexora Livelong Digital New", rpee: "Rechargepee (AXOM_922 / Zaman Telecom)", allbills: "Allbill", newbansal: "Roam All Bansal", digitalbiz: "Roam All Digitalbiz Teknova Services", kai: "Roam All KAI", marvalpay: "Marval Nixo New", mrecharge: "Roam All Mrecharge Manchanda", o2pay: "Roam All O2pay", rdp: "Roam All RDP Pakhi New", rex: "Roam All Rech I / II / III Erech", rpay: "ROAM All Rechargepay Swamiraj", yepe: "Roam All Ye-Pe New", allinone: "Roam Jio AOP SR Comm New", ambika: "Roam VI Ambika", friends: "Roam VI Friends MJ", brother: "UPE Airtel Brothers SP CO", goyalpay: "UPE Airtel Goyal Multi", sanjogpay: "SanjogPay", ytcpay: "UPW Airtel YTC Shri Ram", jri: "Roam All JRI", prorecharge: "Roam All ProRecharge" }[provider] || provider;
     const reportName = {
         stat: "Statistics Report",
         purchase: "Purchase Report",
@@ -3276,6 +3418,67 @@ async function generatePurchaseDailyReview(event) {
 
 processBtn.addEventListener("click", simulateProcessing);
 
+/* Daily Stock progress card: spinner, steps and a running timer while Excel works. */
+function showStockProgress(box) {
+    const steps = [
+        [0, "Checking the uploaded files"],
+        [8, "Filling MROBO, RealROBO and bank sheets"],
+        [25, "Applying the formula rules"],
+        [40, "Calculating the workbook in Excel"],
+        [150, "Saving the report"]
+    ];
+    const card = document.createElement("div");
+    card.className = "stock-progress";
+    card.innerHTML = `
+        <div class="stock-progress-head">
+            <span class="stock-spinner" aria-hidden="true"></span>
+            <div><strong>Generating your report</strong><small>This usually takes 3 to 4 minutes. Keep this page open.</small></div>
+            <span class="stock-progress-time">0:00</span>
+        </div>
+        <div class="stock-progress-bar"><span></span></div>
+        <ol class="stock-progress-steps">${steps.map(([, label]) => `<li>${label}</li>`).join("")}</ol>`;
+    box.className = "notice stock-result-box";
+    box.hidden = false;
+    box.replaceChildren(card);
+    const started = Date.now();
+    const time = card.querySelector(".stock-progress-time");
+    const bar = card.querySelector(".stock-progress-bar span");
+    const items = [...card.querySelectorAll("li")];
+    const tick = () => {
+        const seconds = Math.floor((Date.now() - started) / 1000);
+        time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        bar.style.width = Math.min(95, 100 * (1 - Math.exp(-seconds / 90))) + "%";
+        const current = steps.reduce((at, [from], index) => seconds >= from ? index : at, 0);
+        items.forEach((item, index) => {
+            item.classList.toggle("is-done", index < current);
+            item.classList.toggle("is-active", index === current);
+        });
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    let stopped = false;
+    return () => { if (!stopped) { stopped = true; clearInterval(timer); } };
+}
+
+function showStockError(box, text) {
+    const card = document.createElement("div");
+    card.className = "stock-error";
+    const head = document.createElement("div");
+    head.className = "stock-result-head";
+    const icon = document.createElement("span");
+    icon.className = "stock-error-icon";
+    icon.textContent = "!";
+    const title = document.createElement("strong");
+    title.textContent = "The report could not be generated";
+    head.append(icon, title);
+    const detail = document.createElement("p");
+    detail.textContent = text || "Please check the files and try again.";
+    card.append(head, detail);
+    box.className = "notice stock-result-box";
+    box.hidden = false;
+    box.replaceChildren(card);
+}
+
 /* Daily Stock result card: what was made, where it was saved, and what to check. */
 function showStockResult(box, info) {
     const el = (tag, cls, text) => {
@@ -3293,7 +3496,8 @@ function showStockResult(box, info) {
         el("span", "stock-result-run", info.runId ? `Run ${info.runId}` : ""));
     card.append(head);
     card.append(el("p", "stock-result-file", info.name));
-    card.append(el("p", "stock-result-where", "Saved to Desktop › Daily Stock Reports and to Generated Reports."));
+    const where = info.savedTo ? info.savedTo.split(/[\\/]/).join(" › ") : "Desktop › Daily Stock Reports";
+    card.append(el("p", "stock-result-where", "Saved in " + where));
     const chips = el("div", "stock-result-chips");
     const [mrobo, realrobo, bank] = info.rows;
     [["MROBO rows", mrobo], ["RealROBO rows", realrobo], ["Bank entries", bank], ["Formulas corrected", info.fixes]]
@@ -3312,6 +3516,17 @@ function showStockResult(box, info) {
     box.className = "notice stock-result-box";
     box.replaceChildren(card);
 }
+
+/* Tell people which previous report to upload for the chosen cutoff. */
+document.getElementById("stockCutoff")?.addEventListener("change", event => {
+    const hint = document.getElementById("stockPreviousHint");
+    if (!hint) return;
+    const previous = { "12:00": "the 10 AM report", "16:00": "the 12 PM report", "18:00": "the 4 PM report" }[event.target.value];
+    hint.classList.toggle("is-set", Boolean(previous));
+    hint.textContent = previous
+        ? `Upload the team's finished ${previous} of the same day as the previous report.`
+        : "Upload the team's last finished report of the same day: 10 AM for 12 PM, 12 PM for 4 PM, 4 PM for 6 PM.";
+});
 
 stockUpload.addEventListener("submit", async event => {
     event.preventDefault();
@@ -3338,7 +3553,7 @@ stockUpload.addEventListener("submit", async event => {
     const button = stockUpload.querySelector("button[type=submit]");
     if (button.disabled) return;
     button.disabled = true;
-    message.textContent = "Generating the Main Report in Excel. Keep this page open.";
+    const stopProgress = showStockProgress(message);
     const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const run = inputs.map(([key, source]) => ({
         name: form.get(key).name, source, report: "Daily Stock Report", time, status: "Processing"
@@ -3372,13 +3587,15 @@ stockUpload.addEventListener("submit", async event => {
         addAudit("Main Report generated", day + " · " + cutoff + " · " + label + (runId ? " · Run " + runId : ""));
         try {
             await saveReports([file], label);
+            stopProgress();
             if (preview) {
                 message.textContent = "Bank preview saved to Generated Reports. " + bankMessage;
             } else {
                 showStockResult(message, {
                     name, runId, issueCount, cutoff,
                     rows: (response.headers.get("X-Report-Rows") || "").split(","),
-                    fixes: Number(response.headers.get("X-Formula-Fixes") || 0)
+                    fixes: Number(response.headers.get("X-Formula-Fixes") || 0),
+                    savedTo: decodeURIComponent(response.headers.get("X-Report-Saved-To") || "")
                 });
             }
         } catch {
@@ -3392,8 +3609,10 @@ stockUpload.addEventListener("submit", async event => {
         }
     } catch (error) {
         run.forEach(item => item.status = "Failed");
-        message.textContent = error.message;
+        stopProgress();
+        showStockError(message, error.message);
     } finally {
+        stopProgress();
         renderHistory();
         button.disabled = false;
     }
@@ -4599,8 +4818,9 @@ function setupApisBatch() {
         const fill = document.createElement("span");
         fill.style.width = (rows.length ? Math.round(((done + bad + skippedCount) / rows.length) * 100) : 0) + "%";
         bar.append(fill);
-        const runStart = rows.map(r => r.startedAt).filter(Boolean)[0];
-        const runEnd = finished ? rows.map(r => r.finishedAt).filter(Boolean).pop() : null;
+        const times = key => rows.map(r => r[key]).filter(Boolean).sort((a, b) => a - b);
+        const runStart = times("startedAt")[0];
+        const runEnd = finished ? times("finishedAt").pop() : null;
         const timesLine = liveTimesLine(runStart, runEnd, !finished);
         const table = document.createElement("table");
         table.className = "apis-summary-table";
@@ -4629,6 +4849,16 @@ function setupApisBatch() {
                         skip.textContent = row.skipRequested ? "Skipping…" : "Skip";
                         skip.title = row.state === "running" ? "Stop this API and go on with the next one" : "Leave this API out of this run";
                         td.append(skip);
+                    }
+                    // Retry: run again just this one API that was not saved.
+                    if (finished && row.state === "failed" && row.button && !providerWorkspaceBusy) {
+                        const again = document.createElement("button");
+                        again.type = "button";
+                        again.className = "apis-skip apis-retry-one";
+                        again.dataset.retryIndex = String(index);
+                        again.textContent = "Retry";
+                        again.title = "Run again only this API";
+                        td.append(again);
                     }
                 } else {
                     td.textContent = value;
@@ -4683,6 +4913,11 @@ function setupApisBatch() {
     summary.addEventListener("click", event => {
         const button = event.target.closest("[data-skip-index]");
         if (button) skipBulkRow(Number(button.dataset.skipIndex));
+        const retryOne = event.target.closest("[data-retry-index]");
+        if (retryOne) {
+            const row = bulkRows[Number(retryOne.dataset.retryIndex)];
+            if (row?.button) runBulk(lastBulkOperation, [row.key]);
+        }
         if (event.target.closest("[data-retry-failed]")) {
             const failed = bulkRows.filter(r => r.state === "failed" && r.button).map(r => r.key);
             if (failed.length) runBulk(lastBulkOperation, failed);
@@ -4712,9 +4947,19 @@ function setupApisBatch() {
             status.textContent = "Choose the report date first.";
             return;
         }
-        const rows = chosen.map(key => {
+        // A retry keeps the other rows of the last summary and runs only the chosen ones again.
+        const chosenSet = new Set(chosen);
+        const isRetry = Boolean(onlyKeys) && bulkRows.length && chosen.every(key => bulkRows.some(r => r.key === key));
+        const rows = isRetry ? bulkRows : chosen.map(key => {
             const button = buttons.find(b => apiKey(b) === key);
             return { key, button, name: button ? apiName(button) : key, state: "waiting", rows: "", details: "" };
+        });
+        rows.forEach(row => {
+            row.deferred = false;  // sheets from the earlier run were already saved
+            if (isRetry && chosenSet.has(row.key)) {
+                Object.assign(row, { state: "waiting", rows: "", details: "", accounts: [], skipRequested: false,
+                                     startedAt: undefined, finishedAt: undefined });
+            }
         });
         bulkRows = rows;
         lastBulkWorkbook = "";
@@ -4728,6 +4973,7 @@ function setupApisBatch() {
         let workbook = null;
         try {
             for (const [index, row] of rows.entries()) {
+                if (!chosenSet.has(row.key)) continue;  // retry: this one is already done
                 if (!row.button) { row.state = "failed"; row.details = "Not found on this page."; row.startedAt = row.finishedAt = new Date(); continue; }
                 if (row.state === "skipped") continue;
                 const panel = row.button.closest(".panel");
@@ -4735,7 +4981,7 @@ function setupApisBatch() {
                 delete panel.dataset.skipNow;
                 if (rows.slice(0, index).some(r => r.state === "skipped" && r.startedAt !== r.finishedAt)) panel.dataset.afterSkip = "1";
                 const panelStatus = panel.querySelector('[role="status"]');
-                status.textContent = `${index + 1} of ${rows.length}: ${row.name}`;
+                status.textContent = isRetry ? `Retrying: ${row.name}` : `${index + 1} of ${rows.length}: ${row.name}`;
                 if (ocpm && ocpmRun) ocpmRun.textContent = "Fetching Balance…"; else run.textContent = "Downloading…";
                 row.state = "running";
                 row.startedAt = new Date();
