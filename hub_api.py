@@ -1682,6 +1682,33 @@ def today_overview():
     return {"date": midnight.date().isoformat(), "runs": rows, "running": running}
 
 
+@app.get("/api/history")
+def processing_history(days: int = 30):
+    """Processing History page: every download and fetch of the last `days` days,
+    from app.hub_downloads, so the list is still there after run.bat restarts."""
+    from datetime import datetime, timedelta
+    from report_database import connect_db
+    days = max(1, min(days, 365))
+    since = datetime.now().astimezone() - timedelta(days=days)
+    rows = []
+    try:
+        download_log.ensure_schema()
+        with connect_db() as conn:
+            cursor = conn.execute(
+                "SELECT label, provider, operation, account, date_from, date_to, started_by, started_at, "
+                "finished_at, status, detail, file_name, row_count FROM app.hub_downloads "
+                "WHERE finished_at >= %s ORDER BY finished_at DESC LIMIT 1000", (since,))
+            names = [column.name for column in cursor.description]
+            for record in cursor.fetchall():
+                row = dict(zip(names, record))
+                for key in ("date_from", "date_to", "started_at", "finished_at"):
+                    row[key] = row[key].isoformat() if row[key] else None
+                rows.append(row)
+    except Exception as exc:
+        raise HTTPException(503, f"Processing history could not be read from the database: {exc}") from exc
+    return JSONResponse({"days": days, "runs": rows}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/providers/downloads/jobs/{job_id}")
 def provider_download_status(job_id: str):
     with _provider_download_jobs_lock:

@@ -102,6 +102,22 @@ class TodayTests(unittest.TestCase):
         self.assertEqual(data["running"][0]["label"], "YePe")
 
 
+class ProcessingHistoryTests(unittest.TestCase):
+    def test_history_lists_saved_downloads_after_a_restart(self):
+        import json
+        import download_log
+        from report_database import connect_db
+        job = f"history-{time.time_ns()}"
+        download_log.record(job, {"status": "completed", "label": "RDP Recharge"},
+                            provider="rdp", operation="transactions", date_from=date(2026, 12, 30))
+        try:
+            data = json.loads(hub_api.processing_history(days=30).body)
+        finally:
+            with connect_db() as conn:
+                conn.execute("DELETE FROM app.hub_downloads WHERE job_id = %s", (job,))
+        self.assertIn("RDP Recharge", [run["label"] for run in data["runs"]])
+
+
 class RunningMarkTests(unittest.TestCase):
     def test_bot_tab_title_reads_bot_running_and_survives_navigation_until_unmarked(self):
         import sys

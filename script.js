@@ -543,7 +543,13 @@ let approvals = [
 
 /* ---------- DATA STORAGE IN SESSION ---------- */
 
+// Report uploads (Daily Stock ...) kept in this browser so they survive a restart;
+// downloads and fetches come from the database (/api/history).
 let processingHistory = [];
+try { processingHistory = JSON.parse(localStorage.getItem("rupeebiz-processing-history") || "[]"); } catch { processingHistory = []; }
+if (!Array.isArray(processingHistory)) processingHistory = [];
+processingHistory.forEach(item => { if (item.status === "Processing") item.status = "Stopped"; });
+let savedRunHistory = [];
 let auditHistory = [];
 let selectedFiles = [];
 let activeReport;
@@ -893,7 +899,7 @@ function navigateTo(page) {
     if (publish) publish.hidden = !STORE_REPORTS_IN_LIBRARY;
     if (page === "admin-dashboard") loadAdminUsers();
     if (page === "schedule") { loadSchedules(); pollFlowLive(); }
-    if (page === "history") loadSchedules();
+    if (page === "history") { loadSchedules(); loadProcessingHistory(); }
     if (page === "today") loadToday(); else stopTodayRefresh();
     if (page === "provider-mrobo" || page === "provider-realrobo") { loadCardTimers(); pollFlowLive(); }
     if (page === "provider-apis") pollFlowLive();
@@ -3554,9 +3560,10 @@ stockUpload.addEventListener("submit", async event => {
     if (button.disabled) return;
     button.disabled = true;
     const stopProgress = showStockProgress(message);
-    const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const now = new Date();
+    const time = `${formatIsoDateForDisplay(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`)} ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
     const run = inputs.map(([key, source]) => ({
-        name: form.get(key).name, source, report: "Daily Stock Report", time, status: "Processing"
+        name: form.get(key).name, source, report: "Daily Stock Report", time, status: "Processing", at: now.toISOString()
     }));
     processingHistory.unshift(...run);
     renderHistory();
@@ -3665,7 +3672,8 @@ function simulateProcessing() {
                 source,
                 report: reportName,
                 time,
-                status: "Simulated"
+                status: "Simulated",
+                at: new Date().toISOString()
 
             });
 
@@ -3694,37 +3702,60 @@ function simulateProcessing() {
 
 /* ---------- PROCESSING HISTORY ---------- */
 
+function historyStatusClass(status) {
+    const text = String(status || "").toLowerCase();
+    if (/success|completed|saved|done/.test(text)) return "success";
+    if (/fail|error|stopped/.test(text)) return "warning";
+    if (/processing|running|pending/.test(text)) return "pending";
+    return "neutral";
+}
+
+
 function renderHistory() {
-
     const tbody = document.getElementById("historyTable");
-
-    if (!processingHistory.length) {
-
-        tbody.innerHTML = `
-            <tr>
-                <td colspan="5" class="empty-cell">
-                    No uploaded files yet.
-                </td>
-            </tr>
-        `;
-
+    if (!tbody) return;
+    try { localStorage.setItem("rupeebiz-processing-history", JSON.stringify(processingHistory.slice(0, 300))); } catch {}
+    const day = iso => iso ? formatIsoDateForDisplay(String(iso).slice(0, 10)) : "";
+    const uploads = processingHistory.map(item => ({ ...item, sort: item.at || "" }));
+    const runs = savedRunHistory.map(run => {
+        const span = run.date_from ? (run.date_to && run.date_to !== run.date_from
+            ? `${day(run.date_from)} to ${day(run.date_to)}` : day(run.date_from)) : "";
+        const when = run.finished_at ? new Date(run.finished_at) : null;
+        return {
+            name: run.file_name || [run.label || run.provider, run.account].filter(Boolean).join(" · "),
+            source: run.label || run.provider || "",
+            report: [run.operation === "ocpm" ? "Balance fetch" : (run.operation || "Download"), span].filter(Boolean).join(" · ")
+                + (run.row_count ? ` · ${Number(run.row_count).toLocaleString("en-IN")} rows` : ""),
+            time: when ? `${day(run.finished_at)} ${when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "",
+            status: run.status || "",
+            detail: run.detail || "",
+            sort: run.finished_at || ""
+        };
+    });
+    const items = [...uploads, ...runs].sort((a, b) => String(b.sort).localeCompare(String(a.sort)));
+    if (!items.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">No downloads or uploads yet.</td></tr>`;
         return;
     }
-
-    tbody.innerHTML = processingHistory.map(item => `
+    tbody.innerHTML = items.map(item => `
         <tr>
             <td>${escapeHTML(item.name)}</td>
             <td>${escapeHTML(item.source)}</td>
             <td>${escapeHTML(item.report)}</td>
             <td>${escapeHTML(item.time)}</td>
-            <td>
-                <span class="status neutral">
-                    ${escapeHTML(item.status)}
-                </span>
-            </td>
+            <td><span class="status ${historyStatusClass(item.status)}"${item.detail ? ` title="${escapeHTML(item.detail)}"` : ""}>${escapeHTML(item.status)}</span></td>
         </tr>
     `).join("");
+}
 
+
+// The last 30 days of downloads, from the database: still there after run.bat restarts.
+async function loadProcessingHistory() {
+    try {
+        const response = await fetch("/api/history?days=30", { cache: "no-store" });
+        if (response.ok) savedRunHistory = (await response.json()).runs || [];
+    } catch {}
+    renderHistory();
 }
 
 
