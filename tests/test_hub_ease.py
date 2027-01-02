@@ -17,6 +17,16 @@ def _request(host):
     return SimpleNamespace(client=SimpleNamespace(host=host))
 
 
+
+# Keep test runs out of this PC's real run list (.runtime/hub-runs.jsonl).
+def setUpModule():
+    import tempfile as _tempfile
+    from pathlib import Path as _Path
+    import hub_runs as _hub_runs
+    _folder = _Path(_tempfile.mkdtemp())
+    _hub_runs.RUNS_FILE = _folder / "hub-runs.jsonl"
+    _hub_runs.PROGRESS_DIR = _folder / "provider-progress"
+
 class OpenReportTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()

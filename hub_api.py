@@ -49,19 +49,28 @@ from provider_credentials import (
     save_provider_credentials,
 )
 from report_database import (
+    daily_stock_folder,
+    default_stock_folder,
+    set_daily_stock_folder,
     create_report_run,
     fail_report_run,
     finish_report_run,
     save_input_files,
     save_main_report_rows,
+    is_locked,
+    save_daily_stock,
+    save_main_only,
     save_report_output,
+    working_files,
 )
 from cutoff_report import generate_cutoff_report
+from previous_report import AUTO_PREFIX, find_previous
 from report_formulas import save_report_cells
 from urllib.parse import quote
 from formula_rules import save_fixes as save_formula_fixes
 from formula_rules_api import build_router as build_formula_rules_router
 import download_log  # path + summary of every download in app.hub_downloads
+import hub_runs  # local copy of finished runs (Today / Processing History without the database)
 from stock_upload_formats import EXCEL_EXTENSIONS, stock_workbook_bytes
 from purchase_tracker import UPLOAD_EXTENSIONS, daily_input_review, provider_inputs
 from purchase_month import monthly_tracker
@@ -834,6 +843,55 @@ def remove_provider_account(
     )
 
 
+def _shown_folder(folder: Path) -> str:
+    """Desktop\\... for this user's folders, the full path for any other folder."""
+    return str(folder.relative_to(Path.home()) if folder.is_relative_to(Path.home()) else folder)
+
+
+def _only_this_pc(request: Request):
+    if (request.client.host if request.client else "") not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, "Use this on the PC that runs the hub.")
+
+
+@app.get("/api/reports/daily-stock/folder")
+def daily_stock_folder_now():
+    return {"folder": str(daily_stock_folder()), "file": next((p.name for p in working_files()), "")}
+
+
+@app.post("/api/reports/daily-stock/folder")
+def daily_stock_folder_change(request: Request, folder: str = Form(""), password: str = Form("")):
+    _only_this_pc(request)
+    require_provider_credentials_access(password)  # the admin password, as on Formula Rules
+    try:
+        set_daily_stock_folder(folder)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return daily_stock_folder_now()
+
+
+@app.post("/api/reports/daily-stock/folder/open")
+def daily_stock_folder_open(request: Request):
+    _only_this_pc(request)
+    folder = daily_stock_folder()
+    if folder == default_stock_folder():
+        folder.mkdir(parents=True, exist_ok=True)
+    if not folder.is_dir():
+        raise HTTPException(400, f"The folder {folder} was not found.")
+    os.startfile(str(folder))  # noqa: S606 - a folder, never a file
+    return {"opened": True}
+
+
+@app.get("/api/reports/daily-stock/previous")
+def daily_stock_previous(business_date: date, cutoff_time: datetime_time):
+    """Which saved report is used when no previous report is uploaded."""
+    found = find_previous(business_date, cutoff_time)
+    close = next((p.name for p in working_files() if is_locked(p)), "")
+    if not found:
+        return {"found": False, "close": close}
+    return {"found": True, "close": close, "name": found["name"], "source": found["source"], "open": found["open"],
+            "when": found["when"].isoformat()}
+
+
 @app.post("/api/reports/daily-stock")
 def daily_stock(
     business_date: date = Form(...),
@@ -843,16 +901,10 @@ def daily_stock(
     payments: UploadFile = File(...),
     previous_report: UploadFile | None = File(None),
 ):
-    if cutoff_time not in {
-        datetime_time(10, 0),
-        datetime_time(12, 0),
-        datetime_time(14, 0),
-        datetime_time(16, 0),
-        datetime_time(18, 0),
-    }:
-        raise HTTPException(
-            400, "Choose a report cutoff of 10 AM, 12 PM, 2 PM, 4 PM, or 6 PM."
-        )
+    # 10 AM is the morning report; any later time of the day can be a cutoff.
+    cutoff_time = cutoff_time.replace(second=0, microsecond=0, tzinfo=None)
+    if cutoff_time < datetime_time(10, 0):
+        raise HTTPException(400, "Choose a report cutoff after 10:00 AM.")
     uploads = {}
     filenames = {}
     run_id = None
@@ -882,6 +934,27 @@ def daily_stock(
             )
         uploads[key] = content
         filenames[key] = Path(file.filename or f"{key}.xlsx").name
+    stock_folder = daily_stock_folder()
+    if stock_folder != default_stock_folder() and not stock_folder.is_dir():
+        raise HTTPException(400, f"The Daily Stock folder {stock_folder} was not found. Check the folder in step 3.")
+    close = next((p.name for p in working_files() if is_locked(p)), "")
+    if close:  # it is about to be replaced: unsaved changes in it would be lost
+        raise HTTPException(400, f"{close} is open in Excel. Save and close it, then click Generate Report again.")
+    previous_used = ""
+    if "previous_report" not in uploads and cutoff_time != datetime_time(10, 0):
+        # Nobody uploaded one: build on the last saved report of the same day.
+        found = find_previous(business_date, cutoff_time)
+        if not found:
+            raise HTTPException(
+                400, f"No earlier report of {business_date.strftime('%d-%m-%Y')} is saved on this PC. "
+                     "Save the team's 10 AM file in the DAILY STOCK REPORT folder first.")
+        try:
+            uploads["previous_report"] = found["path"].read_bytes()
+        except OSError:
+            raise HTTPException(
+                400, f"{found['name']} could not be read. Save and close it in Excel, then try again.") from None
+        filenames["previous_report"] = AUTO_PREFIX + found["name"]
+        previous_used = found["name"]
     try:
         run_id = create_report_run(business_date, cutoff_time)
         run_dir = save_input_files(run_id, uploads, filenames)
@@ -890,11 +963,17 @@ def daily_stock(
             # the new provider and bank data, keeping every formula and typed
             # value, and return the complete .xlsm.
             workbook, stats = generate_cutoff_report(business_date, uploads, cutoff_time)
-            label = cutoff_time.strftime("%I %p").lstrip("0")
-            output_name = (
-                f"Daily stock report New {business_date.strftime('%d-%m-%Y')}_{label}.xlsm"
-            )
-            saved_to = save_report_output(run_id, output_name, workbook, run_dir, business_date)
+            # "4 PM", or "2-30 PM" for a custom time (file names cannot hold a colon).
+            label = cutoff_time.strftime("%I-%M %p" if cutoff_time.minute else "%I %p").lstrip("0")
+            saved_to = save_daily_stock(run_id, label, workbook, business_date)
+            # Second file with only the Main Report tab, for sharing. The Daily stock report is the
+            # one the team edits and the next report starts from.
+            main_only, main_note, main_saved = stats.get("main_only"), stats.get("main_only_reason") or "", None
+            if main_only:
+                try:
+                    main_saved = save_main_only(run_id, label, main_only, business_date)
+                except Exception as exc:  # the full report is saved already
+                    main_note = f"it could not be saved ({type(exc).__name__})"
             issue_count = save_main_report_rows(run_id, workbook)
             save_report_cells(run_id, workbook)
             formula_fixes = save_formula_fixes(run_id, stats.get("formula_fixes", []))
@@ -904,14 +983,20 @@ def daily_stock(
                 media_type=XLSM,
                 headers={
                     "X-Report-Scope": "full",
-                    "X-Report-Filename": output_name,
+                    "X-Report-Filename": saved_to.name,
                     "X-Report-Run-Id": str(run_id),
                     "X-Report-Cutoff": cutoff_time.strftime("%H:%M"),
                     "X-Report-Issues": str(issue_count),
                     "X-Report-Rows": f"{stats['mrobo_rows']},{stats['realrobo_rows']},{stats['bank_rows']}",
                     "X-Formula-Rules": str(stats.get("formula_rules", 0)),
                     "X-Formula-Fixes": str(formula_fixes),
-                    "X-Report-Saved-To": quote(str(saved_to.parent.relative_to(Path.home()))),
+                    "X-Previous-Used": quote(previous_used),
+                    "X-Main-Only": quote(main_saved.name if main_saved else ""),
+                    "X-Main-Only-Saved-To": quote(_shown_folder(main_saved.parent) if main_saved else ""),
+                    "X-Main-Only-Size": str(len(main_only) if main_saved else 0),
+                    "X-Main-Only-Note": quote(main_note),
+                    "X-Size-Note": quote(stats.get("size_reason") or ""),  # why the report stayed full size
+                    "X-Report-Saved-To": quote(_shown_folder(saved_to.parent)),
                     "Cache-Control": "no-store",
                 },
             )
@@ -1073,6 +1158,8 @@ def export_provider_data(provider: str, business_date: date = Form(...)):
     job = PROVIDER_EXPORT_JOBS.get(provider)
     if job is None:
         raise HTTPException(404, "Unknown provider.")
+    if not _provider_stat_lock.locked():
+        ensure_bot_chrome()
     if not _provider_stat_lock.acquire(blocking=False):
         raise HTTPException(
             409, "Another provider fetch is already running. Wait for it to finish."
@@ -1369,6 +1456,15 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
                     _provider_download_jobs[job_id].update(
                         {"status": "skipped", "detail": f"Skipped by {who[5:]}.", "finished_at": _now_text()})
                 return
+            if who.startswith("stop:"):  # Stop button on the live summary
+                from datetime import datetime as _datetime
+                at = _datetime.now().strftime("%I:%M %p").lstrip("0").lower()
+                done = _progress_successes(progress_file)
+                with _provider_download_jobs_lock:
+                    _provider_download_jobs[job_id].update(
+                        {"status": "stopped", "finished_at": _now_text(),
+                         "detail": f"Stopped by {who[5:]} at {at}. {done} ID(s) already done stay saved."})
+                return
             raise RuntimeError(f"Stopped by {who}.")
         if result.returncode != 0:
             raise RuntimeError(_short_failure(job["label"], operation, result, progress_file))
@@ -1432,6 +1528,61 @@ def _run_provider_download_job(job_id, job, operation, business_date, date_from,
                                 business_date=business_date)
 
 
+# ---------- Bot Chrome (remote debugging on port 9222): checked before every bot run ----------
+BOT_CHROME_URL = "http://127.0.0.1:9222/json/version"
+
+
+def bot_chrome_ready(timeout=2):
+    import urllib.request
+    try:
+        with urllib.request.urlopen(BOT_CHROME_URL, timeout=timeout) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
+def _open_bot_chrome():
+    """Start the bot Chrome exactly as run.bat does (minimized, its own profile)."""
+    if os.name != "nt":
+        return
+    profile = Path(os.environ.get("LOCALAPPDATA", "")) / "RupeeBiz" / "PlaywrightChrome"
+    subprocess.Popen(["cmd", "/c", "start", "", "/min", "chrome.exe", "--start-minimized",
+                      "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable",
+                      "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+                      "--disable-renderer-backgrounding", "--remote-debugging-port=9222",
+                      f"--user-data-dir={profile}"], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def ensure_bot_chrome():
+    """A closed bot Chrome makes every ID fail one after another: open it first.
+    Returns a note for the page when it had to be opened again."""
+    if bot_chrome_ready():
+        return ""
+    try:
+        _open_bot_chrome()
+    except OSError:
+        logger.exception("Could not start the bot Chrome.")
+    for _ in range(20):
+        time.sleep(1)
+        if bot_chrome_ready():
+            return ("The bot Chrome was closed, so it was opened again (minimized). "
+                    "Keep it open while downloads run.")
+    raise HTTPException(409, "The bot Chrome is not open and could not be started. Close the Hub, "
+                             "start run.bat again, and keep the minimized Chrome open.")
+
+
+@app.get("/api/chrome")
+def bot_chrome_status():
+    return JSONResponse({"ready": bot_chrome_ready()}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/chrome/open")
+def bot_chrome_open():
+    note = ensure_bot_chrome()
+    return {"ready": True, "detail": note or "The bot Chrome is already open."}
+
+
 @app.post("/api/providers/downloads/{provider}/{operation}")
 def start_provider_download(
     provider: str,
@@ -1478,6 +1629,7 @@ def start_provider_download(
     elif business_date is None:
         raise HTTPException(422, "Choose a Business date.")
 
+    chrome_note = "" if _provider_stat_lock.locked() else ensure_bot_chrome()
     if not _provider_stat_lock.acquire(blocking=False):
         raise HTTPException(
             409, "Another provider automation is already running. Wait for it to finish."
@@ -1502,6 +1654,10 @@ def start_provider_download(
                 "started_by": started_by,
                 "finished_at": None,
             }
+        if not account:  # "about N min left" on the live summary
+            expected, expected_ids = _expected_run(provider, operation)
+            with _provider_download_jobs_lock:
+                _provider_download_jobs[job_id].update({"expected": expected, "expected_ids": expected_ids})
         worker = threading.Thread(
             target=_run_provider_download_job,
             args=(
@@ -1527,7 +1683,7 @@ def start_provider_download(
             500, f"Could not start the {job['label']} {operation} job: {exc}"
         ) from exc
 
-    return {"job_id": job_id, "status": "running", "label": job["label"]}
+    return {"job_id": job_id, "status": "running", "label": job["label"], "chrome_note": chrome_note}
 
 
 def _progress_successes(progress_file):
@@ -1659,11 +1815,12 @@ def today_overview():
     from report_database import connect_db
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
     rows = []
+    warning = ""
     try:
         download_log.ensure_schema()
         with connect_db() as conn:
             cursor = conn.execute(
-                "SELECT provider, label, operation, account, date_from, date_to, started_by, started_at, "
+                "SELECT job_id, provider, label, operation, account, date_from, date_to, started_by, started_at, "
                 "finished_at, status, detail, file_path, file_name, row_count FROM app.hub_downloads "
                 "WHERE finished_at >= %s ORDER BY finished_at DESC LIMIT 500", (midnight,))
             names = [column.name for column in cursor.description]
@@ -1673,13 +1830,15 @@ def today_overview():
                     row[key] = row[key].isoformat() if row[key] else None
                 row["file_exists"] = bool(row["file_path"]) and Path(row["file_path"]).is_file()
                 rows.append(row)
-    except Exception as exc:
-        raise HTTPException(503, f"Today's runs could not be read from the database: {exc}") from exc
+    except Exception as exc:  # the local copy below still lists today's runs
+        logger.warning("Today's runs could not be read from the database: %s", exc)
+        warning = f"The database could not be reached ({key_error(exc)}); showing this PC's own run list."
+    rows = hub_runs.merge(rows, midnight, limit=500)
     with _provider_download_jobs_lock:
         running = [{"label": job.get("label", ""), "operation": job.get("operation", ""),
                     "started_at": job.get("started_at"), "started_by": job.get("started_by")}
                    for job in _provider_download_jobs.values() if job.get("status") == "running"]
-    return {"date": midnight.date().isoformat(), "runs": rows, "running": running}
+    return {"date": midnight.date().isoformat(), "runs": rows, "running": running, "warning": warning}
 
 
 @app.get("/api/history")
@@ -1691,12 +1850,13 @@ def processing_history(days: int = 30):
     days = max(1, min(days, 365))
     since = datetime.now().astimezone() - timedelta(days=days)
     rows = []
+    warning = ""
     try:
         download_log.ensure_schema()
         with connect_db() as conn:
             cursor = conn.execute(
-                "SELECT label, provider, operation, account, date_from, date_to, started_by, started_at, "
-                "finished_at, status, detail, file_name, row_count FROM app.hub_downloads "
+                "SELECT job_id, label, provider, operation, account, date_from, date_to, started_by, started_at, "
+                "finished_at, status, detail, file_path, file_name, row_count FROM app.hub_downloads "
                 "WHERE finished_at >= %s ORDER BY finished_at DESC LIMIT 1000", (since,))
             names = [column.name for column in cursor.description]
             for record in cursor.fetchall():
@@ -1704,9 +1864,14 @@ def processing_history(days: int = 30):
                 for key in ("date_from", "date_to", "started_at", "finished_at"):
                     row[key] = row[key].isoformat() if row[key] else None
                 rows.append(row)
-    except Exception as exc:
-        raise HTTPException(503, f"Processing history could not be read from the database: {exc}") from exc
-    return JSONResponse({"days": days, "runs": rows}, headers={"Cache-Control": "no-store"})
+    except Exception as exc:  # the local copy below still lists the runs
+        logger.warning("Processing history could not be read from the database: %s", exc)
+        warning = f"The database could not be reached ({key_error(exc)}); showing this PC's own run list."
+    rows = hub_runs.merge(rows, since)
+    for row in rows:  # each run's IDs (from its live progress file), for the expandable rows
+        row["file_exists"] = bool(row.get("file_path")) and Path(row["file_path"]).is_file()
+        row["accounts"] = hub_runs.accounts(row.get("job_id"))
+    return JSONResponse({"days": days, "runs": rows, "warning": warning}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/providers/downloads/jobs/{job_id}")
@@ -1744,6 +1909,8 @@ def provider_download_status(job_id: str):
         "completed_accounts": len(accounts),
         "started_at": job_status.get("started_at"),
         "finished_at": job_status.get("finished_at"),
+        "expected": job_status.get("expected", 0),  # seconds this download usually takes ("about N min left")
+        "expected_ids": job_status.get("expected_ids", 0),
         "alerts": _read_alerts(job_status["progress_file"]),
         "step": _current_step(job_status["progress_file"].with_suffix(".log"))
         if job_status["status"] == "running" else "",
@@ -1753,6 +1920,61 @@ def provider_download_status(job_id: str):
         "report_file": str(job_status["report"])
         if job_status["status"] == "completed" and job_status.get("report") else "",
     }
+
+
+@app.post("/api/providers/downloads/jobs/{job_id}/stop")
+def provider_download_stop(job_id: str, request: Request):
+    """Stop button: end this run now. IDs that already finished keep their files."""
+    with _provider_download_jobs_lock:
+        job = _provider_download_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Provider download job was not found.")
+        if job.get("status") != "running":
+            return {"job_id": job_id, "stopped": False, "status": job.get("status")}
+    session = getattr(request.state, "hub_session", None) or {}
+    who = session.get("display_name") or session.get("username") or "you"
+    return {"job_id": job_id, "stopped": stop_script(job_id, "stop:" + who), "status": "running"}
+
+
+def _expected_run(provider, operation):
+    """How long this download usually takes and for how many IDs: the last 5 full runs that finished."""
+    from datetime import datetime, timedelta
+    rows = []
+    try:
+        from report_database import connect_db
+        with connect_db() as conn:
+            cursor = conn.execute(
+                "SELECT job_id, started_at, finished_at, status, account FROM app.hub_downloads "
+                "WHERE provider = %s AND operation = %s AND status = 'completed' AND account IS NULL "
+                "ORDER BY finished_at DESC LIMIT 5", (provider, operation))
+            rows = [{"job_id": r[0], "started_at": r[1].isoformat() if r[1] else None,
+                     "finished_at": r[2].isoformat() if r[2] else None, "status": r[3], "account": r[4],
+                     "provider": provider, "operation": operation} for r in cursor.fetchall()]
+    except Exception:
+        pass
+    since = datetime.now().astimezone() - timedelta(days=60)
+    runs = [r for r in hub_runs.merge(rows, since)
+            if r.get("provider") == provider and r.get("operation") == operation
+            and r.get("status") == "completed" and not r.get("account") and r.get("started_at")][:5]
+    seconds, ids = [], 0
+    for run in runs:
+        try:
+            start = datetime.fromisoformat(run["started_at"])
+            end = datetime.fromisoformat(run["finished_at"])
+            if start.tzinfo is None:
+                start = start.astimezone()
+            if end.tzinfo is None:
+                end = end.astimezone()
+            seconds.append((end - start).total_seconds())
+        except (TypeError, ValueError, KeyError):
+            continue
+        try:
+            with (hub_runs.PROGRESS_DIR / f"{run['job_id']}.csv").open(encoding="utf-8-sig") as file:
+                ids = max(ids, sum(1 for _ in csv.DictReader(file)))
+        except (OSError, csv.Error, TypeError):
+            pass
+    seconds = [value for value in seconds if value > 0]
+    return (int(sorted(seconds)[len(seconds) // 2]) if seconds else 0), ids
 
 
 @app.post("/api/providers/downloads/jobs/{job_id}/skip")
@@ -1810,7 +2032,17 @@ def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
             env=script_env,
         )
         if job_id in _stopped_jobs:
-            raise RuntimeError(f"Stopped by {_stopped_jobs.pop(job_id)}.")
+            who = _stopped_jobs.pop(job_id)
+            if who.startswith("stop:"):  # Stop button on the live summary
+                from datetime import datetime as _datetime
+                at = _datetime.now().strftime("%I:%M %p").lstrip("0").lower()
+                done = _progress_successes(progress_file)
+                with _purchase_update_jobs_lock:
+                    _purchase_update_jobs[job_id].update(
+                        {"status": "stopped", "finished_at": _now_text(),
+                         "detail": f"Stopped by {who[5:]} at {at}. {done} ID(s) already done stay updated."})
+                return
+            raise RuntimeError(f"Stopped by {who}.")
         output = (result.stdout or "") + ("\n" + result.stderr if result.stderr else "")
         with _purchase_update_jobs_lock:
             _purchase_update_jobs[job_id].update(
@@ -1850,10 +2082,31 @@ def _run_purchase_update_job(job_id: str, job: dict, progress_file: Path):
             )
     finally:
         _purchase_update_lock.release()
+        with _purchase_update_jobs_lock:
+            finished = dict(_purchase_update_jobs.get(job_id) or {})
+        if finished:  # Today and Processing History list Purchase Updates too
+            finished["report"] = None
+            finished.pop("output", None)
+            download_log.record(job_id, finished, provider=finished.get("provider", ""), operation="update",
+                                business_date=date.today())
+
+
+@app.post(PURCHASE_UPDATE_PATH + "/jobs/{job_id}/stop")
+def purchase_update_stop(job_id: str, request: Request):
+    """Stop button: end this Purchase Update now. IDs that already finished stay updated."""
+    with _purchase_update_jobs_lock:
+        job = _purchase_update_jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Purchase update job was not found.")
+        if job.get("status") != "running":
+            return {"job_id": job_id, "stopped": False, "status": job.get("status")}
+    session = getattr(request.state, "hub_session", None) or {}
+    who = session.get("display_name") or session.get("username") or "you"
+    return {"job_id": job_id, "stopped": stop_script(job_id, "stop:" + who), "status": "running"}
 
 
 @app.post(PURCHASE_UPDATE_PATH + "/{provider}")
-def start_purchase_update(provider: str):
+def start_purchase_update(provider: str, request: Request = None):
     job = PURCHASE_UPDATE_JOBS.get(provider)
     if job is None:
         raise HTTPException(404, "Unknown provider.")
@@ -1866,10 +2119,12 @@ def start_purchase_update(provider: str):
             503,
             f"The {job['label']} purchase updater was not found at {job['script']}.",
         )
+    chrome_note = "" if _purchase_update_lock.locked() else ensure_bot_chrome()
     if not _purchase_update_lock.acquire(blocking=False):
         raise HTTPException(
             409, "Another MROBO or RealROBO purchase update is already running."
         )
+    expected, expected_ids = _expected_run(provider, "update")  # "about N min left"
 
     job_id = uuid.uuid4().hex
     progress_file = BASE / ".runtime" / "provider-progress" / f"{job_id}.csv"
@@ -1887,7 +2142,12 @@ def start_purchase_update(provider: str):
                 "output": "",
                 "detail": "",
                 "started_at": _now_text(),
+                "started_by": ((getattr(request.state, "hub_session", None) or {}).get("display_name")
+                               or (getattr(request.state, "hub_session", None) or {}).get("username") or "Hub")
+                if request is not None else "Scheduler",  # Processing History: Manual or Timer page
                 "finished_at": None,
+                "expected": expected,
+                "expected_ids": expected_ids,
             }
         threading.Thread(
             target=_run_purchase_update_job,
@@ -1901,7 +2161,7 @@ def start_purchase_update(provider: str):
         raise HTTPException(
             500, f"Could not start the {job['label']} purchase updater: {exc}"
         ) from exc
-    return {"job_id": job_id, "status": "running", "label": job["label"]}
+    return {"job_id": job_id, "status": "running", "label": job["label"], "chrome_note": chrome_note}
 
 
 @app.get(PURCHASE_UPDATE_PATH + "/jobs/{job_id}")

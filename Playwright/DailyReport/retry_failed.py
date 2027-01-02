@@ -7,6 +7,7 @@ login that is missing from .env, is not retried, because a second try would fail
 same way (and can lock the ID).
 """
 import re
+import time
 
 # Errors that a second attempt cannot fix.
 NO_RETRY = re.compile(
@@ -65,9 +66,33 @@ def retry_failed_once(accounts, results, run_one, ok_statuses, save, label=lambd
     IN_RETRY = True
     try:
         _retry_each(todo, accounts, results, run_one, ok, save, label, no_login_retry)
+        # Still failing because the portal was busy or slow: wait a minute, then one last try.
+        # Never a login failure (an ID is signed in at most twice per run) and never a wrong login.
+        busy = [i for i in todo if should_retry(results[i], ok) and _busy_failure(results[i])
+                and not (no_login_retry and LOGIN_FAILURE.search(str(results[i].get("error") or "")))]
+        if busy:
+            print("\n" + "=" * 65)
+            print(f"THE PORTAL WAS BUSY: WAITING {BUSY_WAIT_SECONDS} SECONDS, THEN TRYING {len(busy)} ID(S) ONE LAST TIME")
+            print("=" * 65)
+            time.sleep(BUSY_WAIT_SECONDS)
+            _retry_each(busy, accounts, results, run_one, ok, save, label, no_login_retry)
     finally:
         IN_RETRY = False
     return results
+
+
+# "The portal took too long" and other busy-site failures: worth one more try after a pause.
+BUSY_FAILURE = re.compile(
+    r"timeout|timed\s*out|took\s*too\s*long|busy|try\s*again\s*later|too\s*many\s*requests"
+    r"|\b(429|500|502|503|504)\b|net::err_|err_connection|err_timed_out|did\s*not\s*(load|arrive|appear)",
+    re.IGNORECASE,
+)
+BUSY_WAIT_SECONDS = 60
+
+
+def _busy_failure(result):
+    text = " ".join(str(result.get(k) or "") for k in ("error", "details"))
+    return bool(BUSY_FAILURE.search(text))
 
 
 def _retry_each(todo, accounts, results, run_one, ok, save, label, no_login_retry):

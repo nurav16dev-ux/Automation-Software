@@ -1,5 +1,6 @@
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Playwright" / "DailyReport"))
@@ -41,11 +42,29 @@ class RetryOnceTests(unittest.TestCase):
                    {"account": "C", "status": "FAILED", "error": "Invalid password"},
                    {"account": "D", "status": "FAILED", "error": "Target closed"}]
         saved = []
-        retry_failed_once(accounts, results, run, ["SUCCESS"], lambda r: saved.append([x["status"] for x in r]))
-        self.assertEqual(calls, ["B", "D"])
+        import retry_failed as _retry
+        with unittest.mock.patch.object(_retry.time, "sleep") as pause:
+            retry_failed_once(accounts, results, run, ["SUCCESS"], lambda r: saved.append([x["status"] for x in r]))
+        # D timed out again (portal busy): after a 60 s pause it gets one last try. C (wrong password) never.
+        self.assertEqual(calls, ["B", "D", "D"])
+        pause.assert_called_once_with(60)
         self.assertEqual([r["status"] for r in results], ["SUCCESS", "SUCCESS", "FAILED", "FAILED"])
         self.assertEqual(results[3]["error"], "Timeout again")
         self.assertIn(["SUCCESS", "RETRYING", "FAILED", "FAILED"], saved)
+
+    def test_login_failure_never_gets_the_busy_retry(self):
+        calls = []
+
+        def run(account):
+            calls.append(account["name"])
+            raise RuntimeError("Login failed: timeout waiting for dashboard")
+
+        results = [{"account": "A", "status": "FAILED", "error": "Timeout 30000ms exceeded"}]
+        import retry_failed as _retry
+        with unittest.mock.patch.object(_retry.time, "sleep") as pause:
+            retry_failed_once([{"name": "A"}], results, run, ["SUCCESS"], lambda r: None, no_login_retry=True)
+        self.assertEqual(calls, ["A"])  # signed in at most twice in one run
+        pause.assert_not_called()
 
     def test_nothing_to_retry_runs_nothing(self):
         results = [{"status": "SUCCESS"}]

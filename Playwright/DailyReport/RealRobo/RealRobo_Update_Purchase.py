@@ -17,6 +17,7 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+import bot_chrome  # reopens and reconnects the bot Chrome if it is closed mid-run
 from retry_failed import retry_failed_once  # failed IDs run once more after the loop
 import retry_failed  # retry_failed.IN_RETRY: never click an operator twice
 from report_paths import REPORTS_ROOT, centralized_name  # dynamic save folder (this PC's Desktop)
@@ -1360,17 +1361,14 @@ def main():
 
     results=[]
     with sync_playwright() as p:
-        try:
-            browser=p.chromium.connect_over_cdp(CHROME_CDP)
-        except Exception as error:
-            raise RuntimeError("Chrome connection failed. Start Chrome with remote debugging on port 9222.") from error
-        print("\nConnected to Chrome through CDP.")
+        live = bot_chrome.LiveChrome(p, CHROME_CDP)
+        live.browser()
         print("Using isolated contexts with the configured location from your working script.")
 
         for index, account in enumerate(ACCOUNTS, start=1):
             print(f"\nACCOUNT PROGRESS: {index}/{len(ACCOUNTS)}")
             try:
-                result=process_account(browser, account)
+                result=process_account(live.browser(), account)
             except Exception as error:
                 print(f"Unexpected failure for {account['name']}: {error}")
                 result={
@@ -1385,7 +1383,7 @@ def main():
             save_summary(results)
 
         # Timeouts / Playwright glitches: run those IDs once more.
-        retry_failed_once(ACCOUNTS, results, lambda account: process_account(browser, account),
+        retry_failed_once(ACCOUNTS, results, lambda account: process_account(live.browser(), account),
                           ["CLICKED"], lambda current: (save_provider_progress(current), save_summary(current)), no_login_retry=True)
 
         succeeded=sum(item["status"] == "CLICKED" for item in results)

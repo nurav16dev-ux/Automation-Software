@@ -30,6 +30,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
 from retry_failed import retry_failed_once  # failed IDs run once more after the loop
+import bot_chrome  # reopens and reconnects the bot Chrome if it is closed mid-run
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
 from excel_dates import fix_date_columns  # portal date text -> real Excel dates (Date filter groups them by year/month)
@@ -1737,38 +1738,13 @@ def main():
 
     with sync_playwright() as playwright:
 
-        try:
-
-            browser = playwright.chromium.connect_over_cdp(
-
-                CHROME_CDP
-
-            )
-
-        except Exception as error:
-
-            raise RuntimeError(
-
-                "Could not connect to Chrome. "
-
-                "Start Chrome with remote debugging on port 9222."
-
-            ) from error
-
-        print("\nConnected to Chrome through CDP.")
-
-        # Reuse the existing Chrome profile/context connected over CDP.
-        # configure_location applies the configured location to this context.
-        contexts = browser.contexts
-        if not contexts:
-            raise RuntimeError(
-                "Chrome CDP connection has no existing browser context. "
-                "Close Chrome and restart it with remote debugging enabled."
-            )
-
-        context = contexts[0]
+        # Reuse the existing Chrome profile/context connected over CDP; if the
+        # bot Chrome is closed mid-run it is opened again and reconnected.
+        # configure_location applies the configured location to each connection.
+        live = bot_chrome.LiveChrome(playwright, CHROME_CDP,
+                                     on_context=lambda ctx: configure_location(ctx, "Shared Chrome session"))
+        live.context()
         print("Reusing existing Chrome browser context.")
-        configure_location(context, "Shared Chrome session")
 
         for index, account in enumerate(
 
@@ -1787,7 +1763,7 @@ def main():
             )
 
             try:
-                result = process_account(context, account)
+                result = process_account(live.context(), account)
             except Exception as error:
                 # An unexpected error for one account must not stop the rest.
                 print("Unexpected account failure:", account["name"], error)
@@ -1805,7 +1781,7 @@ def main():
             save_provider_progress(results)
 
         # Timeouts / Playwright glitches: run those IDs once more before combining.
-        retry_failed_once(ACCOUNTS, results, lambda account: process_account(context, account),
+        retry_failed_once(ACCOUNTS, results, lambda account: process_account(live.context(), account),
                           ["SUCCESS"], lambda current: (save_summary(current), save_provider_progress(current)), no_login_retry=True)
 
         # Consolidate reports after all accounts.

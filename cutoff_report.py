@@ -255,13 +255,16 @@ def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None, rules=Non
             data = folder / "inputs.json"
             data.write_text(json.dumps(payload, default=str, allow_nan=False), encoding="utf-8")
             output = folder / "report.xlsm"
+            main_only = folder / "main.xlsx"  # the Main Report tab alone, for sharing
             try:
+                reduce = cutoff_time is not None  # empty formula rows are removed (about 61 MB to 8 MB)
                 result = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                               "-File", str(SCRIPT), "-Previous", str(source), "-Data", str(data),
-                              "-Output", str(output)],
-                             capture_output=True, text=True, errors="replace", timeout=600)
+                              "-Output", str(output), *(["-Reduce"] if reduce else []),
+                              "-MainOnly", str(main_only)],
+                             capture_output=True, text=True, errors="replace", timeout=900 if reduce else 600)
             except TimeoutExpired:
-                raise ValueError("Excel did not finish the report within 10 minutes. Close other Excel workbooks and retry.") from None
+                raise ValueError("Excel did not finish the report in time. Close other Excel workbooks and retry.") from None
             if result.returncode or not output.is_file():
                 validation = next((line.removeprefix("REPORT_INPUT: ") for line in result.stdout.splitlines()
                                    if line.startswith("REPORT_INPUT: ")), None)
@@ -274,9 +277,16 @@ def generate_cutoff_report(day: date, uploads: dict, cutoff_time=None, rules=Non
             fixes = json.loads(fixes_file.read_text(encoding="utf-8-sig") or "[]") if fixes_file.is_file() else []
             if isinstance(fixes, dict):
                 fixes = [fixes]
+            main_file = Path(str(output) + ".main.json")
+            main_note = json.loads(main_file.read_text(encoding="utf-8-sig"))["reason"] if main_file.is_file() else ""
+            main_content = main_only.read_bytes() if main_only.is_file() else None
+            size_file = Path(str(output) + ".size.json")
+            size = json.loads(size_file.read_text(encoding="utf-8-sig")) if size_file.is_file() else {}
     finally:
         EXCEL_JOB.release()
     return content, {"mrobo_rows": len(mrobo), "realrobo_rows": len(real), "bank_rows": len(bank),
-                     "formula_rules": len(plan), "formula_fixes": fixes, "totals_left": totals_left,
+                     "formula_rules": len(plan), "formula_fixes": fixes, "main_only": main_content, "main_only_reason": main_note,
+                     "size_reduced": size.get("reduced"),
+                     "size_reason": size.get("reason") or "", "totals_left": totals_left,
                      "parties_without_rules": unruled_parties, "rules_without_party": missing_parties,
                      "first_of_day": cleared}

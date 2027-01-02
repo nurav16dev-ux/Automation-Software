@@ -5126,17 +5126,16 @@ def main():
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as playwright:
-            try:
-                browser = playwright.chromium.connect_over_cdp(CHROME_CDP)
-            except Exception as error:
-                raise RuntimeError("Could not connect to Chrome. Start Chrome with remote debugging on port 9222 (run.bat does this).") from error
+            import bot_chrome  # reopens and reconnects the bot Chrome if it is closed mid-run
+            live = bot_chrome.LiveChrome(playwright, CHROME_CDP)
+            live.browser()
             for index, account in enumerate(accounts, start=1):
                 print(f"\nACCOUNT PROGRESS: {index}/{len(accounts)}")
-                results.append(process_account(browser, account, date_from, date_to))
+                results.append(process_account(live.browser(), account, date_from, date_to))
                 save_provider_progress(results)
             # Timeouts / Playwright glitches: run those IDs once more before the workbook is built.
             retry_failed_once(accounts, results,
-                              lambda account: process_account(browser, account, date_from, date_to),
+                              lambda account: process_account(live.browser(), account, date_from, date_to),
                               ["SUCCESS", "NOT SET UP", "NO DATA YET"], save_provider_progress)
             if OCPM_MODE:
                 finish_ocpm(results, date_from, date_to)

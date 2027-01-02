@@ -17,6 +17,7 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+import bot_chrome  # reopens and reconnects the bot Chrome if it is closed mid-run
 from retry_failed import retry_failed_once  # failed IDs run once more after the loop
 import single_id  # one ID from the hub: add to the centralized workbook or keep it separate
 from report_paths import REPORTS_ROOT  # dynamic save folder (this PC's Desktop)
@@ -1386,18 +1387,8 @@ def main():
 
     with sync_playwright() as p:
 
-        try:
-            browser = p.chromium.connect_over_cdp(
-                CHROME_CDP
-            )
-
-        except Exception as error:
-            raise RuntimeError(
-                "Chrome connection failed. Start Chrome with "
-                "remote debugging on port 9222."
-            ) from error
-
-        print("\nConnected to Chrome through CDP.")
+        live = bot_chrome.LiveChrome(p, CHROME_CDP)
+        live.browser()
 
         print("Using isolated contexts with the configured location from your working script.")
 
@@ -1407,7 +1398,7 @@ def main():
             )
 
             try:
-                result = process_account(browser, account)
+                result = process_account(live.browser(), account)
             except Exception as error:
                 # A failure outside the account handler must not stop later accounts.
                 print(f"Unexpected failure for {account['name']}: {error}")
@@ -1427,7 +1418,7 @@ def main():
             save_provider_progress(results)
 
         # Timeouts / Playwright glitches: run those IDs once more before combining.
-        retry_failed_once(ACCOUNTS, results, lambda account: process_account(browser, account),
+        retry_failed_once(ACCOUNTS, results, lambda account: process_account(live.browser(), account),
                           ["SUCCESS"], lambda current: (save_summary(current), save_provider_progress(current)), no_login_retry=True)
 
         # Consolidate only after all 15 account attempts are complete.

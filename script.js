@@ -898,6 +898,7 @@ function navigateTo(page) {
     const publish = document.getElementById("publishReport");
     if (publish) publish.hidden = !STORE_REPORTS_IN_LIBRARY;
     if (page === "admin-dashboard") loadAdminUsers();
+    if (page === "stock") showStockPrevious();
     if (page === "schedule") { loadSchedules(); pollFlowLive(); }
     if (page === "history") { loadSchedules(); loadProcessingHistory(); }
     if (page === "today") loadToday(); else stopTodayRefresh();
@@ -1992,7 +1993,7 @@ async function downloadProviderTransactions(button, panel, status, { saveFile = 
 // One page for the day: what ran, what failed and which files were saved (from the
 // hub's download history). Refreshes every 30 seconds while it is open.
 
-const TODAY_OPERATIONS = { transactions: "Transaction History", stat: "Statistics", purchase: "Purchase Report",
+const TODAY_OPERATIONS = { transactions: "Transaction History", stat: "Statistics", purchase: "Purchase Report", update: "Purchase Update",
     export: "Export Report", ocpm: "Balance", workbook: "Saved the day's workbook" };
 let todayTimer = null;
 
@@ -2024,6 +2025,11 @@ async function loadToday() {
     const runs = Array.isArray(data.runs) ? data.runs : [];
     const running = Array.isArray(data.running) ? data.running : [];
     const ok = run => run.status === "completed";
+    const todayNote = document.getElementById("todayNote");
+    if (todayNote) {
+        todayNote.textContent = data.warning || "Newest first. Open a saved file straight from here.";
+        todayNote.classList.toggle("warning-note", Boolean(data.warning));
+    }
     const failed = runs.filter(run => run.status === "failed");
     const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
     set("todayDate", "Every download started from the hub on " + formatIsoDateForDisplay(data.date || "")
@@ -2063,8 +2069,9 @@ async function loadToday() {
         const result = tr.insertCell();
         const pill = document.createElement("span");
         pill.className = "apis-pill";
-        pill.dataset.state = ok(run) ? "saved" : run.status === "skipped" ? "skipped" : "failed";
-        pill.textContent = ok(run) ? (run.file_path ? "Saved" : "Downloaded") : run.status === "skipped" ? "Skipped" : "Failed";
+        pill.dataset.state = ok(run) ? "saved" : (run.status === "skipped" || run.status === "stopped") ? "skipped" : "failed";
+        pill.textContent = ok(run) ? (run.file_path ? "Saved" : "Downloaded")
+            : run.status === "skipped" ? "Skipped" : run.status === "stopped" ? "Stopped" : "Failed";
         result.append(pill);
         cell(run.row_count ? Number(run.row_count).toLocaleString("en-IN") : "–");
         const file = tr.insertCell();
@@ -2108,6 +2115,24 @@ async function warnOtpBefore(providers) {
 /* ---------- START / END TIMES IN THE LIVE SUMMARIES ---------- */
 
 const providerJobTimes = new Map();  // job id -> { started, finished } from the hub
+
+// Per running job: usual duration and ID count ("about N min left") and whether Stop fits.
+const providerJobInfo = new Map();
+
+function providerTimeLeft(info, done, startedAt) {
+    if (!info) return "";
+    const elapsed = startedAt ? Math.max(0, (Date.now() - new Date(startedAt).getTime()) / 1000) : 0;
+    const total = info.expected_ids || 0;
+    let remaining;
+    if (done && total > done) remaining = (elapsed / done) * (total - done);
+    else if (info.expected) remaining = info.expected - elapsed;
+    else return "";
+    if (!Number.isFinite(remaining)) return "";
+    if (remaining <= 20) return "Almost done…";
+    const mins = Math.round(remaining / 60);
+    return (mins < 1 ? "Less than a minute left" : `About ${mins} min left`)
+        + (total ? ` · ${done} of about ${total} IDs done` : "");
+}
 
 function noteJobTimes(job) {
     if (job && job.job_id && job.started_at) {
@@ -2397,8 +2422,10 @@ function showJobAlert(alert) {
 
 function setupUploadMode(page, container) {
     const isRbData = page === "rbdata";
+    const isStock = !isRbData && page !== "purchase";
     const panel = container.querySelector(isRbData ? "#reportUpload > .panel" : "form");
     panel.querySelector(".upload-mode")?.remove();
+    panel.querySelectorAll(".report-downloads, .stock-update").forEach(part => part.remove());  // Daily Stock keeps them in the form
     panel.insertAdjacentHTML("afterbegin", `
         <div class="upload-mode">
             <fieldset class="upload-mode-options">
@@ -2409,11 +2436,15 @@ function setupUploadMode(page, container) {
             <section class="report-downloads" aria-label="Playwright downloads" hidden>
                 <div class="panel-heading">
                     <h2>Fetch provider files</h2>
-                    <p>Upload the remaining files below.</p>
+                    <p>${isStock ? "Stat runs MROBO first, then RealROBO." : "Upload the remaining files below."}</p>
                 </div>
-                ${[["mrobo", "MROBO"], ["realrobo", "RealROBO"]].map(([source, name]) => `
+                ${isStock ? `
+                    <div class="provider-actions stock-fetch-actions" role="group" aria-label="MROBO and RealROBO actions">
+                        <button class="primary-button" type="button" data-stock-run="stat">Stat</button>
+                        <button class="stock-see-summary" type="button" data-stock-see="stat" hidden>See live summary ↓</button>
+                    </div>
+                    <div class="stock-fetch" data-stock-fetch="stat" aria-live="off"></div>` : [["mrobo", "MROBO"], ["realrobo", "RealROBO"]].map(([source, name]) => `
                     <div class="provider-actions" role="group" aria-label="${name} actions">
-                        ${isRbData || page === "purchase" ? "" : `<button class="secondary-button" type="button" data-purchase-update="${source}">Update Purchase ${name}</button>`}
                         <button class="secondary-button" type="button" data-download-source="${source}">${isRbData ? "Export" : "Stat"} ${name}</button>
                     </div>`).join("")}
                 <p role="status" data-download-status hidden></p>
@@ -2421,6 +2452,24 @@ function setupUploadMode(page, container) {
         </div>`);
     const mode = panel.querySelector(".upload-mode");
     const downloads = mode.querySelector(".report-downloads");
+    if (isStock) {  // under "2 Provider data", where the two files belong
+        downloads.classList.add("stock-downloads");
+        panel.querySelector("#stockMrobo").closest(".stock-step").querySelector("header").after(downloads);
+        // Update Purchase comes first: under the page title, above "1 Report details".
+        panel.querySelector(".stock-title").insertAdjacentHTML("afterend", `
+            <section class="stock-step stock-downloads stock-update" aria-label="Update Purchase" hidden>
+                <div class="panel-heading">
+                    <h2>Update Purchase</h2>
+                    <p>Runs MROBO first, then RealROBO.</p>
+                </div>
+                <div class="provider-actions stock-fetch-actions">
+                    <button class="primary-button" type="button" data-stock-run="update">Update Purchase</button>
+                    <button class="stock-see-summary" type="button" data-stock-see="update" hidden>See live summary ↓</button>
+                </div>
+                <div class="stock-fetch" data-stock-fetch="update" aria-live="off"></div>
+                <p role="status" data-stock-update-status hidden></p>
+            </section>`);
+    }
     const status = downloads.querySelector("[data-download-status]");
     if (page === "purchase") {
         const purchaseDateLabel = panel.querySelector('label[for="purchaseDate"]');
@@ -2491,6 +2540,10 @@ function setupUploadMode(page, container) {
         uploadModes.set(page, method);
         panel.classList.toggle("playwright-upload", automated);
         downloads.hidden = !automated;
+        if (isStock) {
+            panel.querySelector(".stock-update").hidden = !automated;
+            stockFetchSummary.hidden = !automated;
+        }
         for (const input of fields) {
             const provider = ["mrobo", "realrobo"].includes(input.name);
             input.closest(".upload-file-field").hidden = automated && provider;
@@ -2508,13 +2561,16 @@ function setupUploadMode(page, container) {
         input.checked = input.value === (uploadModes.get(page) ?? "manual");
         input.addEventListener("change", () => applyMode(input.value));
     });
-    downloads.querySelectorAll("[data-purchase-update]").forEach(button => {
-        button.addEventListener("click", async () => {
-            if (workspaceRole() !== "employee") return;
-            status.hidden = false;
-            await runProviderAction("update", button, panel, status);
+    panel.querySelectorAll("[data-stock-see]").forEach(link => {
+        link.addEventListener("click", () => {
+            Object.values(stockFetchTables[link.dataset.stockSee]).find(place => place.firstChild)
+                ?.scrollIntoView({ behavior: "smooth", block: "start" });
         });
     });
+    panel.querySelectorAll("[data-stock-run]").forEach(button => {
+        button.addEventListener("click", () => runStockFetch(button.dataset.stockRun));
+    });
+    if (isStock) renderStockFetch();
     downloads.querySelectorAll("[data-download-source]").forEach(button => {
         button.addEventListener("click", async () => {
             if (workspaceRole() !== "employee") return;
@@ -2558,6 +2614,8 @@ const providerUpdateResultColumns = [
 ];
 
 function getProviderAccountResultsTarget(panel) {
+    // Daily Stock: MROBO and RealROBO each have their own table, below Generate Report.
+    if (panel === stockUpload && stockFetch.table) return stockFetch.table;
     // APIs page: show the live summary right under the API that is running, not at the
     // bottom of the long list where it can't be seen. (The Bulk view has its own summary.)
     if (panel.closest("#apisContent")) return panel;
@@ -2670,7 +2728,8 @@ function renderProviderAccountResults(
         clearButton.className = "secondary-button provider-account-results-clear";
         clearButton.textContent = "Clear results";
         clearButton.addEventListener("click", () => {
-            clearProviderAccountResults(panel);
+            clearProviderAccountResults(resultsTarget);  // this table, also when two are shown
+            if (panel === stockUpload) renderStockFetch();
         });
         actions.append(clearButton);
     }
@@ -2685,7 +2744,41 @@ function renderProviderAccountResults(
     if (!running) fill.style.width = "100%";
     bar.append(fill);
     container.append(heading, bar);
+    const info = jobId ? providerJobInfo.get(jobId) : null;
+    if (running && jobId && info && !info.bulk) {  // Stop: ends this run; IDs already done stay saved
+        const stopButton = document.createElement("button");
+        stopButton.type = "button";
+        stopButton.className = "provider-stop-button";
+        stopButton.textContent = info.stopping ? "Stopping…" : "■ Stop";
+        stopButton.disabled = Boolean(info.stopping);
+        stopButton.addEventListener("click", async () => {
+            if (!confirm(`Stop ${title}? IDs that are already done stay saved.`)) return;
+            info.stopping = true;
+            stopButton.disabled = true;
+            stopButton.textContent = "Stopping…";
+            try {
+                const response = await fetch(info.stopUrl || ("/api/providers/downloads/jobs/" + encodeURIComponent(jobId) + "/stop"),
+                    { method: "POST", cache: "no-store" });
+                if (!response.ok) throw new Error("Could not stop the run.");
+            } catch (error) {
+                info.stopping = false;
+                stopButton.disabled = false;
+                stopButton.textContent = "■ Stop";
+                showJobAlert({ level: "error", title: "Could not stop", message: error.message });
+            }
+        });
+        actions.prepend(stopButton);
+    }
     const jobTimes = providerJobTimes.get(jobId) || accountsSpan(savedAccounts);
+    if (running && info) {
+        const left = providerTimeLeft(info, good + bad, jobTimes.started);
+        if (left) {
+            const eta = document.createElement("p");
+            eta.className = "provider-eta";
+            eta.textContent = left;
+            container.append(eta);
+        }
+    }
     const timesLine = liveTimesLine(jobTimes.started, jobTimes.finished, running);
     if (timesLine) container.append(timesLine);
 
@@ -2863,6 +2956,7 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
         throw new Error(typeof started.detail === "string" ? started.detail : "Could not start the " + operation + " download.");
     }
     if (!started.job_id) throw new Error("The server did not return a download job ID.");
+    if (started.chrome_note) showPopupCard("Bot Chrome", started.chrome_note, true);
     panel.dataset.jobId = started.job_id;  // the APIs bulk summary's Skip button stops this job
 
     const jobUrl = "/api/providers/downloads/jobs/" + encodeURIComponent(started.job_id);
@@ -2878,6 +2972,10 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
         const response = await fetch(jobUrl, { cache: "no-store" });
         const job = await response.json().catch(() => ({}));
         noteJobTimes(job);
+        const info = providerJobInfo.get(started.job_id) || { bulk: Boolean(payload.defer_save) };
+        info.expected = job.expected || 0;
+        info.expected_ids = job.expected_ids || 0;
+        providerJobInfo.set(started.job_id, info);
         if (!response.ok) {
             throw new Error(typeof job.detail === "string" ? job.detail : "Could not read live account results.");
         }
@@ -2915,6 +3013,12 @@ async function runProviderDownloadJob(provider, operation, payload, panel, statu
             const skipped = new Error(job.detail || "Skipped.");
             skipped.skipped = true;
             throw skipped;
+        }
+        if (job.status === "stopped") {  // Stop button
+            showJobAlert({ level: "warning", title: providerName + " · stopped", message: job.detail || "Stopped." });
+            const stopped = new Error(job.detail || "Stopped.");
+            stopped.stopped = true;
+            throw stopped;
         }
         if (job.status !== "running") {
             throw new Error("The provider download returned an unknown job status.");
@@ -3013,6 +3117,7 @@ async function runProviderPurchaseUpdate(button, panel, status) {
     status.textContent = "";
     const watch = watchJobAccounts(panel, label + " Purchase Update");
     watch.stop();  // fed from the polling below, not from live events
+    const result = { ok: false, error: "", stopped: false, failedIds: 0 };
     try {
         const startResponse = await fetch("/api/providers/purchase-update/" + provider, {
             method: "POST",
@@ -3025,6 +3130,9 @@ async function runProviderPurchaseUpdate(button, panel, status) {
 
         const jobId = started.job_id;
         if (!jobId) throw new Error("The server did not return a purchase update job ID.");
+        if (started.chrome_note) showPopupCard("Bot Chrome", started.chrome_note, true);
+        const info = { stopUrl: "/api/providers/purchase-update/jobs/" + encodeURIComponent(jobId) + "/stop" };
+        providerJobInfo.set(jobId, info);
 
         while (true) {
             await new Promise(resolve => setTimeout(resolve, 1500));
@@ -3033,6 +3141,8 @@ async function runProviderPurchaseUpdate(button, panel, status) {
             });
             const job = await pollResponse.json().catch(() => ({}));
             noteJobTimes(job);
+            info.expected = job.expected || 0;
+            info.expected_ids = job.expected_ids || 0;
             if (!pollResponse.ok) {
                 throw new Error(typeof job.detail === "string" ? job.detail : "Could not read the purchase update status.");
             }
@@ -3056,18 +3166,28 @@ async function runProviderPurchaseUpdate(button, panel, status) {
             if (job.status === "completed") {
                 status.textContent = "";
                 addAudit("Provider Purchase Update", label + " · finished");
+                result.ok = true;
+                result.failedIds = watch.accounts.filter(account => providerAccountState(account) === "failed").length;
                 watch.flush();
                 showCentralizedPopup(label + " Purchase Update", Array.isArray(job.accounts) ? job.accounts : []);
+                break;
+            }
+            if (job.status === "stopped") {  // Stop button
+                showJobAlert({ level: "warning", title: label + " Purchase Update · stopped", message: job.detail || "Stopped." });
+                status.textContent = job.detail || "Stopped.";
+                Object.assign(result, { error: status.textContent, stopped: true });
                 break;
             }
             throw new Error(job.detail || (label + " purchase updater failed."));
         }
     } catch (error) {
         status.textContent = error.message;
+        result.error = error.message;
     } finally {
         watch.flush();
         actionButtons.forEach(item => item.disabled = false);
     }
+    return result;
 }
 
 async function exportProviderStatistics(button, page, panel, status, standalone = false) {
@@ -3110,6 +3230,7 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
     let fetchedCount = 0;
     let currentDate = requestStart;
     const watch = watchJobAccounts(panel, label + " " + (isDataExport ? "Export" : "Statistics"));
+    const result = { ok: false, error: "", stopped: false, failedIds: 0, rows: 0, file: null };
     try {
         while (true) {
             status.textContent = standalone ? "" : "Starting " + (isDataExport ? "Export Report" : "Statistics") + " for "
@@ -3138,6 +3259,9 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
                 input.dispatchEvent(new Event("change", { bubbles: true }));
             }
 
+            result.file = file;
+            result.rows = watch.accounts.reduce((sum, account) => sum + (Number(account.rows) || 0), 0);
+            result.failedIds = watch.accounts.filter(account => providerAccountState(account) === "failed").length;
             downloadReport({ name: file.name, blob: file });
             addAudit(isDataExport ? "Provider export fetched" : "Provider Statistics fetched", label + " · " + file.name);
             watch.flush();
@@ -3152,7 +3276,9 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
         status.textContent = standalone ? "" : page === "rbdata"
             ? label + " Export Report files from " + formatIsoDateForDisplay(requestStart) + " through " + formatIsoDateForDisplay(requestEnd) + " fetched and attached (" + fetchedCount + " files)."
             : label + " Statistics report for " + formatIsoDateForDisplay(requestStart) + " fetched, downloaded, and attached.";
+        result.ok = true;
     } catch (error) {
+        Object.assign(result, { error: error.message, stopped: Boolean(error.stopped) });
         status.textContent = page === "rbdata" && fetchedCount
             ? "Fetched " + fetchedCount + " of " + totalDates + " reports before stopping. " + error.message
             : error.message;
@@ -3161,14 +3287,199 @@ async function exportProviderStatistics(button, page, panel, status, standalone 
         watch.flush();  // run ended early: still show its failed IDs
         statButtons.forEach(item => item.disabled = false);
     }
+    return result;
 }
 
+/* ---------- DAILY STOCK: one Update Purchase button (top) and one Stat button (step 2) ---------- */
+// Each button runs MROBO first, then RealROBO. A failed part can be tried again on its own.
+const stockFetchProviders = [["mrobo", "MROBO"], ["realrobo", "RealROBO"]];
+const stockFetch = { running: false, parts: { update: {}, stat: {} }, files: {}, note: "", table: null };
+// One live summary place per button and provider. Kept outside the page's HTML, so a run that is
+// going on stays visible when the page is opened again.
+const stockFetchTables = Object.fromEntries(["update", "stat"].map(operation =>
+    [operation, Object.fromEntries(stockFetchProviders.map(([provider]) => {
+        const place = document.createElement("div");
+        place.className = "stock-fetch-table";
+        place.dataset.stockTable = provider;
+        return [provider, place];
+    }))]));
+
+// All live summaries sit below Generate Report; the button used last comes first.
+const stockFetchSummary = document.createElement("div");
+stockFetchSummary.className = "stock-fetch-summary";
+function orderStockFetchTables(first) {
+    for (const operation of [first, first === "stat" ? "update" : "stat"]) {
+        stockFetchSummary.append(...Object.values(stockFetchTables[operation]));
+    }
+}
+orderStockFetchTables("update");
+
+function stockFetchTime(ms) {
+    const seconds = Math.max(0, Math.floor(ms / 1000));
+    return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+
+// The file this page fetched is still the one attached (not one chosen by hand since).
+function stockFetchedFile(provider) {
+    const fetched = stockFetch.files[provider];
+    const attached = stockUpload.elements[provider]?.files[0];
+    return fetched && attached && attached.name === fetched.name && attached.size === fetched.size ? attached : null;
+}
+
+function clearStockFetched(providers = stockFetchProviders.map(([provider]) => provider)) {
+    let cleared = false;
+    for (const provider of providers) {
+        if (stockFetchedFile(provider)) {
+            stockUpload.elements[provider].value = "";
+            cleared = true;
+        }
+        delete stockFetch.files[provider];
+        delete stockFetch.parts.stat[provider];
+        clearProviderAccountResults(stockFetchTables.stat[provider]);
+    }
+    return cleared;
+}
+
+function renderStockFetch() {
+    const boxes = stockUpload.querySelectorAll("[data-stock-fetch]");
+    if (!boxes.length) return;
+    if (stockFetchSummary.parentElement !== stockUpload) stockUpload.append(stockFetchSummary);
+    stockFetchSummary.hidden = !stockUpload.classList.contains("playwright-upload");
+    stockUpload.querySelectorAll("[data-stock-run]").forEach(button => button.disabled = stockFetch.running);
+    document.getElementById("stockDate").disabled = stockFetch.running;
+    for (const box of boxes) renderStockFetchPart(box, box.dataset.stockFetch);
+}
+
+function renderStockFetchPart(box, operation) {
+    stockUpload.querySelector(`[data-stock-see="${operation}"]`).hidden =
+        !Object.values(stockFetchTables[operation]).some(place => place.firstChild);
+    box.replaceChildren();
+    if (operation === "stat" && stockFetch.note) {
+        const note = document.createElement("p");
+        note.className = "stock-fetch-note";
+        note.textContent = stockFetch.note;
+        box.append(note);
+    }
+    const parts = stockFetch.parts[operation];
+    if (Object.keys(parts).length) {
+        const list = document.createElement("ul");
+        list.className = "stock-progress-steps stock-fetch-list";
+        for (const [provider, label] of stockFetchProviders) {
+            const part = parts[provider] || { state: "waiting" };
+            const item = document.createElement("li");
+            item.className = { running: "is-active", done: "is-done", failed: "is-failed" }[part.state] || "";
+            const text = document.createElement("span");
+            text.textContent = label + " · " + (part.state === "running"
+                ? "running " + stockFetchTime(Date.now() - part.startedAt)
+                : part.text || "waiting");
+            item.append(text);
+            if (part.state === "failed") {
+                const retry = document.createElement("button");
+                retry.type = "button";
+                retry.className = "secondary-button stock-fetch-retry";
+                retry.textContent = "Retry " + label;
+                retry.disabled = stockFetch.running;
+                retry.addEventListener("click", () => runStockFetch(operation, [provider]));
+                item.append(retry);
+            }
+            list.append(item);
+        }
+        box.append(list);
+    }
+}
+
+async function runStockFetch(operation, only = null) {
+    if (workspaceRole() !== "employee" || stockFetch.running) return;
+    const status = stockUpload.querySelector(operation === "stat" ? "[data-download-status]" : "[data-stock-update-status]");
+    status.hidden = false;
+    status.textContent = "";
+    if (operation === "stat" && !document.getElementById("stockDate").value) {
+        status.textContent = "Choose the Business date before clicking Stat.";
+        document.getElementById("stockDate").focus();
+        return;
+    }
+    const providers = stockFetchProviders.filter(([provider]) => !only || only.includes(provider));
+    stockFetch.running = true;
+    stockFetch.note = "";
+    if (operation === "stat") clearStockFetched(providers.map(([provider]) => provider));
+    for (const [provider] of providers) {
+        stockFetch.parts[operation][provider] = { state: "waiting" };
+        clearProviderAccountResults(stockFetchTables[operation][provider]);
+    }
+    if (!only) orderStockFetchTables(operation);
+    const timer = setInterval(renderStockFetch, 1000);
+    try {
+        let stopped = false;
+        for (const [provider] of providers) {
+            const part = stockFetch.parts[operation][provider];
+            if (stopped) {
+                Object.assign(part, { state: "failed", text: "not started, because the run was stopped" });
+                continue;
+            }
+            Object.assign(part, { state: "running", startedAt: Date.now() });
+            stockFetch.table = stockFetchTables[operation][provider];
+            renderStockFetch();
+            let result;
+            try {
+                // Same jobs as the single buttons, one after the other.
+                result = operation === "stat"
+                    ? await exportProviderStatistics({ dataset: { downloadSource: provider } }, "stock", stockUpload, status)
+                    : await runProviderPurchaseUpdate({ dataset: { purchaseUpdate: provider } }, stockUpload, status);
+            } catch (error) {
+                result = { ok: false, error: error.message };
+            }
+            const took = stockFetchTime(Date.now() - part.startedAt);
+            if (result?.ok) {
+                const at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                const failedIds = result.failedIds ? " · " + result.failedIds + " ID(s) failed, see its table below Generate Report" : "";
+                if (operation === "stat") stockFetch.files[provider] = result.file;
+                Object.assign(part, { state: "done", text: (operation === "stat"
+                    ? result.file.name + (result.rows ? " · " + result.rows.toLocaleString("en-IN") + " rows" : "") + " · fetched at " + at
+                    : "done at " + at) + " (" + took + ")" + failedIds });
+            } else {
+                stopped = Boolean(result?.stopped);
+                // It never started: no empty table that still says "Live summary".
+                if (stockFetch.table.querySelector(".provider-account-results-empty")) {
+                    clearProviderAccountResults(stockFetch.table);
+                }
+                Object.assign(part, { state: "failed",
+                    text: "failed: " + (result?.error || status.textContent || "no details were returned") });
+            }
+        }
+    } finally {
+        clearInterval(timer);
+        stockFetch.running = false;
+        stockFetch.table = null;
+        status.textContent = operation === "stat" && stockFetchProviders.every(([provider]) => stockFetchedFile(provider))
+            ? "MROBO and RealROBO are attached. Add the bank statement, then click Generate Report." : "";
+        status.hidden = !status.textContent;
+        renderStockFetch();
+    }
+}
+
+// Update Purchase and Stat go by the Business date only, never by the report cutoff.
+// Files fetched for one date must not go into another date's report.
+document.getElementById("stockDate")?.addEventListener("change", () => {
+    if (clearStockFetched()) {
+        stockFetch.note = "The Business date changed, so the fetched MROBO and RealROBO files were removed. Click Stat again.";
+        const status = stockUpload.querySelector("[data-download-status]");
+        if (status) { status.textContent = ""; status.hidden = true; }
+    }
+    renderStockFetch();
+});
+
 function needsProviderFiles(form) {
+    if (form === stockUpload && stockFetch.running) {
+        showToast("Wait for the MROBO / RealROBO run to finish, then click Generate Report.");
+        return true;
+    }
     if (!form.classList.contains("playwright-upload")) return false;
     if (["mrobo", "realrobo"].every(name => form.elements[name].files.length)) return false;
     const status = form.querySelector("[data-download-status]");
     status.hidden = false;
-    status.textContent = "Click Stat MROBO and Stat RealROBO to fetch and attach both provider reports before generating the report.";
+    status.textContent = form === stockUpload
+        ? "Click Stat to fetch and attach MROBO and RealROBO before generating the report."
+        : "Click Stat MROBO and Stat RealROBO to fetch and attach both provider reports before generating the report.";
     return true;
 }
 
@@ -3501,9 +3812,17 @@ function showStockResult(box, info) {
         el("strong", "", `${cutoffLabel} report ready`.trim()),
         el("span", "stock-result-run", info.runId ? `Run ${info.runId}` : ""));
     card.append(head);
+    const place = folder => "Saved in " + folder.split(/[\\/]/).join(" › ");
+    const megabytes = size => size < 1e5 ? "0.1 MB" : (size / 1e6).toFixed(1) + " MB";
+    if (info.mainOnly) {
+        card.append(el("p", "stock-result-where", "Main report (final) · " + megabytes(info.mainOnlySize)),
+            el("p", "stock-result-file", info.mainOnly),
+            ...(info.mainOnlySavedTo ? [el("p", "stock-result-where", place(info.mainOnlySavedTo))] : []),
+            el("p", "stock-result-where", "Daily stock report (make changes in this one)"));
+    }
     card.append(el("p", "stock-result-file", info.name));
-    const where = info.savedTo ? info.savedTo.split(/[\\/]/).join(" › ") : "Desktop › Daily Stock Reports";
-    card.append(el("p", "stock-result-where", "Saved in " + where));
+    card.append(el("p", "stock-result-where", place(info.savedTo || "Desktop/DAILY REPORT STORE")));
+    if (info.previousUsed) card.append(el("p", "stock-result-where", "Made from the saved report " + info.previousUsed));
     const chips = el("div", "stock-result-chips");
     const [mrobo, realrobo, bank] = info.rows;
     [["MROBO rows", mrobo], ["RealROBO rows", realrobo], ["Bank entries", bank], ["Formulas corrected", info.fixes]]
@@ -3513,7 +3832,18 @@ function showStockResult(box, info) {
             chip.append(el("b", "", Number(value).toLocaleString()), document.createTextNode(" " + label));
             chips.append(chip);
         });
+    if (info.size) {
+        const chip = el("span", "stock-result-chip", "File size ");
+        chip.append(el("b", "", (info.size / 1e6).toFixed(1) + " MB"));
+        chips.append(chip);
+    }
     card.append(chips);
+    if (info.mainOnlyNote) {
+        card.append(el("p", "stock-result-note", "The Main report file was not made, because " + info.mainOnlyNote + ". The Daily stock report is complete."));
+    }
+    if (info.sizeNote) {
+        card.append(el("p", "stock-result-note", "The file was kept at full size, because " + info.sizeNote + "."));
+    }
     if (info.issueCount) {
         card.append(el("p", "stock-result-note",
             `${info.issueCount.toLocaleString()} cells show #N/A, #VALUE! or #REF!. They come from the previous report ` +
@@ -3523,15 +3853,52 @@ function showStockResult(box, info) {
     box.replaceChildren(card);
 }
 
-/* Tell people which previous report to upload for the chosen cutoff. */
-document.getElementById("stockCutoff")?.addEventListener("change", event => {
-    const hint = document.getElementById("stockPreviousHint");
-    if (!hint) return;
-    const previous = { "12:00": "the 10 AM report", "16:00": "the 12 PM report", "18:00": "the 4 PM report" }[event.target.value];
-    hint.classList.toggle("is-set", Boolean(previous));
-    hint.textContent = previous
-        ? `Upload the team's finished ${previous} of the same day as the previous report.`
-        : "Upload the team's last finished report of the same day: 10 AM for 12 PM, 12 PM for 4 PM, 4 PM for 6 PM.";
+// The previous report always comes from the DAILY STOCK REPORT folder. Show which one, with the live summary.
+// Returns what has to be fixed first, or "" when the report can be made.
+let stockPreviousCheck = 0;
+async function showStockPrevious() {
+    const day = document.getElementById("stockDate").value;
+    const cutoff = document.getElementById("stockCutoff").value;
+    const check = ++stockPreviousCheck;
+    const show = (title, text, problem) => {
+        if (check === stockPreviousCheck) {
+            const card = document.getElementById("stockPrevious");
+            const strong = document.createElement("strong");
+            const line = document.createElement("span");
+            strong.textContent = title;
+            line.textContent = text;
+            card.replaceChildren(strong, line);
+            card.classList.toggle("is-problem", problem);
+            card.hidden = !(day && cutoff);
+        }
+        return problem ? text : "";
+    };
+    if (!day || !cutoff) return show("", "Choose the date and the cutoff time.", true);
+    let found;
+    try {
+        const response = await fetch("/api/reports/daily-stock/previous?" + new URLSearchParams({ business_date: day, cutoff_time: cutoff }));
+        if (!response.ok) throw new Error();
+        found = await response.json();
+        if (typeof found.found !== "boolean") throw new Error();
+    } catch {
+        return show("Previous report", "The saved report could not be checked. Restart the Hub and try again.", true);
+    }
+    if (found.close) return show("Previous report", `${found.close} is open in Excel. Save and close it before you generate the report.`, true);
+    if (!found.found) {
+        const [year, month, date] = day.split("-");
+        return show("Previous report not found", `No earlier report of ${date}-${month}-${year} is saved. Save the team's 10 AM file in `
+            + "Desktop › DAILY REPORT STORE › DAILY STOCK REPORT, with the date and time in its name, for example "
+            + `"Daily stock report ${date}-${month}-${year} 10 AM.xlsm".`, true);
+    }
+    const when = new Date(found.when).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+    return show("Previous report: " + found.name, `${found.source === "uploaded" ? "Uploaded" : "Last saved"} ${when}. The new report starts from this file.`
+        + (found.open ? " It is open in Excel: save it first, or the unsaved changes are left out." : ""), false);
+}
+for (const id of ["stockDate", "stockCutoff"]) {
+    document.getElementById(id)?.addEventListener("change", showStockPrevious);
+}
+window.addEventListener("focus", () => {  // the team may have just saved it in Excel
+    if (stockUpload.closest(".page.active")) showStockPrevious();
 });
 
 stockUpload.addEventListener("submit", async event => {
@@ -3554,11 +3921,16 @@ stockUpload.addEventListener("submit", async event => {
         return;
     }
     const form = new FormData(stockUpload);
-    if (!form.get("previous_report")?.size) form.delete("previous_report");
     const inputs = [["mrobo", "MROBO"], ["realrobo", "RealROBO"], ["payments", "Bank payments"]];
     const button = stockUpload.querySelector("button[type=submit]");
     if (button.disabled) return;
     button.disabled = true;
+    const previousProblem = await showStockPrevious();
+    if (previousProblem) {  // never make an incomplete report
+        button.disabled = false;
+        showStockError(message, previousProblem);
+        return;
+    }
     const stopProgress = showStockProgress(message);
     const now = new Date();
     const time = `${formatIsoDateForDisplay(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`)} ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
@@ -3602,6 +3974,15 @@ stockUpload.addEventListener("submit", async event => {
                     name, runId, issueCount, cutoff,
                     rows: (response.headers.get("X-Report-Rows") || "").split(","),
                     fixes: Number(response.headers.get("X-Formula-Fixes") || 0),
+                    size: file.size,
+                    mainOnly: decodeURIComponent(response.headers.get("X-Main-Only") || ""),
+                    mainOnlySavedTo: decodeURIComponent(response.headers.get("X-Main-Only-Saved-To") || ""),
+                    mainOnlySize: Number(response.headers.get("X-Main-Only-Size") || 0),
+                    mainOnlyNote: decodeURIComponent(response.headers.get("X-Main-Only-Note") || ""),
+                    // No such header: the Hub was not restarted since the size reduction was added.
+                    previousUsed: decodeURIComponent(response.headers.get("X-Previous-Used") || ""),
+                    sizeNote: response.headers.has("X-Size-Note") ? decodeURIComponent(response.headers.get("X-Size-Note"))
+                        : "the Hub is still running the old version. Close the Hub window, start run.bat again and press Ctrl + F5",
                     savedTo: decodeURIComponent(response.headers.get("X-Report-Saved-To") || "")
                 });
             }
@@ -3711,50 +4092,179 @@ function historyStatusClass(status) {
 }
 
 
+let historyFilter = "all";
+
+function historyAccountState(account) {
+    const status = String(account.status || "").toUpperCase();
+    if (account.error || /FAIL|ERROR|INVALID|MISSING|UNSUPPORTED/.test(status)) return "failed";
+    if (/SUCCESS|CLICKED|SAVED|COMPLETED|DONE|UPDATED|DOWNLOADED|NO DATA|NOT SET UP/.test(status)) return "saved";
+    return "running";
+}
+
+function historyStarted(iso) {
+    if (!iso) return "–";
+    const moment = new Date(iso);
+    if (Number.isNaN(moment.getTime())) return String(iso);
+    return moment.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) + ", "
+        + moment.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+}
+
+function historyTook(from, to) {
+    if (!from || !to) return "–";
+    const seconds = Math.max(0, Math.round((new Date(to) - new Date(from)) / 1000));
+    if (!Number.isFinite(seconds)) return "–";
+    return seconds >= 60 ? `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;
+}
+
+function historyIdTime(account) {
+    return account.started_at && account.finished_at ? historyTook(account.started_at, account.finished_at) : "–";
+}
+
+// Processing History, like the ROBO Portal: one row per run, click it to see each ID.
 function renderHistory() {
     const tbody = document.getElementById("historyTable");
     if (!tbody) return;
     try { localStorage.setItem("rupeebiz-processing-history", JSON.stringify(processingHistory.slice(0, 300))); } catch {}
     const day = iso => iso ? formatIsoDateForDisplay(String(iso).slice(0, 10)) : "";
-    const uploads = processingHistory.map(item => ({ ...item, sort: item.at || "" }));
     const runs = savedRunHistory.map(run => {
+        const accounts = Array.isArray(run.accounts) ? run.accounts : [];
         const span = run.date_from ? (run.date_to && run.date_to !== run.date_from
-            ? `${day(run.date_from)} to ${day(run.date_to)}` : day(run.date_from)) : "";
-        const when = run.finished_at ? new Date(run.finished_at) : null;
+            ? `${day(run.date_from)} to ${day(run.date_to)}` : day(run.date_from)) : "–";
+        const what = run.operation === "ocpm" ? "Balance" : (TODAY_OPERATIONS[run.operation] || run.operation || "Download");
         return {
-            name: run.file_name || [run.label || run.provider, run.account].filter(Boolean).join(" · "),
-            source: run.label || run.provider || "",
-            report: [run.operation === "ocpm" ? "Balance fetch" : (run.operation || "Download"), span].filter(Boolean).join(" · ")
-                + (run.row_count ? ` · ${Number(run.row_count).toLocaleString("en-IN")} rows` : ""),
-            time: when ? `${day(run.finished_at)} ${when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "",
-            status: run.status || "",
-            detail: run.detail || "",
-            sort: run.finished_at || ""
+            kind: run.operation === "update" ? "update" : "download",
+            started: run.started_at || run.finished_at, finished: run.finished_at,
+            title: `${run.label || run.provider || ""} ${what}` + (run.account ? ` · ID ${run.account}` : ""),
+            date: span, status: run.status || "", detail: run.detail || "", accounts,
+            file: run.file_exists ? run.file_path : "", fileName: run.file_name || "",
+            isUpdate: run.operation === "update", rebuilt: run.rebuilt, sort: run.started_at || run.finished_at || "",
+            byTimer: run.started_by === "Scheduler"
         };
     });
-    const items = [...uploads, ...runs].sort((a, b) => String(b.sort).localeCompare(String(a.sort)));
+    const uploads = processingHistory.map(item => ({
+        kind: "upload", started: item.at, finished: null, title: `${item.report || "Upload"} · ${item.source || ""}`,
+        date: "–", status: item.status || "", detail: item.name || "", accounts: [], file: "", upload: true,
+        sort: item.at || ""
+    }));
+    // Manual page: runs a person started (timer runs are on the Timer page).
+    let items = [...runs, ...uploads].filter(item => !item.byTimer)
+        .sort((a, b) => String(b.sort).localeCompare(String(a.sort)));
+    items = items.filter(item => historyFilter === "all" ? true
+        : historyFilter === "failed" ? (/fail|stopped/i.test(item.status) || item.accounts.some(a => historyAccountState(a) === "failed"))
+        : item.kind === historyFilter);
+    tbody.replaceChildren();
+    if (typeof historyProblem === "string" && historyProblem) {
+        const td = tbody.insertRow().insertCell();
+        td.colSpan = 6; td.className = "empty-cell warning-note"; td.textContent = historyProblem;
+    }
     if (!items.length) {
-        tbody.innerHTML = `<tr><td colspan="5" class="empty-cell">No downloads or uploads yet.</td></tr>`;
+        const td = tbody.insertRow().insertCell();
+        td.colSpan = 6; td.className = "empty-cell"; td.textContent = "No runs yet.";
         return;
     }
-    tbody.innerHTML = items.map(item => `
-        <tr>
-            <td>${escapeHTML(item.name)}</td>
-            <td>${escapeHTML(item.source)}</td>
-            <td>${escapeHTML(item.report)}</td>
-            <td>${escapeHTML(item.time)}</td>
-            <td><span class="status ${historyStatusClass(item.status)}"${item.detail ? ` title="${escapeHTML(item.detail)}"` : ""}>${escapeHTML(item.status)}</span></td>
-        </tr>
-    `).join("");
+    items.forEach(item => {
+        const tr = tbody.insertRow();
+        tr.className = "ph-run";
+        const good = item.accounts.filter(a => historyAccountState(a) === "saved").length;
+        const bad = item.accounts.filter(a => historyAccountState(a) === "failed").length;
+        const stopped = item.status === "stopped";
+        const state = item.upload ? (/fail|error/i.test(item.status) ? "failed" : "saved")
+            : item.status === "running" ? "running"
+            : (bad || item.status === "failed" || stopped) ? "failed" : "saved";
+        const pill = document.createElement("span");
+        pill.className = "ph-pill";
+        pill.dataset.state = state;
+        pill.textContent = item.upload ? (item.status || "Uploaded")
+            : item.accounts.length ? (stopped ? "Stopped · " : "") + `${good} of ${item.accounts.length} done` + (bad ? ` · ${bad} failed` : "")
+            : stopped ? "Stopped" : item.status === "completed" ? "Done" : item.status === "skipped" ? "Skipped" : "Failed";
+        const cells = [historyStarted(item.started), item.title + (item.rebuilt ? " (from log)" : ""), item.date, pill,
+            historyTook(item.started, item.finished)];
+        cells.forEach(value => { const td = tr.insertCell(); if (value instanceof Node) td.append(value); else td.textContent = value || "–"; });
+        const details = tr.insertCell();
+        const note = item.detail && (state === "failed" || item.upload) ? item.detail : (item.fileName || "");
+        if (note) { const span = document.createElement("span"); span.textContent = note.length > 140 ? note.slice(0, 137) + "…" : note;
+            if (state === "failed" && !item.upload) span.className = "ph-error"; details.append(span); }
+        if (item.file) {
+            const wrap = document.createElement("span"); wrap.className = "ph-open";
+            [["file", "Open file"], ["folder", "Open folder"]].forEach(([what, text]) => {
+                const button = document.createElement("button"); button.type = "button"; button.textContent = text;
+                button.addEventListener("click", event => { event.stopPropagation(); openReport(item.file, what); });
+                wrap.append(button);
+            });
+            details.append(wrap);
+        }
+        if (!note && !item.file) details.textContent = "–";
+        if (!item.accounts.length) return;
+        tr.title = "Click to see the IDs";
+        tr.classList.add("ph-clickable");
+        const detailRow = tbody.insertRow(); detailRow.className = "ph-ids"; detailRow.hidden = true;
+        const holder = detailRow.insertCell(); holder.colSpan = 6;
+        tr.addEventListener("click", () => {
+            detailRow.hidden = !detailRow.hidden;
+            tr.classList.toggle("open", !detailRow.hidden);
+            if (detailRow.hidden || holder.childElementCount) return;
+            const table = document.createElement("table");
+            table.innerHTML = `<thead><tr><th>#</th><th>ID</th><th>Status</th><th>${item.isUpdate ? "Operators" : "Rows"}</th><th>Error</th><th>Time taken</th></tr></thead>`;
+            const body = document.createElement("tbody");
+            item.accounts.forEach((account, index) => {
+                const st = historyAccountState(account);
+                const row = body.insertRow(); row.dataset.state = st;
+                row.insertCell().textContent = String(index + 1);
+                row.insertCell().textContent = account.account || "–";
+                const p = document.createElement("span"); p.className = "ph-pill"; p.dataset.state = st;
+                p.textContent = { saved: "Done", failed: "Failed", running: "Working" }[st]; row.insertCell().append(p);
+                row.insertCell().textContent = (item.isUpdate ? account.details : account.rows) || "–";
+                const err = row.insertCell(); err.textContent = account.error || "–"; if (account.error) err.className = "ph-error";
+                row.insertCell().textContent = historyIdTime(account);
+            });
+            table.append(body); holder.append(table);
+        });
+    });
 }
 
+// Manual / Timer toggle on Processing History (remembered on this PC).
+function showHistoryView(view) {
+    view = view === "timer" ? "timer" : "manual";
+    document.querySelectorAll("#historyView button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.view === view)));
+    document.querySelectorAll("[data-history-view]").forEach(panel => { panel.hidden = panel.dataset.historyView !== view; });
+    const note = document.getElementById("historyViewNote");
+    if (note) note.textContent = view === "timer"
+        ? "Your timers and every run they started."
+        : "Every download, fetch and report upload you started, last 30 days.";
+    try { localStorage.setItem("rupeebiz-history-view", view); } catch {}
+}
+document.addEventListener("click", event => {
+    const button = event.target.closest("#historyView button");
+    if (button) showHistoryView(button.dataset.view);
+});
+try { showHistoryView(localStorage.getItem("rupeebiz-history-view") || "manual"); } catch { showHistoryView("manual"); }
+
+document.addEventListener("click", event => {  // All / With failures / Downloads / Purchase Update / Uploads
+    const button = event.target.closest("#historyFilters button");
+    if (!button) return;
+    historyFilter = button.dataset.filter;
+    document.querySelectorAll("#historyFilters button").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+    renderHistory();
+});
 
 // The last 30 days of downloads, from the database: still there after run.bat restarts.
+let historyProblem = "";
 async function loadProcessingHistory() {
+    historyProblem = "";
     try {
         const response = await fetch("/api/history?days=30", { cache: "no-store" });
-        if (response.ok) savedRunHistory = (await response.json()).runs || [];
-    } catch {}
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) {
+            savedRunHistory = data.runs || [];
+            historyProblem = data.warning || "";
+        } else {
+            historyProblem = response.status === 404
+                ? "The hub is running an older version. Close the black run.bat window, start run.bat again, then press Ctrl+F5."
+                : (typeof data.detail === "string" ? data.detail : "The run history could not be loaded.");
+        }
+    } catch {
+        historyProblem = "The hub could not be reached. Start run.bat, then press Ctrl+F5.";
+    }
     renderHistory();
 }
 
@@ -4617,7 +5127,7 @@ const hubHelpTopics = [
     ["How do I upload source files?", 
         "Open the report you want to run. On Daily Stock, Purchase Tracker, and RB Data, choose Manual Upload to select the files yourself. Daily Stock needs MROBO, RealROBO, and the raw HDFC statement. Purchase Tracker needs the two provider exports and four bank statements."],
     ["How does Playwright Upload work?", 
-        "On RB Data, choose a From and To date, then select Playwright Upload and click Export MROBO or Export RealROBO to run each provider's Export Report automation for every date in the range. On Daily Stock and Purchase Tracker, choose the Business date first and click the matching Stat button. Chrome must be running with remote debugging on port 9222."],
+        "On RB Data, choose a From and To date, then select Playwright Upload and click Export MROBO or Export RealROBO to run each provider's Export Report automation for every date in the range. On Daily Stock, choose the Business date and click Stat: it fetches MROBO, then RealROBO, and attaches both. Update Purchase does the same two in one click. On Purchase Tracker, choose the Business date first and click the matching Stat button. Chrome must be running with remote debugging on port 9222."],
     ["How do I update the Purchase Tracker?", 
         "Select a business date in Purchase Tracker and upload MROBO, RealROBO, ICICI, ICICI (2), HDFC, and IDFC. Generate Monthly Tracker updates that date in the monthly workbook and recalculates the existing formulas. Generate Daily Input Review checks source coverage and flags possible overlaps or missing allocations."],
     ["Where can I download my report?", 
@@ -6079,3 +6589,46 @@ async function renderApiTimerLive(current) {
         pollFlowLive();
     };
 }
+
+
+// ---------- Bot Chrome badge: checked every 15 s; click it to open the bot Chrome when it is closed ----------
+function setBotChromeBadge(state, word, tip) {
+    const badge = document.getElementById("chromeBadge");
+    if (!badge) return;
+    badge.dataset.ready = state;
+    badge.dataset.clickable = String(state === "false");
+    badge.querySelector(".cb-state").textContent = word;
+    badge.title = tip;
+}
+async function checkBotChrome() {
+    try {
+        const response = await fetch("/api/chrome", { cache: "no-store" });
+        if (!response.ok) throw new Error();
+        if ((await response.json()).ready) {
+            setBotChromeBadge("true", "Ready", "The minimized Chrome the bots use is open.");
+        } else {
+            setBotChromeBadge("false", "Closed", "The bots' Chrome is closed. Click to open it (it is also opened when a download starts).");
+        }
+    } catch {
+        setBotChromeBadge("unknown", "Restart", "Could not check the bot Chrome. Close the Hub and start run.bat again.");
+    }
+}
+document.addEventListener("DOMContentLoaded", () => {
+    const badge = document.getElementById("chromeBadge");
+    if (!badge) return;
+    badge.addEventListener("click", async () => {
+        if (badge.dataset.ready !== "false") return;
+        badge.disabled = true;
+        setBotChromeBadge("unknown", "Opening…", "Opening the bot Chrome…");
+        try {
+            const response = await fetch("/api/chrome/open", { method: "POST", cache: "no-store" });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) showPopupCard("Bot Chrome", result.detail || "Could not open the bot Chrome.", true);
+        } finally {
+            badge.disabled = false;
+            checkBotChrome();
+        }
+    });
+    checkBotChrome();
+    setInterval(checkBotChrome, 15000);
+});

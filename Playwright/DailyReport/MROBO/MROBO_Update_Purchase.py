@@ -31,6 +31,7 @@ import sys as _sys
 from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parents[1]))  # shared .env and provider_progress.py live in DailyReport/
 from provider_progress import save_provider_progress
+import bot_chrome  # reopens and reconnects the bot Chrome if it is closed mid-run
 from retry_failed import retry_failed_once  # failed IDs run once more after the loop
 import retry_failed  # retry_failed.IN_RETRY: no accept / OK clicks while retrying
 from report_paths import REPORTS_ROOT, centralized_name  # dynamic save folder (this PC's Desktop)
@@ -1716,25 +1717,18 @@ def main():
     print("Summary:", SUMMARY_FILE)
     results = []
     with sync_playwright() as playwright:
-        try:
-            browser = playwright.chromium.connect_over_cdp(CHROME_CDP)
-        except Exception as error:
-            raise RuntimeError("Could not connect to Chrome. Start Chrome with remote debugging on port 9222.") from error
-        print("\nConnected to Chrome through CDP.")
-        contexts = browser.contexts
-        if not contexts:
-            raise RuntimeError("Chrome CDP connection has no existing browser context. Close Chrome and restart it with remote debugging enabled.")
-        context = contexts[0]
+        live = bot_chrome.LiveChrome(playwright, CHROME_CDP,
+                                     on_context=lambda ctx: configure_location(ctx, "Shared Chrome session"))
+        live.context()
         print("Reusing existing Chrome browser context.")
-        configure_location(context, "Shared Chrome session")
         for index, account in enumerate(accounts_to_process, start=1):
             print(f"\nACCOUNT PROGRESS: {index}/{len(accounts_to_process)} - {account['name']}")
-            result = process_account(context, account)
+            result = process_account(live.context(), account)
             results.append(result)
             save_provider_progress(results)
             summary_path = save_summary(results)
         # Timeouts / Playwright glitches: run those IDs once more.
-        retry_failed_once(accounts_to_process, results, lambda account: process_account(context, account),
+        retry_failed_once(accounts_to_process, results, lambda account: process_account(live.context(), account),
                           ["CLICKED"], lambda current: (save_provider_progress(current), save_summary(current)), no_login_retry=True)
         if results:
             summary_path = save_summary(results)

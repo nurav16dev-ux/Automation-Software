@@ -10,6 +10,16 @@ from unittest import mock
 import hub_api
 
 
+
+# Keep test runs out of this PC's real run list (.runtime/hub-runs.jsonl).
+def setUpModule():
+    import tempfile as _tempfile
+    from pathlib import Path as _Path
+    import hub_runs as _hub_runs
+    _folder = _Path(_tempfile.mkdtemp())
+    _hub_runs.RUNS_FILE = _folder / "hub-runs.jsonl"
+    _hub_runs.PROGRESS_DIR = _folder / "provider-progress"
+
 class LiveProgressTests(unittest.TestCase):
     def test_output_reaches_the_log_while_it_runs_and_step_is_the_last_plain_line(self):
         with tempfile.TemporaryDirectory() as folder:

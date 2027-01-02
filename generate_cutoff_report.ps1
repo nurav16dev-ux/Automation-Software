@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory=$true)][string]$Previous,
     [Parameter(Mandatory=$true)][string]$Data,
-    [Parameter(Mandatory=$true)][string]$Output
+    [Parameter(Mandatory=$true)][string]$Output,
+    [switch]$Reduce,
+    [string]$MainOnly = ''
 )
 # Builds the next same-day cutoff of the Daily Stock Report from the previous
 # cutoff's workbook. Every sheet, formula and typed value is kept; only the
@@ -52,6 +54,120 @@ function Fill-Formulas($Sheet, [int]$FirstRow, [int]$LastRow, [int]$FirstColumn,
     }
 }
 
+# Smaller file: these tabs hold helper formulas down to Excel's last row (1,048,576),
+# far below the data. Rows after $KeepRows are removed only when no data is there.
+$KeepRows = 10000
+$ReduceTabs = @('Bank_today', 'Mrobotic Today', 'Real Robo Today', 'Real Robo Yesterday')
+
+function Main-Figures($Book) {
+    # The leading comma keeps the two-dimensional array in one piece.
+    return ,$Book.Worksheets.Item('Main Report').Range('A1:CZ885').Value2
+}
+
+function Same-Figures($Before, $After) {
+    $old = @($Before); $new = @($After)
+    if ($old.Count -ne $new.Count) { return $false }
+    for ($i = 0; $i -lt $old.Count; $i++) {
+        $a = $old[$i]; $b = $new[$i]
+        if ($a -is [double] -and $b -is [double]) {
+            if ([Math]::Abs($a - $b) -gt 0.000001) { return $false }
+        } elseif ("$a" -cne "$b") { return $false }
+    }
+    return $true
+}
+
+function Reduce-Size($Excel, $Book) {
+    # Returns '' when the workbook was reduced and checked, else why it must stay full size.
+    $tabs = @()
+    foreach ($name in $ReduceTabs) {
+        $sheet = $null
+        try { $sheet = $Book.Worksheets.Item($name) } catch { continue }
+        # With a filter on, Excel would delete only the visible rows.
+        if ($sheet.FilterMode) { $sheet.ShowAllData() | Out-Null }
+        if ($sheet.ProtectContents) { return "$name is protected" }
+        $used = $sheet.UsedRange
+        if ($used.Row + $used.Rows.Count - 1 -le $KeepRows) { continue }
+        $below = $sheet.Range("$($KeepRows + 1):$($sheet.Rows.Count)")
+        $filled = [double]$Excel.WorksheetFunction.CountA($below)
+        $formulas = 0
+        # SpecialCells raises an error when there are no formulas; any filled cell then counts as data.
+        try { $formulas = [double]$below.SpecialCells(-4123).CountLarge } catch { }
+        if ($filled -ne $formulas) { return "$name has data below row $KeepRows" }
+        $tabs += $sheet
+    }
+    if (-not $tabs.Count) { return '' }
+    $Excel.CalculateFull()
+    $before = Main-Figures $Book
+    foreach ($sheet in $tabs) {
+        $address = "$($KeepRows + 1):$($sheet.Rows.Count)"
+        $sheet.Range($address).Clear() | Out-Null
+        $sheet.Range($address).Delete() | Out-Null
+        # These tabs hide unused rows by default; visible blank rows would all be saved in the file.
+        $sheet.Range($address).EntireRow.Hidden = $true
+    }
+    $Excel.CalculateFull()
+    if (-not (Same-Figures $before (Main-Figures $Book))) { return 'the Main Report figures changed' }
+    return ''
+}
+
+function Save-MainOnly($Excel, $Book, [string]$Path) {
+    # Turns the (already saved) workbook into the Main Report tab alone and saves it as a second file.
+    # Returns '' when it was saved, else why it was not.
+    $main = $Book.Worksheets.Item('Main Report')
+    $errors = @{ -2146826288 = '#NULL!'; -2146826281 = '#DIV/0!'; -2146826273 = '#VALUE!'; -2146826265 = '#REF!'
+                 -2146826259 = '#NAME?'; -2146826252 = '#NUM!'; -2146826246 = '#N/A' }
+    $Excel.Calculation = -4135
+    if ($main.ProtectContents) { return 'the Main Report tab is protected' }
+    $used = $main.UsedRange
+    $rows = $used.Row + $used.Rows.Count - 1
+    $last = $main.Cells.Find('*', $main.Cells.Item(1, 1), -4123, 2, 2, 2)   # last filled column
+    $columns = [Math]::Max([int]$last.Column, 2)
+    $area = $main.Range($main.Cells.Item(1, 1), $main.Cells.Item($rows, $columns))
+    $before = $area.Value2
+    $formulas = $area.Formula
+    for ($r = 1; $r -le $rows; $r++) {
+        for ($c = 1; $c -le $columns; $c++) {
+            $formula = $formulas[$r, $c]
+            if (-not ($formula -is [string]) -or -not $formula.StartsWith('=')) { continue }
+            # Formulas that read another tab become their result; all others stay live.
+            if (-not $formula.Replace('#REF!', '').Contains('!')) { continue }
+            $value = $before[$r, $c]
+            $cell = $main.Cells.Item($r, $c)
+            if (-not $cell.HasFormula) { continue }
+            if ($value -is [int]) {
+                if (-not $errors.ContainsKey($value)) { return "the error in $($cell.Address($false, $false)) is not known" }
+                $cell.Value2 = $errors[$value]
+            } elseif ($value -is [string]) { $cell.Value2 = "'" + $value }
+            else { $cell.Value2 = $value }
+        }
+    }
+    # Blank formatted cells out to Excel's last column only add size.
+    $filter = ''
+    if ($main.AutoFilterMode) {
+        $range = $main.AutoFilter.Range
+        $filter = "$($range.Row):$($range.Row + $range.Rows.Count - 1)"
+        $main.AutoFilterMode = $false
+    }
+    $main.Range($main.Cells.Item(1, $columns + 1), $main.Cells.Item(1, $main.Columns.Count)).EntireColumn.Delete() | Out-Null
+    if ($filter) {
+        $first, $end = $filter.Split(':')
+        $main.Range($main.Cells.Item([int]$first, 1), $main.Cells.Item([int]$end, $columns)).AutoFilter() | Out-Null
+    }
+    $main.Activate() | Out-Null
+    for ($i = $Book.Sheets.Count; $i -ge 1; $i--) {
+        $sheet = $Book.Sheets.Item($i)
+        if ($sheet.Name -ne 'Main Report') { $sheet.Visible = -1; $sheet.Delete() | Out-Null }
+    }
+    if ($Book.Sheets.Count -ne 1) { return 'the other tabs could not be removed' }
+    $Excel.CalculateFull()
+    if (-not (Same-Figures $before $main.Range($main.Cells.Item(1, 1), $main.Cells.Item($rows, $columns)).Value2)) {
+        return 'its figures did not match the full report'
+    }
+    $Excel.Calculation = -4105
+    $Book.SaveAs($Path, 51)
+    return ''
+}
+
 try {
     $payload = Get-Content -LiteralPath $Data -Raw -Encoding UTF8 | ConvertFrom-Json
     $excel = New-Object -ComObject Excel.Application
@@ -62,6 +178,19 @@ try {
     $excel.AutomationSecurity = 3
     $book = $excel.Workbooks.Open($Previous, 0, $true)
     $excel.Calculation = -4135
+    if ($Reduce) {
+        # Done before the new data goes in, so new rows are never part of it.
+        $reason = ''
+        try { $reason = Reduce-Size $excel $book } catch { $reason = "Excel could not reduce it: $($_.Exception.Message)" }
+        if ($reason) {
+            # Start again from the untouched previous report: the full-size report is made instead.
+            $book.Close($false)
+            $book = $excel.Workbooks.Open($Previous, 0, $true)
+            $excel.Calculation = -4135
+        }
+        ConvertTo-Json -InputObject @{ reduced = (-not $reason); reason = [string]$reason } -Compress |
+            Set-Content -LiteralPath ($Output + '.size.json') -Encoding UTF8
+    }
     foreach ($name in @('Main Report', 'Mrobotic Today', 'Real Robo Today', 'Bank_today', 'Payment Details')) {
         try { [void]$book.Worksheets.Item($name) } catch { throw "REPORT_INPUT: The previous report has no '$name' sheet." }
     }
@@ -175,6 +304,13 @@ try {
     # and crosses out every figure as out of date.
     $excel.Calculation = -4105
     $book.SaveAs($Output, 52)
+    if ($MainOnly) {
+        # The full report is saved already: a problem here never affects it.
+        $reason = ''
+        try { $reason = [string](Save-MainOnly $excel $book $MainOnly) } catch { $reason = "Excel could not make it: $($_.Exception.Message)" }
+        if ($reason) { Remove-Item -LiteralPath $MainOnly -ErrorAction SilentlyContinue }
+        ConvertTo-Json -InputObject @{ reason = $reason } -Compress | Set-Content -LiteralPath ($Output + '.main.json') -Encoding UTF8
+    }
     [Console]::WriteLine('CUTOFF_REPORT_OK')
 }
 catch {

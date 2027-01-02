@@ -11,6 +11,16 @@ from report_database import connect_db
 
 
 @unittest.skipUnless(os.environ.get("PGDATABASE"), "needs a test database")
+
+# Keep test runs out of this PC's real run list (.runtime/hub-runs.jsonl).
+def setUpModule():
+    import tempfile as _tempfile
+    from pathlib import Path as _Path
+    import hub_runs as _hub_runs
+    _folder = _Path(_tempfile.mkdtemp())
+    _hub_runs.RUNS_FILE = _folder / "hub-runs.jsonl"
+    _hub_runs.PROGRESS_DIR = _folder / "provider-progress"
+
 class DownloadLogTests(unittest.TestCase):
     def setUp(self):
         download_log.ensure_schema()
@@ -21,7 +31,7 @@ class DownloadLogTests(unittest.TestCase):
         with connect_db() as conn:
             return conn.execute("SELECT provider, operation, account, date_from, date_to, started_by, status, "
                                 "detail, file_path, file_name, file_size_bytes, sheet_count, row_count "
-                                "FROM app.hub_downloads").fetchall()
+                                "FROM app.hub_downloads ORDER BY id").fetchall()
 
     def test_completed_download_saves_path_and_summary(self):
         folder = Path(tempfile.mkdtemp())

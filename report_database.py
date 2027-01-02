@@ -2,8 +2,10 @@
 
 from datetime import date, datetime, time
 from hashlib import sha256
+import json
 import os
 import re
+import shutil
 from pathlib import Path
 from decimal import Decimal
 from io import BytesIO
@@ -113,12 +115,13 @@ def _json_value(value):
     return str(value)
 
 
-REPORTS_ROOT = Path.home() / "Desktop" / "Daily Stock Reports"
+REPORTS_ROOT = Path.home() / "Desktop" / "DAILY REPORT STORE"
+DAY_FOLDERS_ROOT = Path.home() / "Desktop" / "Daily Stock Reports"  # where reports were saved until 02-01-2027
 
 
 def report_folder(day) -> Path:
     """Desktop\\Daily Stock Reports\\2026\\12 December\\30-12-2026"""
-    return REPORTS_ROOT / f"{day:%Y}" / f"{day:%m} {day:%B}" / f"{day:%d-%m-%Y}"
+    return DAY_FOLDERS_ROOT / f"{day:%Y}" / f"{day:%m} {day:%B}" / f"{day:%d-%m-%Y}"
 
 
 def _free_path(folder: Path, filename: str) -> Path:
@@ -136,15 +139,90 @@ def _free_path(folder: Path, filename: str) -> Path:
                 raise
 
 
-def save_report_output(report_run_id: int, filename: str, content: bytes, run_dir: Path, day=None):
-    """The finished report is saved only on the Desktop, in a folder per year, month and day."""
-    if day is None:
-        match = re.search(r"(\d{2})-(\d{2})-(\d{4})", filename)
-        day = date(int(match[3]), int(match[2]), int(match[1])) if match else date.today()
-    folder = report_folder(day)
+OLD_VERSIONS = "Old versions"
+
+
+FOLDER_SETTING = BASE / "data" / "daily_stock_folder.json"  # the folder chosen on the Hub page
+WORKING_NAME = re.compile(r"daily stock report .*\d{2}-\d{2}-\d{4}.*\.xlsm", re.I)
+
+
+def default_stock_folder() -> Path:
+    return REPORTS_ROOT / "DAILY STOCK REPORT"
+
+
+def daily_stock_folder() -> Path:
+    """Holds only the latest Daily stock report: the file the team edits and the next report starts from."""
+    try:
+        return Path(json.loads(FOLDER_SETTING.read_text(encoding="utf-8"))["folder"])
+    except FileNotFoundError:
+        return default_stock_folder()
+
+
+def set_daily_stock_folder(text: str) -> Path:
+    """Use another folder. Refused when reports could not be saved there or many files would be moved."""
+    text = text.strip().strip('"').strip()
+    if re.match(r"[a-z]{2,}:", text, re.I):
+        raise ValueError("This is a web link. Paste the folder path from File Explorer, for example D:\\Reports\\Daily Stock.")
+    folder = Path(text)
+    if not text or not folder.is_absolute():
+        raise ValueError("Paste the full folder path, for example D:\\Reports\\Daily Stock.")
+    if folder.is_file():
+        raise ValueError("This is a file. Paste the path of the folder it is in.")
+    if folder != default_stock_folder():
+        if not folder.is_dir():
+            raise ValueError(f"The folder {folder} was not found on this PC.")
+        reports = working_files(folder)
+        if len(reports) > 1:
+            raise ValueError(f"This folder has {len(reports)} Daily stock reports. Choose a folder that has only "
+                             "the latest one, or an empty folder.")
+        test = folder / ".rupeebiz-write-test.tmp"
+        try:
+            test.write_bytes(b"")
+            test.unlink()
+        except OSError:
+            raise ValueError(f"The portal cannot save files in {folder}.") from None
+    FOLDER_SETTING.parent.mkdir(parents=True, exist_ok=True)
+    FOLDER_SETTING.write_text(json.dumps({"folder": str(folder)}), encoding="utf-8")
+    return folder
+
+
+def month_folder(root: Path, day) -> Path:
+    return root / f"{day:%Y}" / f"{day:%m} {day:%B}"
+
+
+def working_files(folder=None):
+    """The Daily stock reports now in the Daily Stock folder (normally one). Other files there are never touched."""
+    folder = folder or daily_stock_folder()
+    return [p for p in folder.glob("*.xlsm") if WORKING_NAME.fullmatch(p.name)] if folder.is_dir() else []
+
+
+def is_locked(path: Path) -> bool:
+    """True while the file is open in Excel."""
+    try:
+        with open(path, "r+b"):
+            return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _keep_old(path: Path, folder: Path, always_mark=False) -> Path:
+    """Move a replaced report to ``folder``; nothing there is ever overwritten. An open file is copied."""
     folder.mkdir(parents=True, exist_ok=True)
-    path = _free_path(folder, filename)
-    path.write_bytes(content)
+    mark = f" (replaced {datetime.now():%d-%m-%Y %I-%M %p})"
+    target, n = folder / (path.stem + (mark if always_mark else "") + path.suffix), 1
+    while target.exists():
+        target = folder / f"{path.stem}{mark}{f' {n}' if n > 1 else ''}{path.suffix}"
+        n += 1
+    try:
+        path.rename(target)
+    except OSError:
+        shutil.copy2(path, target)
+    return target
+
+
+def _record_output(report_run_id, path, content):
     with connect_db() as conn:
         conn.execute(
             "INSERT INTO app.report_outputs "
@@ -153,6 +231,54 @@ def save_report_output(report_run_id: int, filename: str, content: bytes, run_di
             (report_run_id, path.name, str(path),
              sha256(content).hexdigest(), len(content)),
         )
+
+
+def _put(content: bytes, folder: Path, filename: str, replaced) -> Path:
+    """Write the new file completely, then move the replaced ones away, then give it its name."""
+    folder.mkdir(parents=True, exist_ok=True)
+    part = folder / (filename + ".part")
+    part.write_bytes(content)
+    try:
+        for old, old_folder, mark in replaced:
+            _keep_old(old, old_folder, mark)
+        path = folder / filename
+        if path.exists():  # still there because it is open in Excel
+            path = _free_path(folder, filename)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
+    return path
+
+
+def save_daily_stock(report_run_id: int, label: str, content: bytes, day) -> Path:
+    """DAILY STOCK REPORT\\Daily stock report 02-01-2027 4 PM.xlsm; the report it replaces goes to Old versions."""
+    folder = daily_stock_folder()
+    old = month_folder(folder / OLD_VERSIONS, day)
+    path = _put(content, folder, f"Daily stock report {day:%d-%m-%Y} {label}.xlsm",
+                [(p, old, False) for p in working_files()])
+    _record_output(report_run_id, path, content)
+    return path
+
+
+def save_main_only(report_run_id: int, label: str, content: bytes, day) -> Path:
+    """MAIN REPORTS\\Main report 02-01-2027 4 PM.xlsx; a replaced one goes to Old versions."""
+    folder, name = REPORTS_ROOT / "MAIN REPORTS", f"Main report {day:%d-%m-%Y} {label}.xlsx"
+    replaced = [(folder / name, month_folder(folder / OLD_VERSIONS, day), True)] if (folder / name).exists() else []
+    path = _put(content, folder, name, replaced)
+    _record_output(report_run_id, path, content)
+    return path
+
+
+def save_report_output(report_run_id: int, filename: str, content: bytes, run_dir: Path, day=None):
+    """Other report files: on the Desktop, in a folder per year, month and day."""
+    if day is None:
+        match = re.search(r"(\d{2})-(\d{2})-(\d{4})", filename)
+        day = date(int(match[3]), int(match[2]), int(match[1])) if match else date.today()
+    folder = report_folder(day)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = _free_path(folder, filename)
+    path.write_bytes(content)
+    _record_output(report_run_id, path, content)
     return path
 
 

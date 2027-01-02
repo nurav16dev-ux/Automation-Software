@@ -100,11 +100,24 @@ def _as_time(text):
 def record(job_id, job: dict, *, provider, operation, account="", date_from=None, date_to=None,
            business_date=None):
     """Save one finished download. Never raises: a database problem must not fail the download."""
+    row = file_summary(job.get("report") if job.get("status") == "completed" else None)
+    start = _as_date(date_from) or _as_date(business_date)
+    end = _as_date(date_to) or start
+    try:  # local copy first: Today and Processing History still show it if the database is down
+        import hub_runs
+        finished = datetime.now().astimezone()
+        hub_runs.save({"job_id": job_id, "provider": provider, "label": job.get("label"), "operation": operation,
+                       "account": account or None, "date_from": start.isoformat() if start else None,
+                       "date_to": end.isoformat() if end else None, "started_by": job.get("started_by"),
+                       "started_at": _as_time(job.get("started_at")).astimezone().isoformat()
+                       if _as_time(job.get("started_at")) else None,
+                       "finished_at": finished.isoformat(timespec="seconds"),
+                       "status": job.get("status") or "failed", "detail": (job.get("detail") or "")[:2000] or None,
+                       "file_path": row["file_path"], "file_name": row["file_name"], "row_count": row["row_count"]})
+    except Exception as error:
+        print(f"Local run history was not saved: {error}")
     try:
         ensure_schema()
-        row = file_summary(job.get("report") if job.get("status") == "completed" else None)
-        start = _as_date(date_from) or _as_date(business_date)
-        end = _as_date(date_to) or start
         with connect_db() as conn:
             conn.execute(
                 "INSERT INTO app.hub_downloads (job_id, provider, label, operation, account, date_from, date_to, "
